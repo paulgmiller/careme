@@ -2,6 +2,7 @@ package recipes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -123,7 +124,7 @@ func newTestGenerator(
 	if saver == nil {
 		saver = noopRecipeSaver{}
 	}
-	g, err := NewGenerator(aiClient, critiquer, staples, statuses, saver)
+	g, err := NewGenerator(aiClient, critiquer, staples, statuses, saver, noopRecipeImages{})
 	require.NoError(t, err)
 	return g
 }
@@ -525,7 +526,7 @@ func TestPickAWineProhibitedPairingsSkipProviderAndAI(t *testing.T) {
 	rio := IO(cacheStore)
 	g := newTestGenerator(t, &captureRegenerateAIClient{}, nil, panicStaplesService{}, nil, rio)
 	recipe := ai.Recipe{Title: "Dinner", AllowAlcoholicPairings: new(false), WineStyles: []string{"Pinot Noir"}}
-	selection, err := g.PickAWine(t.Context(), "store", recipe, time.Now())
+	selection, err := pickWine(t.Context(), g.aiClient, g.staples, "store", recipe, time.Now())
 	require.NoError(t, err)
 	assert.Empty(t, selection.Wines)
 	// Finalization must also finish without a saved selection, even with bad styles.
@@ -542,8 +543,17 @@ func TestRegenerateRecipePreservesPairingPolicyBeforeCritique(t *testing.T) {
 	aiStub := &sequenceAIClient{regenerateResponses: []*ai.Recipe{{Title: "Dinner", WineStyles: []string{"Pinot Noir"}}}}
 	critiquer := &captureCritiqueService{}
 	g := newTestGenerator(t, aiStub, critiquer, panicStaplesService{}, nil, nil)
-	recipe, err := g.RegenerateRecipe(t.Context(), []string{"Make it brighter"}, ai.ResponseRef{ID: "resp-original"}, new(false))
+	completed := false
+	g.postJobs = postRecipeFunc(func(_ context.Context, recipe ai.Recipe, _ string, _ time.Time) error {
+		completed = true
+		require.NotNil(t, recipe.AllowAlcoholicPairings)
+		assert.False(t, *recipe.AllowAlcoholicPairings)
+		assert.Empty(t, recipe.WineStyles)
+		return nil
+	})
+	recipe, err := g.RegenerateRecipe(t.Context(), DefaultParams(&locations.Location{ID: "70100023"}, time.Now()), []string{"Make it brighter"}, ai.ResponseRef{ID: "resp-original"}, new(false))
 	require.NoError(t, err)
+	assert.True(t, completed)
 	require.NotNil(t, recipe.AllowAlcoholicPairings)
 	assert.False(t, *recipe.AllowAlcoholicPairings)
 	assert.Empty(t, recipe.WineStyles)
@@ -637,7 +647,7 @@ func TestPickAWine_UsesCachedIngredientsForStyleDateAndLocation(t *testing.T) {
 	}
 	g := newTestGenerator(t, aiStub, nil, &cachedStaplesService{cache: rio, provider: &captureWineStaplesProvider{}}, nil, rio)
 
-	got, err := g.PickAWine(t.Context(), location, ai.Recipe{
+	got, err := pickWine(t.Context(), g.aiClient, g.staples, location, ai.Recipe{
 		Title:      "Roast Chicken",
 		WineStyles: []string{style},
 	}, cacheDate)
@@ -683,7 +693,7 @@ func TestPickAWine_PassesRecipeWineStylesToStaplesService(t *testing.T) {
 	rio := IO(cache.NewFileCache(t.TempDir()))
 	g := newTestGenerator(t, aiStub, nil, &cachedStaplesService{cache: rio, provider: staplesStub}, nil, nil)
 
-	got, err := g.PickAWine(t.Context(), "wholefoods_10216", ai.Recipe{
+	got, err := pickWine(t.Context(), g.aiClient, g.staples, "wholefoods_10216", ai.Recipe{
 		Title:      "Salmon",
 		WineStyles: []string{"Pinot Noir"},
 	}, time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC))
@@ -1379,7 +1389,11 @@ func TestGenerateRecipes_RegenerateRetriesLowScoringRecipesOnce(t *testing.T) {
 	}
 	g := newTestGenerator(t, aiStub, critiquer, seededStaples(t, params), noopstatuswriter{}, nil)
 
+	images := make(chan ai.Recipe, 2)
+	g.postJobs = recipeImageStarterFunc(func(_ context.Context, recipe ai.Recipe) { images <- recipe })
 	got, err := g.GenerateRecipes(t.Context(), params)
+	require.Len(t, images, 1, "only the final replacement needs a new image")
+	assert.Equal(t, "Ready Dinner", (<-images).Title)
 	if err != nil {
 		t.Fatalf("GenerateRecipes returned error: %v", err)
 	}
@@ -1632,4 +1646,48 @@ func TestGenerateRecipesPublishesSlotBeforeCritique(t *testing.T) {
 			assert.True(t, published.Slots[0].Reviewed)
 		})
 	}
+}
+
+func TestRegenerateRecipeRunsCompletionWithoutPersisting(t *testing.T) {
+	for _, failCompletion := range []bool{false, true} {
+		t.Run(map[bool]string{false: "success", true: "completion failure"}[failCompletion], func(t *testing.T) {
+			p := DefaultParams(&locations.Location{ID: "70100023", Name: "Store"}, time.Now())
+			replacement := &ai.Recipe{Title: "Replacement", ResponseID: "response"}
+			saver := &captureRecipeSaver{}
+			client := &sequenceAIClient{regenerateResponses: []*ai.Recipe{replacement}}
+			g := newTestGenerator(t, client, nil, nil, nil, saver)
+			failure := errors.New("completion failed")
+			completed := false
+			g.postJobs = postRecipeFunc(func(_ context.Context, recipe ai.Recipe, location string, date time.Time) error {
+				completed = true
+				assert.Equal(t, *replacement, recipe)
+				assert.Equal(t, p.Location.ID, location)
+				assert.True(t, p.Date.Equal(date))
+				if failCompletion {
+					return failure
+				}
+				return nil
+			})
+			got, err := g.RegenerateRecipe(t.Context(), p, []string{"make it vegetarian"}, ai.ResponseRef{ID: "previous"}, nil)
+			if failCompletion {
+				require.ErrorIs(t, err, failure)
+				assert.Nil(t, got)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, replacement, got)
+			}
+			assert.True(t, completed)
+			assert.Empty(t, saver.recipes, "the controller owns persistence after setting provenance")
+		})
+	}
+}
+
+func TestMockRegenerationLeavesPersistenceToController(t *testing.T) {
+	saver := &captureRecipeSaver{}
+	generator := NewMockGenerator(saver, &captureCritiqueService{}, noopstatuswriter{}, noopRecipeImages{})
+	p := DefaultParams(&locations.Location{ID: "70100023", Name: "Store"}, time.Now())
+	recipe, err := generator.RegenerateRecipe(t.Context(), p, []string{"make it vegetarian"}, ai.ResponseRef{ID: "previous"}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, recipe)
+	assert.Empty(t, saver.recipes)
 }
