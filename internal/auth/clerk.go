@@ -120,7 +120,8 @@ func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 		clearCookie(w, "__session")
 		clearCookie(w, "__clerk_db_jwt") // common in dev flows
 		clearCookie(w, "__client")       // if present in your setup
-		http.Redirect(w, r, r.RequestURI, http.StatusFound)
+		// Retry with the cookies cleared, preserving the method and body for form handlers.
+		http.Redirect(w, r, r.RequestURI, http.StatusTemporaryRedirect)
 	}))
 
 	useSessionCookie := clerkhttp.AuthorizationJWTExtractor(func(r *http.Request) string {
