@@ -26,12 +26,10 @@ Upstream states stay inside the adapter.
   request’s return URL; OAuth callbacks use their saved continuation’s return URL.
 
 `OrderView` supplies the POST URL, serialized request, idempotency key, and button
-copy. HTMX submits the form from the shopping-list page with
-`Prefer: return=minimal`. The cart script opens the tab during the tap. If Clerk clears
-an invalid session cookie, HTMX follows its 307 and resends the form. The transfer
-handler responds with 204 and the destination in `Location`. The new tab loads that URL with GET. Native POSTs receive a 303
-with the same `Location`.
-Return URLs target `#shopping-finalize-controls`
+copy. The native form submits once. On mobile the form and saved cart links use
+the current tab. On desktop they request a new tab. Providers redirect to
+the cart or sign-in with HTTP 303. Instacart's HTTPS shopping-list URL supports
+opening the installed Instacart app. Return URLs target `#shopping-finalize-controls`
 to land at the cart controls. HTMX refreshes only the cart/build controls with a GET
 when the window regains focus, the document becomes visible, or Back/Forward restores a
 cached page. The GET reads the saved transfer without submitting products again;
@@ -113,7 +111,7 @@ in `internal/providers/kroger/products/openapi.json` and
 ### Transfer flow
 
 1. The POST checks the shopper’s encrypted per-user token and refreshes it when needed.
-2. If a Kroger connection is needed, the new tab opens Kroger OAuth. The shopper does not have to click a separate connect button.
+2. If a Kroger connection is needed, the browser opens Kroger OAuth. The shopper does not have to click a separate connect button.
 3. OAuth continuation data preserves the request separately from order transfers.
    `/kroger/callback` validates the state cookie, ownership, and ten-minute age. It exchanges the authorization code, saves the
    encrypted token, and resumes the saved request.

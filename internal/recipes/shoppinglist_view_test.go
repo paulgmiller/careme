@@ -37,7 +37,7 @@ func TestKrogerTransferFormDoesNotLoadStatus(t *testing.T) {
 			require.NoError(t, templates.ShoppingList.Execute(&page, view))
 			assert.NotContains(t, page.String(), `hx-get="/kroger/order-transfers/`)
 			assert.Contains(t, page.String(), `action="/kroger/order-transfers"`)
-			assert.Contains(t, page.String(), "cart-transfer.js")
+			assert.NotContains(t, page.String(), "cart-transfer.js")
 			assert.NotContains(t, page.String(), `id="shopping-cart-transfer"`)
 			assert.NotContains(t, page.String(), "Kroger connection was not approved")
 			assert.NotContains(t, page.String(), "alert(1)")

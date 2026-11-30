@@ -18,6 +18,7 @@ type OrderViewInput struct {
 
 // OrderView describes an HTTP handoff using shared form fields and destination-owned copy.
 type OrderView struct {
+	SameTab bool // Mobile shoppers stay in the current tab for the provider handoff.
 	// Instacart applies the required brand treatment to shopping-list handoffs.
 	Instacart      bool
 	TransferFailed bool

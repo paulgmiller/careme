@@ -34,9 +34,9 @@ func TestKrogerOrderTransferTemplate(t *testing.T) {
 	assert.NotContains(t, page.String(), "instacart-cta")
 	assert.NotContains(t, page.String(), "instacart-logo.svg")
 	assert.NotContains(t, page.String(), `hx-get=`)
-	assert.Contains(t, page.String(), `hx-post="/kroger/order-transfers"`)
+	assert.NotContains(t, page.String(), `hx-post=`)
 	assert.NotContains(t, page.String(), `hx-trigger=`)
-	assert.Contains(t, page.String(), `hx-headers='{"Prefer":"return=minimal"}'`)
+	assert.Contains(t, page.String(), `hx-boost="false"`)
 	assert.NotContains(t, page.String(), `Connect account`)
 	assert.NotContains(t, page.String(), `data-transfer-error`)
 	assert.NotContains(t, page.String(), "Build Shopping List")
@@ -108,7 +108,7 @@ func TestKrogerOrderTemplateRendersIdempotencyField(t *testing.T) {
 			}
 			inspect(document)
 			assert.Equal(t, key, values["idempotency_key"])
-			assert.NotContains(t, page.String(), "Idempotency-Key")
+			assert.NotContains(t, page.String(), "hx-headers")
 		})
 	}
 }
