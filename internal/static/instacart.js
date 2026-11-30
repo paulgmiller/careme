@@ -1,0 +1,44 @@
+// The list controls can be replaced by HTMX while the shopping page is open.
+document.addEventListener("submit", async (event) => {
+  const form = event.target;
+  if (!form.matches("form[data-instacart-order]")) return;
+  event.preventDefault();
+
+  // Open during the tap, then navigate the tab only after Careme returns a GET destination.
+  const tab = window.open("", "_blank");
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  status.textContent = "Opening your Instacart shopping list…";
+  if (tab) {
+    tab.opener = null;
+    tab.document.title = "Shop on Instacart";
+    tab.document.body.append(status);
+  } else {
+    form.append(status);
+  }
+
+  try {
+    const response = await window.fetch(form.action, {
+      method: "POST",
+      mode: "same-origin",
+      headers: { Accept: "application/json" },
+      body: new window.URLSearchParams(new window.FormData(form)),
+    });
+    if (!response.ok) throw new Error("Order request failed");
+    const { url } = await response.json();
+    const destination = new URL(url, window.location.href).href;
+    if (tab) {
+      if (!tab.closed) tab.location.replace(destination);
+    } else {
+      // If automatic pop-ups are blocked, offer the returned URL on a normal link.
+      const link = document.createElement("a");
+      link.href = destination;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Continue to shopping";
+      status.replaceChildren(link);
+    }
+  } catch {
+    status.textContent = "Could not open Instacart. Try again from your Careme shopping list.";
+  }
+});

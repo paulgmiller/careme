@@ -114,6 +114,50 @@ func TestOrderPayloadAndSavedTransfer(t *testing.T) {
 	assert.Equal(t, 3, calls)
 }
 
+func TestOrderReturnsNewTabDestination(t *testing.T) {
+	input := orderInput()
+	form := orderForm(t, input, "list-hash")
+	for _, tt := range []struct {
+		name      string
+		signedOut bool
+		apiStatus int
+		wantURL   string
+	}{
+		{"shopping page", false, http.StatusOK, "https://www.instacart.com/list"},
+		{"failed transfer", false, http.StatusBadGateway, input.ReturnURL},
+		{"sign in", true, 0, "/sign-in?return_to_b64=" + base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL))},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			handler := testHandler(t, cache.NewInMemoryCache(), transportFunc(func(_ *http.Request) (*http.Response, error) {
+				calls++
+				return response(tt.apiStatus, `{"products_link_url":"https://www.instacart.com/list"}`), nil
+			}))
+			handler.auth = requestAuth{AuthClient: auth.DefaultMock(), userID: "viewer", notfound: tt.signedOut}
+			mux := http.NewServeMux()
+			handler.Register(mux)
+			for range 2 {
+				req := httptest.NewRequest(http.MethodPost, orderTransferURL, strings.NewReader(form.Encode()))
+				req.Header.Set("Accept", "application/json")
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				w := httptest.NewRecorder()
+				mux.ServeHTTP(w, req)
+				require.Equal(t, http.StatusOK, w.Code)
+				assert.Equal(t, "application/json", w.Header().Get("Content-Type"))
+				assert.Empty(t, w.Header().Get("Location"))
+				var result struct{ URL string }
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+				assert.Equal(t, tt.wantURL, result.URL)
+			}
+			if tt.signedOut {
+				assert.Zero(t, calls)
+			} else {
+				assert.Equal(t, 1, calls)
+			}
+		})
+	}
+}
+
 func TestOrderViewRetainsExistingCachedLink(t *testing.T) {
 	store := cache.NewInMemoryCache()
 	require.NoError(t, store.Put(t.Context(), "instacart_order_transfers/viewer/list",
@@ -309,7 +353,7 @@ func TestOrderViewUsesSharedFormAndSavedStates(t *testing.T) {
 	var page bytes.Buffer
 	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&page, "shopping_order_form", view))
 	assert.Contains(t, page.String(), `method="POST" action="/instacart/order-transfers"`)
-	assert.NotContains(t, page.String(), `target="_blank"`, "submit the order in the current tab")
+	assert.Contains(t, page.String(), `target="_blank" rel="noopener noreferrer" data-instacart-order`)
 	assert.Contains(t, page.String(), `hx-boost="false"`)
 	assert.Contains(t, page.String(), `class="instacart-cta"`)
 	assert.Contains(t, page.String(), `>Shop on Instacart</span>`)

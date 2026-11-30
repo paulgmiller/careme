@@ -27,17 +27,19 @@ Upstream states stay inside the adapter.
   request’s return URL; OAuth callbacks use their saved continuation’s return URL.
 
 `OrderView` supplies the POST URL, serialized request, idempotency key, and button
-copy. The template uses a native form with `hx-boost="false"`. Instacart submits
-in the current tab so the installed app can send the form body before following
-the redirect to the shopping page. Other destinations request a new tab with
-`target="_blank"` and `rel="noopener noreferrer"`. Return URLs target `#shopping-finalize-controls`
+copy. The form requests a new tab with `target="_blank"`,
+`rel="noopener noreferrer"`, and `hx-boost="false"`. Instacart opens the tab on
+the initial tap and sends a same-origin POST from the shopping-list page with
+`Accept: application/json`. The handler returns the destination in the `url`
+field, and the new tab loads it with GET. Native POSTs still receive a 303.
+Return URLs target `#shopping-finalize-controls`
 to land at the cart controls. HTMX refreshes only the cart/build controls with a GET
 when the window regains focus, the document becomes visible, or Back/Forward restores a
 cached page. The GET reads the saved transfer without submitting products again;
 recipe cards and unsent form input stay in place. Overlapping refreshes are dropped.
 Finalized lists without ordering controls show “Shopping list ready.” instead of
 offering Build again. There is no HTMX
-transfer request, status URL, polling, JSON response, or connect-account control.
+transfer request, status URL, polling, or connect-account control.
 A native form cannot set a custom header. The Food Club adapter derives its
 upstream `Idempotency-Key` from the authenticated Careme user and form key, since
 Food Club scopes keys across the whole integration rather than by shopper.
@@ -287,8 +289,8 @@ items without product IDs.
 
 An API success saves an `applied` handoff with the generated URL as `cart_url`.
 This confirms creation of the shopping page, not acceptance of any cart products;
-no accepted or rejected cart quantities are invented. Successful POSTs redirect
-directly to the saved Instacart shopping page, including repeat submissions.
+no accepted or rejected cart quantities are invented. A successful POST returns
+the saved Instacart shopping page as the destination, including on repeat submissions.
 Failed or pending handoffs return to the current request's local shopping-list URL.
 The shopper selects a supported retailer, reviews matches and quantities,
 and adds products to their cart on Instacart. Careme does not select the source

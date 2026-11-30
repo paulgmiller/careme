@@ -104,7 +104,7 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	userID, ok := h.auth.GetUserIDFromRequest(r)
 	if !ok {
-		http.Redirect(w, r, "/sign-in?return_to_b64="+base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)), http.StatusSeeOther)
+		sendOrderDestination(w, r, "/sign-in?return_to_b64="+base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)))
 		return
 	}
 	saved, err := loadOrderTransfer(r.Context(), h.cache, userID, key)
@@ -113,7 +113,7 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 		if saved.Status == ordertypes.TransferApplied {
 			destination = saved.CartURL
 		}
-		http.Redirect(w, r, destination, http.StatusSeeOther)
+		sendOrderDestination(w, r, destination)
 		return
 	}
 	if !errors.Is(err, cache.ErrNotFound) {
@@ -138,10 +138,24 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if transfer.Status == ordertypes.TransferApplied {
-		http.Redirect(w, r, transfer.CartURL, http.StatusSeeOther)
+		sendOrderDestination(w, r, transfer.CartURL)
 		return
 	}
-	http.Redirect(w, r, input.ReturnURL, http.StatusSeeOther)
+	sendOrderDestination(w, r, input.ReturnURL)
+}
+
+// Native forms follow the redirect. A fetch from the shopping list opens the URL in its reserved tab.
+func sendOrderDestination(w http.ResponseWriter, r *http.Request, destination string) {
+	if r.Header.Get("Accept") == "application/json" {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(struct {
+			URL string `json:"url"`
+		}{destination}); err != nil {
+			slog.ErrorContext(r.Context(), "write Instacart destination", "error", err)
+		}
+		return
+	}
+	http.Redirect(w, r, destination, http.StatusSeeOther)
 }
 
 func validOrderForm(key string, input ordertypes.TransferRequest) bool {
