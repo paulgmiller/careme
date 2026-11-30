@@ -192,7 +192,7 @@ func (a *OrderHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
 	var existing ordertypes.Transfer
 	err = a.loadJSON(r.Context(), transferKey(userID, continuation.IdempotencyKey), &existing)
 	if err == nil {
-		http.Redirect(w, r, continuation.Request.ReturnURL, http.StatusSeeOther)
+		http.Redirect(w, r, existing.Destination(continuation.Request.ReturnURL), http.StatusSeeOther)
 		return
 	}
 	if !errors.Is(err, cache.ErrNotFound) {

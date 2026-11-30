@@ -124,22 +124,17 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 		}
 	}
 
-	// Submit the actual native form and follow its redirect back to the shopping list.
+	// Submit the native form and follow the redirect to the mock cart.
 	form := url.Values{
 		"idempotency_key":  {stdhtml.UnescapeString(extractHiddenValue(t, finalizedBody, "idempotency_key"))},
 		"transfer_request": {stdhtml.UnescapeString(extractHiddenValue(t, finalizedBody, "transfer_request"))},
 	}
-	transferredBody := mustPostFormBody(t, client, srv.URL+"/mock/order-transfers", form)
-	if !strings.Contains(transferredBody, "Review cart") || strings.Contains(transferredBody, `name="transfer_request"`) {
-		t.Fatalf("expected saved cart link to replace transfer form: %s", transferredBody)
-	}
-	var input ordertypes.TransferRequest
-	if err := json.Unmarshal([]byte(form.Get("transfer_request")), &input); err != nil {
-		t.Fatal(err)
-	}
-	cartURL := srv.URL + "/mock/order-transfers/" + url.PathEscape(form.Get("idempotency_key"))
-	readMockCart := func() ordertypes.Transfer {
-		response := mustGet(t, client, cartURL)
+	postCart := func() ordertypes.Transfer {
+		t.Helper()
+		response, err := client.PostForm(srv.URL+"/mock/order-transfers", form)
+		if err != nil {
+			t.Fatal(err)
+		}
 		defer func() { _ = response.Body.Close() }()
 		if response.StatusCode != http.StatusOK {
 			t.Fatalf("mock cart returned %d", response.StatusCode)
@@ -150,7 +145,15 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 		}
 		return result
 	}
-	transfer := readMockCart()
+	transfer := postCart()
+	transferredBody := mustGetBody(t, client, srv.URL+finalizeRedirect)
+	if !strings.Contains(transferredBody, "Review cart") || strings.Contains(transferredBody, `name="transfer_request"`) {
+		t.Fatalf("expected saved cart link to replace transfer form: %s", transferredBody)
+	}
+	var input ordertypes.TransferRequest
+	if err := json.Unmarshal([]byte(form.Get("transfer_request")), &input); err != nil {
+		t.Fatal(err)
+	}
 	if transfer.Status != ordertypes.TransferApplied || len(transfer.Items) != len(input.Items) {
 		t.Fatalf("unexpected mock cart: %+v", transfer)
 	}
@@ -160,8 +163,7 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 		}
 	}
 	// Reposting the native form reuses its result.
-	_ = mustPostFormBody(t, client, srv.URL+"/mock/order-transfers", form)
-	repeated := readMockCart()
+	repeated := postCart()
 	if !reflect.DeepEqual(transfer, repeated) {
 		t.Fatalf("duplicate submission changed mock cart: %+v", repeated)
 	}

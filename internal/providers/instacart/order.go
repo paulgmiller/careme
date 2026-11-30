@@ -109,11 +109,7 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	saved, err := loadOrderTransfer(r.Context(), h.cache, userID, key)
 	if err == nil {
-		destination := input.ReturnURL
-		if saved.Status == ordertypes.TransferApplied {
-			destination = saved.CartURL
-		}
-		http.Redirect(w, r, destination, http.StatusSeeOther)
+		http.Redirect(w, r, saved.Destination(input.ReturnURL), http.StatusSeeOther)
 		return
 	}
 	if !errors.Is(err, cache.ErrNotFound) {
@@ -137,11 +133,7 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unable to save Instacart transfer.", http.StatusInternalServerError)
 		return
 	}
-	if transfer.Status == ordertypes.TransferApplied {
-		http.Redirect(w, r, transfer.CartURL, http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, r, input.ReturnURL, http.StatusSeeOther)
+	http.Redirect(w, r, transfer.Destination(input.ReturnURL), http.StatusSeeOther)
 }
 
 func validOrderForm(key string, input ordertypes.TransferRequest) bool {
