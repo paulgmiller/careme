@@ -26,11 +26,10 @@ Upstream states stay inside the adapter.
   request’s return URL; OAuth callbacks use their saved continuation’s return URL.
 
 `OrderView` supplies the POST URL, serialized request, idempotency key, and button
-copy. The form requests a new tab with `target="_blank"`,
-`rel="noopener noreferrer"`, and `hx-boost="false"`. The shared cart script opens the tab on
-the initial tap and sends a same-origin POST from the shopping-list page with
-`Prefer: return=minimal`. The handler responds with 204 and the destination in
-`Location`. The new tab loads that URL with GET. Native POSTs receive a 303
+copy. HTMX submits the form from the shopping-list page with
+`Prefer: return=minimal`. The cart script opens the tab during the tap. If Clerk clears
+an invalid session cookie, HTMX follows its 307 and resends the form. The transfer
+handler responds with 204 and the destination in `Location`. The new tab loads that URL with GET. Native POSTs receive a 303
 with the same `Location`.
 Return URLs target `#shopping-finalize-controls`
 to land at the cart controls. HTMX refreshes only the cart/build controls with a GET
@@ -38,8 +37,7 @@ when the window regains focus, the document becomes visible, or Back/Forward res
 cached page. The GET reads the saved transfer without submitting products again;
 recipe cards and unsent form input stay in place. Overlapping refreshes are dropped.
 Finalized lists without ordering controls show “Shopping list ready.” instead of
-offering Build again. There is no HTMX
-transfer request, status URL, polling, or connect-account control.
+offering Build again. The provider handles sign-in during the transfer.
 A native form cannot set a custom header. The Food Club adapter derives its
 upstream `Idempotency-Key` from the authenticated Careme user and form key, since
 Food Club scopes keys across the whole integration rather than by shopper.

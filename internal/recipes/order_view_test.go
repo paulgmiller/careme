@@ -185,7 +185,7 @@ func TestCartHandoffOpensNewTab(t *testing.T) {
 	assert.Contains(t, form.String(), `rel="noopener noreferrer"`)
 	assert.Contains(t, form.String(), ">Add to MN Food Club cart</button>")
 	assert.NotContains(t, form.String(), "opens a new tab")
-	assert.Contains(t, form.String(), `hx-boost="false"`)
+	assert.Contains(t, form.String(), `hx-headers='{"Prefer":"return=minimal"}'`)
 }
 
 func TestFinalizedCartStateAfterLoginReturn(t *testing.T) {

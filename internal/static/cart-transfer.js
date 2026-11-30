@@ -1,45 +1,25 @@
-// The list controls can be replaced by HTMX while the shopping page is open.
-document.addEventListener("submit", async (event) => {
-  const form = event.target;
+// The POST stays on the shopping page. Only its GET destination opens in the new tab.
+document.addEventListener("htmx:beforeSend", ({ target: form, detail: { xhr } }) => {
   if (!form.matches("form[data-cart-transfer]")) return;
-  event.preventDefault();
 
-  // Open during the tap, then navigate the tab only after Careme returns a GET destination.
+  const ui = form.querySelector("template").content.cloneNode(true);
+  const status = ui.querySelector("output");
+  const link = ui.querySelector("a");
   const tab = window.open("", "_blank");
-  const status = document.createElement("p");
-  status.setAttribute("role", "status");
-  status.textContent = "Opening your shopping destination…";
   if (tab) {
     tab.opener = null;
     tab.document.title = form.querySelector("button").textContent.trim();
-    tab.document.body.append(status);
-  } else {
-    form.append(status);
   }
+  (tab?.document.body ?? form).append(status);
 
-  try {
-    const response = await window.fetch(form.action, {
-      method: "POST",
-      mode: "same-origin",
-      redirect: "error",
-      headers: { Prefer: "return=minimal" },
-      body: new window.URLSearchParams(new window.FormData(form)),
-    });
-    const location = response.headers.get("Location");
-    if (!response.ok || !location) throw new Error("Missing order destination");
-    const destination = new URL(location, window.location.href).href;
-    if (tab) {
-      if (!tab.closed) tab.location.replace(destination);
-    } else {
-      // If automatic pop-ups are blocked, offer the returned URL on a normal link.
-      const link = document.createElement("a");
-      link.href = destination;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = "Continue to shopping";
-      status.replaceChildren(link);
+  xhr.addEventListener("loadend", () => {
+    const destination = xhr.getResponseHeader("Location");
+    if (xhr.status !== 204 || !destination) {
+      status.textContent = "Could not open your shopping destination. Try again from your Careme shopping list.";
+      return;
     }
-  } catch {
-    status.textContent = "Could not open your shopping destination. Try again from your Careme shopping list.";
-  }
+    link.href = new URL(destination, xhr.responseURL).href;
+    status.replaceChildren(link);
+    if (tab && !tab.closed) tab.location.replace(link.href);
+  });
 });
