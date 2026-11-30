@@ -53,6 +53,19 @@ func (l *logger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "query", r.URL.Query(), "response", lrw.statusCode, "user", user, "user_agent", r.UserAgent(), "form", r.Form, "duration", time.Since(start))
 }
 
+// The mux rejects GETs to the POST-only transfer route before its handler can log them.
+func logInstacartTransferGET(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/instacart/order-transfers" {
+			response := &loggingResponseWriter{w, http.StatusOK}
+			next.ServeHTTP(response, r)
+			slog.InfoContext(r.Context(), "Instacart transfer GET", "method", r.Method, "url", r.URL.Path, "response", response.statusCode, "user_agent", r.UserAgent())
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func isRecipePollRequest(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.URL.Path == "/recipes" &&
 		r.Header.Get("HX-Request") == "true" &&

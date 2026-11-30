@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"careme/internal/logsetup"
 
 	"github.com/clerk/clerk-sdk-go/v2"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -18,6 +21,37 @@ import (
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 )
+
+func TestLogInstacartTransferGET(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	mux := http.NewServeMux()
+	const path = "/instacart/order-transfers"
+	mux.HandleFunc("POST "+path, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) })
+	handler := logInstacartTransferGET(mux)
+	req := httptest.NewRequest(http.MethodGet, path+"?private=omit", nil)
+	req.Header.Set("User-Agent", "Android test")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
+	require.Equal(t, "POST", w.Header().Get("Allow"))
+	require.Equal(t, "Method Not Allowed\n", w.Body.String())
+	require.Contains(t, logs.String(), `"method":"GET"`)
+	require.Contains(t, logs.String(), `"url":"/instacart/order-transfers"`)
+	require.Contains(t, logs.String(), `"response":405`)
+	require.Contains(t, logs.String(), `"user_agent":"Android test"`)
+	require.NotContains(t, logs.String(), "private")
+
+	logs.Reset()
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, nil))
+	require.Equal(t, http.StatusCreated, w.Code)
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ready", nil))
+	require.Empty(t, logs.String())
+}
 
 func TestTelemetryHandlerRecordsResponseCode(t *testing.T) {
 	recorder := installTestTracerProvider(t)
