@@ -32,7 +32,6 @@
   </main>
   <script src="/static/htmx@2.0.10.js"></script>
   <script src="{{AssetPath}}share.js"></script>
-  {{if and .Generating (ClerkEnabled)}}{{template "shopping_progress_session" .}}{{end}}
   {{template "clerk_refresh.html" .}}
 </body>
 </html>
@@ -287,7 +286,8 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_ready"}}
-        <div id="shopping-content" data-server-signed-in="{{.ServerSignedIn}}" class="p-8">
+        <div id="shopping-content" class="p-8"
+             {{if and .ExpectSession (not .ServerSignedIn)}}hx-get="" hx-trigger="load delay:1s" hx-target="this" hx-swap="outerHTML"{{end}}>
           {{if .HelpMessage}}
           <input id="shopping-list-help-dismiss" type="checkbox" class="peer/help sr-only" />
           <aside id="shopping-list-help"

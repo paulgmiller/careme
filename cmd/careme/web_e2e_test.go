@@ -243,8 +243,7 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 
 type shoppingSessionAuth struct {
 	auth.AuthClient
-	signedIn     bool
-	acceptCookie bool
+	signedIn bool
 }
 
 func (a shoppingSessionAuth) GetUserIDFromRequest(r *http.Request) (string, bool) {
@@ -253,7 +252,7 @@ func (a shoppingSessionAuth) GetUserIDFromRequest(r *http.Request) (string, bool
 	}
 	if httpx.IsHTMX(r) {
 		cookie, err := r.Cookie("test-session")
-		if !a.acceptCookie || err != nil || cookie.Value != "fresh" {
+		if err != nil || cookie.Value != "fresh" {
 			return "", false
 		}
 	}
@@ -271,23 +270,23 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 
 	for _, tc := range []struct {
 		name           string
-		clerkSignedIn  bool
-		acceptCookie   bool
-		clerkDelayMS   int
+		signedIn       bool
+		cookieDelayMS  int
 		completeOnPoll int32
 		wantPolls      int32
+		wantHide       bool
 	}{
-		{name: "signed in", clerkSignedIn: true, acceptCookie: true, completeOnPoll: 1, wantPolls: 2},
-		{name: "Clerk loads after final poll", clerkSignedIn: true, acceptCookie: true, clerkDelayMS: 1500, completeOnPoll: 1, wantPolls: 2},
-		{name: "session recovers during progress", clerkSignedIn: true, acceptCookie: true, completeOnPoll: 2, wantPolls: 2},
+		{name: "session valid on final poll", signedIn: true, completeOnPoll: 1, wantPolls: 1, wantHide: true},
+		{name: "session recovers after final poll", signedIn: true, cookieDelayMS: 1500, completeOnPoll: 1, wantPolls: 2, wantHide: true},
+		{name: "session recovers during progress", signedIn: true, cookieDelayMS: 1500, completeOnPoll: 2, wantPolls: 2, wantHide: true},
 		{name: "guest", completeOnPoll: 1, wantPolls: 1},
-		{name: "server still sees guest", clerkSignedIn: true, completeOnPoll: 2, wantPolls: 3},
+		{name: "session recovers after retry", signedIn: true, cookieDelayMS: 4000, completeOnPoll: 2, wantPolls: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			params := recipes.DefaultParams(&locations.Location{ID: "70000123", Name: "Test Store"}, time.Now())
 			var pages, polls atomic.Int32
 			store := cache.NewInMemoryCache()
-			mux := newTestWebMux(t, cfg, store, shoppingSessionAuth{AuthClient: auth.Mock(cfg), signedIn: tc.clerkSignedIn, acceptCookie: tc.acceptCookie})
+			mux := newTestWebMux(t, cfg, store, shoppingSessionAuth{AuthClient: auth.Mock(cfg), signedIn: tc.signedIn})
 			recipeStore := recipes.IO(store)
 			hash := params.Hash()
 			recipe := ai.Recipe{Title: "Braised beans", Instructions: []string{"Simmer the beans."}, OriginHash: hash}
@@ -299,17 +298,19 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 
 			mux.HandleFunc("/test-clerk/", func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/javascript")
-				_, err := fmt.Fprintf(w, `window.Clerk = {
-					isSignedIn: %t,
-					load: () => new Promise(resolve => setTimeout(resolve, %d)),
-					session: { getToken: async ({skipCache}) => {
-						if (!skipCache) throw new Error("expected a fresh token");
-						const page = document.documentElement.dataset;
-						page.refreshes = Number(page.refreshes || 0) + 1;
-						document.cookie = "test-session=fresh; path=/";
-						return "fresh";
-					} }
-				};`, tc.clerkSignedIn, tc.clerkDelayMS)
+				_, err := fmt.Fprintf(w, `window.Clerk = { isSignedIn: %t, load: async () => {} };
+				if (Clerk.isSignedIn) {
+					setTimeout(() => { document.cookie = "test-session=fresh; path=/"; }, %d);
+				}
+
+				// Capture the buttons Chrome actually shows together on this recipe after each swap.
+				document.addEventListener("htmx:afterSettle", () => {
+					const card = document.querySelector('article:has(a[href="/recipe/%s"])');
+					if (!card) return;
+					card.dataset.visibleButtons = [...card.querySelectorAll("button")]
+						.filter(button => button.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+						.map(button => button.innerText.trim()).join(",");
+				});`, tc.signedIn, tc.cookieDelayMS, recipe.ComputeHash())
 				assert.NoError(t, err)
 			})
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -349,13 +350,17 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 			require.NoError(t, err)
 			assert.EqualValues(t, 1, pages.Load(), "recovery must preserve the open document")
 			assert.Equal(t, tc.wantPolls, polls.Load())
-			if tc.clerkSignedIn {
-				assert.Contains(t, string(dom), `data-refreshes="1"`)
-			} else {
-				assert.NotContains(t, string(dom), `data-refreshes=`)
-			}
 			assert.Contains(t, string(dom), `hx-post="/recipe/`+recipe.ComputeHash()+`/save"`)
-			assert.Equal(t, tc.acceptCookie, strings.Contains(string(dom), `hx-post="/recipe/`+recipe.ComputeHash()+`/dismiss"`))
+			assert.Equal(t, tc.wantHide, strings.Contains(string(dom), `hx-post="/recipe/`+recipe.ComputeHash()+`/dismiss"`))
+			match := regexp.MustCompile(`data-visible-buttons="([^"]*)"`).FindStringSubmatch(string(dom))
+			require.Len(t, match, 2, "expected the browser to observe the loaded recipe card")
+			visibleButtons := strings.Split(match[1], ",")
+			if tc.wantHide {
+				assert.Subset(t, visibleButtons, []string{"Add", "Hide", "Details"})
+			} else {
+				assert.Subset(t, visibleButtons, []string{"Add", "Details"})
+				assert.NotContains(t, visibleButtons, "Hide")
+			}
 		})
 	}
 }
