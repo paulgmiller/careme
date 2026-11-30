@@ -13,6 +13,7 @@ import (
 
 	"careme/internal/auth"
 	"careme/internal/cache"
+	"careme/internal/orders"
 	ordertypes "careme/internal/orders/types"
 	"careme/internal/routing"
 )
@@ -104,16 +105,12 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	userID, ok := h.auth.GetUserIDFromRequest(r)
 	if !ok {
-		sendOrderDestination(w, r, "/sign-in?return_to_b64="+base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)))
+		orders.Redirect(w, r, "/sign-in?return_to_b64="+base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)))
 		return
 	}
 	saved, err := loadOrderTransfer(r.Context(), h.cache, userID, key)
 	if err == nil {
-		destination := input.ReturnURL
-		if saved.Status == ordertypes.TransferApplied {
-			destination = saved.CartURL
-		}
-		sendOrderDestination(w, r, destination)
+		orders.Redirect(w, r, saved.Destination(input.ReturnURL))
 		return
 	}
 	if !errors.Is(err, cache.ErrNotFound) {
@@ -137,21 +134,7 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unable to save Instacart transfer.", http.StatusInternalServerError)
 		return
 	}
-	if transfer.Status == ordertypes.TransferApplied {
-		sendOrderDestination(w, r, transfer.CartURL)
-		return
-	}
-	sendOrderDestination(w, r, input.ReturnURL)
-}
-
-// Both clients use Location. A native form follows a 303; the shopping page navigates its new tab.
-func sendOrderDestination(w http.ResponseWriter, r *http.Request, destination string) {
-	if r.Header.Get("Prefer") == "return=minimal" {
-		w.Header().Set("Location", destination)
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	http.Redirect(w, r, destination, http.StatusSeeOther)
+	orders.Redirect(w, r, transfer.Destination(input.ReturnURL))
 }
 
 func validOrderForm(key string, input ordertypes.TransferRequest) bool {

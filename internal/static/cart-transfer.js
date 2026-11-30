@@ -1,17 +1,17 @@
 // The list controls can be replaced by HTMX while the shopping page is open.
 document.addEventListener("submit", async (event) => {
   const form = event.target;
-  if (!form.matches("form[data-instacart-order]")) return;
+  if (!form.matches("form[data-cart-transfer]")) return;
   event.preventDefault();
 
   // Open during the tap, then navigate the tab only after Careme returns a GET destination.
   const tab = window.open("", "_blank");
   const status = document.createElement("p");
   status.setAttribute("role", "status");
-  status.textContent = "Opening your Instacart shopping list…";
+  status.textContent = "Opening your shopping destination…";
   if (tab) {
     tab.opener = null;
-    tab.document.title = "Shop on Instacart";
+    tab.document.title = form.querySelector("button").textContent.trim();
     tab.document.body.append(status);
   } else {
     form.append(status);
@@ -21,6 +21,7 @@ document.addEventListener("submit", async (event) => {
     const response = await window.fetch(form.action, {
       method: "POST",
       mode: "same-origin",
+      redirect: "error",
       headers: { Prefer: "return=minimal" },
       body: new window.URLSearchParams(new window.FormData(form)),
     });
@@ -39,6 +40,6 @@ document.addEventListener("submit", async (event) => {
       status.replaceChildren(link);
     }
   } catch {
-    status.textContent = "Could not open Instacart. Try again from your Careme shopping list.";
+    status.textContent = "Could not open your shopping destination. Try again from your Careme shopping list.";
   }
 });

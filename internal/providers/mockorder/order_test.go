@@ -38,7 +38,7 @@ func TestTransferPersistsAndReusesResult(t *testing.T) {
 	}
 	response := post()
 	assert.Equal(t, http.StatusSeeOther, response.Code)
-	assert.Equal(t, input.ReturnURL, response.Header().Get("Location"))
+	assert.Equal(t, "/mock/order-transfers/list", response.Header().Get("Location"))
 	assert.Equal(t, "no-store", response.Header().Get("Cache-Control"))
 	transfer, err := readTransfer(t.Context(), c, input.UserID, input.ListKey)
 	require.NoError(t, err)

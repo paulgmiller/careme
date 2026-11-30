@@ -8,8 +8,7 @@ using a provider lookup during server rendering. It never polls from the browser
 
 This browser contract differs from the [MN Food Club proposal](mnfoodclub-ordering.openapi.yaml),
 which describes a server-to-server JSON API. The Food Club adapter receives
-Careme’s form and calls that upstream API. Applied transfers return to the
-shopping list; unresolved customers navigate to the returned login handoff.
+Careme’s form and calls that upstream API. Applied transfers open the partner cart. Unresolved customers open the partner login handoff.
 Upstream states stay inside the adapter.
 
 ## Browser form
@@ -28,7 +27,7 @@ Upstream states stay inside the adapter.
 
 `OrderView` supplies the POST URL, serialized request, idempotency key, and button
 copy. The form requests a new tab with `target="_blank"`,
-`rel="noopener noreferrer"`, and `hx-boost="false"`. Instacart opens the tab on
+`rel="noopener noreferrer"`, and `hx-boost="false"`. The shared cart script opens the tab on
 the initial tap and sends a same-origin POST from the shopping-list page with
 `Prefer: return=minimal`. The handler responds with 204 and the destination in
 `Location`. The new tab loads that URL with GET. Native POSTs receive a 303
@@ -116,12 +115,11 @@ in `internal/providers/kroger/products/openapi.json` and
 ### Transfer flow
 
 1. The POST checks the shopper’s encrypted per-user token and refreshes it when needed.
-2. If a Kroger connection is needed, it immediately returns a 303 redirect to
-   Kroger OAuth. The shopper does not have to click a separate connect button.
+2. If a Kroger connection is needed, the new tab opens Kroger OAuth. The shopper does not have to click a separate connect button.
 3. OAuth continuation data preserves the request separately from order transfers.
    `/kroger/callback` validates the state cookie, ownership, and ten-minute age. It exchanges the authorization code, saves the
    encrypted token, and resumes the saved request.
-4. A saved outcome returns a 303 redirect to the saved local shopping list.
+4. After authorization, the callback redirects to the cart on success or to the Careme list on failure.
    Expired access tokens are refreshed internally.
 
 No products are added on shopping-list page load. There are no transfer-status
@@ -144,7 +142,7 @@ HTTP errors on the provider route. They do not create an order transfer.
 
 After authentication succeeds, the handler creates a pending transfer. Missing
 selected item UPCs and cart write errors are saved as failed.
-Both successful and failed transfers redirect to the request’s shopping-list URL.
+Successful transfers open the banner’s cart. Failed transfers return to the shopping list.
 The shopping list replaces the form with “Add to cart failed.” for a failed
 transfer. There is no retry control, and repeated posts or OAuth callbacks reuse
 the saved result without another cart submission.
@@ -208,7 +206,7 @@ shopping snapshot. Older snapshots and items without a selected variant omit it,
 using the partner’s documented default variant selection.
 
 An `applied` response saves the shared transfer result and returns the browser
-to the shopping list. The shared result contains each product’s accepted and
+to the partner cart. The shared result contains each product’s accepted and
 rejected package quantities and rejection reason directly from the partner.
 Partial and all-rejected responses remain applied and retain the supplied cart
 link. The partner’s product IDs, totals, statuses, and cart URLs must be valid;
@@ -316,13 +314,12 @@ or OAuth callback registration are needed. Generate and finalize a shopping
 list, then submit “Add to mock cart”. The provider accepts items with `buy`
 rounded up to whole packages and excludes items with no `buy`. Invalid
 quantities are logged and use one package in every order provider. It saves a shared
-`Transfer` and redirects back to the shopping list. “Review cart”
-opens the local `/mock/order-transfers/<id>` endpoint, which displays the saved
+`Transfer` and opens the cart. “Review cart” reopens the local `/mock/order-transfers/<id>` endpoint, which displays the saved
 result as JSON. Repeated submissions reuse the result without adding again.
 
 Mock transfers use `mock_order_transfers/<user ID>/<idempotency key>` and remain
 separate from real provider records. The normal web E2E test follows this native
-form POST through the redirect and checks the resulting shopping list and cart.
+form POST through the redirect and checks the saved cart and the review link on the shopping list.
 Kroger's own tests cover OAuth and upstream API contracts separately.
 
 ## Adding a destination

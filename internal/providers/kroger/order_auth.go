@@ -19,6 +19,7 @@ import (
 
 	"careme/internal/auth"
 	"careme/internal/cache"
+	"careme/internal/orders"
 	ordertypes "careme/internal/orders/types"
 	"careme/internal/routing"
 )
@@ -163,7 +164,7 @@ func (a *OrderHandler) startAuthorization(w http.ResponseWriter, r *http.Request
 		http.Error(w, "Unable to start Kroger connection", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, destination, http.StatusSeeOther)
+	orders.Redirect(w, r, destination)
 }
 
 func (a *OrderHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +193,7 @@ func (a *OrderHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
 	var existing ordertypes.Transfer
 	err = a.loadJSON(r.Context(), transferKey(userID, continuation.IdempotencyKey), &existing)
 	if err == nil {
-		http.Redirect(w, r, continuation.Request.ReturnURL, http.StatusSeeOther)
+		orders.Redirect(w, r, existing.Destination(continuation.Request.ReturnURL))
 		return
 	}
 	if !errors.Is(err, cache.ErrNotFound) {
@@ -227,7 +228,7 @@ func (a *OrderHandler) cartUser(w http.ResponseWriter, r *http.Request, returnUR
 	if ok {
 		return userID, true
 	}
-	http.Redirect(w, r, "/sign-in?return_to_b64="+url.QueryEscape(base64.RawURLEncoding.EncodeToString([]byte(returnURL))), http.StatusSeeOther)
+	orders.Redirect(w, r, "/sign-in?return_to_b64="+url.QueryEscape(base64.RawURLEncoding.EncodeToString([]byte(returnURL))))
 	return "", false
 }
 

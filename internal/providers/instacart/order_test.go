@@ -350,7 +350,7 @@ func TestOrderViewUsesSharedFormAndSavedStates(t *testing.T) {
 	var page bytes.Buffer
 	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&page, "shopping_order_form", view))
 	assert.Contains(t, page.String(), `method="POST" action="/instacart/order-transfers"`)
-	assert.Contains(t, page.String(), `target="_blank" rel="noopener noreferrer" data-instacart-order`)
+	assert.Contains(t, page.String(), `target="_blank" rel="noopener noreferrer" data-cart-transfer`)
 	assert.Contains(t, page.String(), `hx-boost="false"`)
 	assert.Contains(t, page.String(), `class="instacart-cta"`)
 	assert.Contains(t, page.String(), `>Shop on Instacart</span>`)

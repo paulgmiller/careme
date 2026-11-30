@@ -181,6 +181,7 @@ func TestCartHandoffOpensNewTab(t *testing.T) {
 	var form bytes.Buffer
 	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&form, "shopping_order_form", ordertypes.OrderView{TransferURL: "/mnfoodclub/order-transfers", TransferLabel: "Add to MN Food Club cart"}))
 	assert.Contains(t, form.String(), `target="_blank"`)
+	assert.Contains(t, form.String(), `data-cart-transfer`)
 	assert.Contains(t, form.String(), `rel="noopener noreferrer"`)
 	assert.Contains(t, form.String(), ">Add to MN Food Club cart</button>")
 	assert.NotContains(t, form.String(), "opens a new tab")

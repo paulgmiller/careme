@@ -49,6 +49,15 @@ type Transfer struct {
 	Items      []TransferItem `json:"items,omitempty"`
 }
 
+// Destination opens a saved cart or login handoff when available. The shopping
+// list displays the status of failed or unfinished transfers without a link.
+func (t Transfer) Destination(returnURL string) string {
+	if (t.Status == TransferApplied || t.Status == TransferPending) && t.CartURL != "" {
+		return t.CartURL
+	}
+	return returnURL
+}
+
 // TransferItem records package quantities accepted or rejected by a cart handoff.
 // Name is optional display copy supplied by the provider.
 type TransferItem struct {
