@@ -58,11 +58,13 @@
   {{end}}
   <form method="POST"
     action="{{.RetryPath}}"
-    onsubmit="const button=this.querySelector('button[type=submit]'); button.textContent='Trying again...'; button.disabled=true;"
+    hx-boost="true"
+    hx-disabled-elt="find button"
     class="mt-6">
     <button type="submit"
-      class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-brand-400 disabled:text-white/90">
-      Try again, chef
+      class="group inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-brand-400 disabled:text-white/90">
+      <span class="group-disabled:hidden">Try again, chef</span>
+      <span class="hidden group-disabled:inline">Trying again...</span>
     </button>
   </form>
 </section>

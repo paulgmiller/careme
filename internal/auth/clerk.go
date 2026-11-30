@@ -112,18 +112,8 @@ func (c *clerkClient) GetUserIDFromRequest(r *http.Request) (string, bool) {
 	return sessionClaims.Subject, true
 }
 
-// WithClerkHTTP wraps the http.Handler with Clerk's authentication middleware
+// WithAuthHTTP wraps the http.Handler with Clerk's authentication middleware
 func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
-	purgeAndRedirect := clerkhttp.AuthorizationFailureHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		slog.Info("authorization failure, purging cookies and redirecting")
-		// Clear any existing Clerk cookies by setting them to expired
-		clearCookie(w, "__session")
-		clearCookie(w, "__clerk_db_jwt") // common in dev flows
-		clearCookie(w, "__client")       // if present in your setup
-		// Retry with the cookies cleared, preserving the method and body for form handlers.
-		http.Redirect(w, r, r.RequestURI, http.StatusTemporaryRedirect)
-	}))
-
 	useSessionCookie := clerkhttp.AuthorizationJWTExtractor(func(r *http.Request) string {
 		if c, err := r.Cookie("__session"); err == nil {
 			return c.Value
@@ -131,14 +121,13 @@ func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 		return ""
 	})
 
-	wrapped := clerkhttp.WithHeaderAuthorization(
-		purgeAndRedirect,
+	// A failed verification leaves this request signed out. Expiring browser cookies here
+	// could erase a newer session token that Clerk set while the request was in flight.
+	return clerkhttp.WithHeaderAuthorization(
+		clerkhttp.AuthorizationFailureHandler(handler),
 		useSessionCookie,
 		clerkhttp.JWKSClient(c.jwksClient),
 	)(handler)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		wrapped.ServeHTTP(w, r)
-	})
 }
 
 func (c *clerkClient) logout(w http.ResponseWriter, r *http.Request) {
