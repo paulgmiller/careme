@@ -3,15 +3,19 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"hash/fnv"
 	stdhtml "html"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os/exec"
 	"reflect"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +25,7 @@ import (
 	"careme/internal/campaigns"
 	"careme/internal/config"
 	"careme/internal/farmersmarket"
+	"careme/internal/httpx"
 	"careme/internal/locations"
 	ordertypes "careme/internal/orders/types"
 	"careme/internal/providerregistry"
@@ -28,9 +33,12 @@ import (
 	"careme/internal/recipes/critique"
 	"careme/internal/recipes/status"
 	"careme/internal/routing"
+	"careme/internal/static"
 	"careme/internal/templates"
 	"careme/internal/users"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/net/html"
 )
 
@@ -233,6 +241,125 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 	}
 }
 
+type shoppingSessionAuth struct {
+	auth.AuthClient
+	signedIn     bool
+	acceptCookie bool
+}
+
+func (a shoppingSessionAuth) GetUserIDFromRequest(r *http.Request) (string, bool) {
+	if !a.signedIn {
+		return "", false
+	}
+	if httpx.IsHTMX(r) {
+		cookie, err := r.Cookie("test-session")
+		if !a.acceptCookie || err != nil || cookie.Value != "fresh" {
+			return "", false
+		}
+	}
+	return a.AuthClient.GetUserIDFromRequest(r)
+}
+
+func TestShoppingPollRecoversSession(t *testing.T) {
+	chrome, err := exec.LookPath("google-chrome")
+	if err != nil {
+		t.Skip("browser regression test requires Google Chrome")
+	}
+	cfg := &config.Config{Mocks: config.MockConfig{Enable: true}}
+	cfg.Clerk.PublishableKey = "pk_test_shopping"
+	t.Cleanup(func() { require.NoError(t, templates.Init(&config.Config{})) })
+
+	for _, tc := range []struct {
+		name           string
+		clerkSignedIn  bool
+		acceptCookie   bool
+		clerkDelayMS   int
+		completeOnPoll int32
+		wantPolls      int32
+	}{
+		{name: "signed in", clerkSignedIn: true, acceptCookie: true, completeOnPoll: 1, wantPolls: 2},
+		{name: "Clerk loads after final poll", clerkSignedIn: true, acceptCookie: true, clerkDelayMS: 1500, completeOnPoll: 1, wantPolls: 2},
+		{name: "session recovers during progress", clerkSignedIn: true, acceptCookie: true, completeOnPoll: 2, wantPolls: 2},
+		{name: "guest", completeOnPoll: 1, wantPolls: 1},
+		{name: "server still sees guest", clerkSignedIn: true, completeOnPoll: 2, wantPolls: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			params := recipes.DefaultParams(&locations.Location{ID: "70000123", Name: "Test Store"}, time.Now())
+			var pages, polls atomic.Int32
+			store := cache.NewInMemoryCache()
+			mux := newTestWebMux(t, cfg, store, shoppingSessionAuth{AuthClient: auth.Mock(cfg), signedIn: tc.clerkSignedIn, acceptCookie: tc.acceptCookie})
+			recipeStore := recipes.IO(store)
+			hash := params.Hash()
+			recipe := ai.Recipe{Title: "Braised beans", Instructions: []string{"Simmer the beans."}, OriginHash: hash}
+			require.NoError(t, recipeStore.SaveParams(t.Context(), params))
+			require.NoError(t, recipeStore.SaveRecipe(t.Context(), recipe))
+			generation := status.NewStore(store)
+			require.NoError(t, generation.Start(t.Context(), hash, status.InitialMessage))
+			require.NoError(t, generation.Plan(t.Context(), hash, []ai.RecipePlan{{DishFormat: "stew"}}))
+
+			mux.HandleFunc("/test-clerk/", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/javascript")
+				_, err := fmt.Fprintf(w, `window.Clerk = {
+					isSignedIn: %t,
+					load: () => new Promise(resolve => setTimeout(resolve, %d)),
+					session: { getToken: async ({skipCache}) => {
+						if (!skipCache) throw new Error("expected a fresh token");
+						const page = document.documentElement.dataset;
+						page.refreshes = Number(page.refreshes || 0) + 1;
+						document.cookie = "test-session=fresh; path=/";
+						return "fresh";
+					} }
+				};`, tc.clerkSignedIn, tc.clerkDelayMS)
+				assert.NoError(t, err)
+			})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/recipes" {
+					mux.ServeHTTP(w, r)
+					return
+				}
+				if httpx.IsHTMX(r) {
+					// Publish completion on a specific poll so the browser sees the same sequence on slow CI runners.
+					poll := polls.Add(1)
+					switch {
+					case poll < tc.completeOnPoll:
+						assert.NoError(t, generation.RecipeReady(r.Context(), hash, 0, recipe.ComputeHash()))
+					case poll == tc.completeOnPoll:
+						err := recipeStore.SaveShoppingList(r.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, hash)
+						assert.NoError(t, err)
+					}
+					mux.ServeHTTP(w, r)
+					return
+				}
+				pages.Add(1)
+				// Serve the initial document with the Clerk SDK URL pointed at the local stub.
+				page := httptest.NewRecorder()
+				mux.ServeHTTP(page, r)
+				maps.Copy(w.Header(), page.Header())
+				w.WriteHeader(page.Code)
+				_, err := fmt.Fprint(w, strings.Replace(page.Body.String(), "https://cdn.jsdelivr.net/npm/@clerk/", "/test-clerk/", 1))
+				assert.NoError(t, err)
+			}))
+			t.Cleanup(srv.Close)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			dom, err := exec.CommandContext(ctx, chrome, "--headless", "--no-sandbox", "--disable-gpu",
+				"--user-data-dir="+t.TempDir(), "--dump-dom", "--virtual-time-budget=5000",
+				srv.URL+"/recipes?h="+hash).Output()
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, pages.Load(), "recovery must preserve the open document")
+			assert.Equal(t, tc.wantPolls, polls.Load())
+			if tc.clerkSignedIn {
+				assert.Contains(t, string(dom), `data-refreshes="1"`)
+			} else {
+				assert.NotContains(t, string(dom), `data-refreshes=`)
+			}
+			assert.Contains(t, string(dom), `hx-post="/recipe/`+recipe.ComputeHash()+`/save"`)
+			assert.Equal(t, tc.acceptCookie, strings.Contains(string(dom), `hx-post="/recipe/`+recipe.ComputeHash()+`/dismiss"`))
+		})
+	}
+}
+
 func TestHomeShowsFavoriteStoreChefNotesEvenWhenNameLookupFails(t *testing.T) {
 	srv := newTestServer(t)
 	defer srv.Close()
@@ -290,13 +417,16 @@ func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 
 	cfg := &config.Config{Mocks: config.MockConfig{Enable: true}}
+	return httptest.NewServer(newTestWebMux(t, cfg, cache.NewInMemoryCache(), auth.Mock(cfg)))
+}
+
+func newTestWebMux(t *testing.T, cfg *config.Config, cacheStore cache.ListCache, mockAuth auth.AuthClient) *http.ServeMux {
+	t.Helper()
 	err := templates.Init(cfg) // initialize templates so they don't hit the file system during tests
 	if err != nil {
 		t.Fatalf("failed to create templates %v", err)
 	}
 
-	// Location lookups write their cache asynchronously, beyond HTTP response completion.
-	cacheStore := cache.NewInMemoryCache()
 	userStorage := users.NewStorage(cacheStore)
 	postJobs := recipes.PostRecipeJobs{recipes.NewRecipeImageGenerator(recipes.NewImageStore(cacheStore), recipes.NewMockImageGen()), recipes.NewMockWineGenerator(cacheStore)}
 
@@ -313,13 +443,12 @@ func newTestServer(t *testing.T) *httptest.Server {
 		t.Fatalf("failed to create location server: %v", err)
 	}
 
-	mockAuth := auth.Mock(cfg)
-
 	rootMux := http.NewServeMux()
 	appRoutes := routing.Wrap(rootMux, func(h http.Handler) http.Handler {
 		return mockAuth.WithAuthHTTP(appMiddleware(h))
 	})
 	infraRoutes := routing.Wrap(rootMux, baseMiddleware)
+	static.Register(infraRoutes)
 	locationServer := locations.NewServer(locationStorage, centroids, userStorage, fakeProduceScorer{})
 	locationServer.Register(appRoutes, mockAuth)
 	utfactory := users.FakeUnsubscribeTokenFactory()
@@ -344,7 +473,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 
 	infraRoutes.Handle("/ready", ro)
 
-	return httptest.NewServer(rootMux)
+	return rootMux
 }
 
 func newTestClient(t *testing.T) *http.Client {
