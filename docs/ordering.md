@@ -27,10 +27,10 @@ Upstream states stay inside the adapter.
   request’s return URL; OAuth callbacks use their saved continuation’s return URL.
 
 `OrderView` supplies the POST URL, serialized request, idempotency key, and button
-copy. The template uses a native form with `hx-boost="false"`, `target="_blank"`,
-and `rel="noopener noreferrer"`. Cart submission and any login redirects request
-a new tab to preserve the finalized shopping-list page. Button copy describes the
-action without promising a new tab. Return URLs target `#shopping-finalize-controls`
+copy. The template uses a native form with `hx-boost="false"`. Instacart submits
+in the current tab so the installed app can send the form body before following
+the redirect to the shopping page. Other destinations request a new tab with
+`target="_blank"` and `rel="noopener noreferrer"`. Return URLs target `#shopping-finalize-controls`
 to land at the cart controls. HTMX refreshes only the cart/build controls with a GET
 when the window regains focus, the document becomes visible, or Back/Forward restores a
 cached page. The GET reads the saved transfer without submitting products again;
