@@ -241,12 +241,12 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 	}
 }
 
-type shoppingSessionAuth struct {
+type browserSessionAuth struct {
 	auth.AuthClient
 	signedIn bool
 }
 
-func (a shoppingSessionAuth) GetUserIDFromRequest(r *http.Request) (string, bool) {
+func (a browserSessionAuth) GetUserIDFromRequest(r *http.Request) (string, bool) {
 	if !a.signedIn {
 		return "", false
 	}
@@ -272,11 +272,12 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 		name           string
 		signedIn       bool
 		cookieDelayMS  int
+		waitForToken   bool
 		completeOnPoll int32
 		wantPolls      int32
 		wantHide       bool
 	}{
-		{name: "session valid on final poll", signedIn: true, completeOnPoll: 1, wantPolls: 1, wantHide: true},
+		{name: "poll waits for token", signedIn: true, waitForToken: true, cookieDelayMS: 1500, completeOnPoll: 1, wantPolls: 1, wantHide: true},
 		{name: "session recovers after final poll", signedIn: true, cookieDelayMS: 1500, completeOnPoll: 1, wantPolls: 2, wantHide: true},
 		{name: "session recovers during progress", signedIn: true, cookieDelayMS: 1500, completeOnPoll: 2, wantPolls: 2, wantHide: true},
 		{name: "guest", completeOnPoll: 1, wantPolls: 1},
@@ -286,7 +287,7 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 			params := recipes.DefaultParams(&locations.Location{ID: "70000123", Name: "Test Store"}, time.Now())
 			var pages, polls atomic.Int32
 			store := cache.NewInMemoryCache()
-			mux := newTestWebMux(t, cfg, store, shoppingSessionAuth{AuthClient: auth.Mock(cfg), signedIn: tc.signedIn})
+			mux := newTestWebMux(t, cfg, store, browserSessionAuth{AuthClient: auth.Mock(cfg), signedIn: tc.signedIn})
 			recipeStore := recipes.IO(store)
 			hash := params.Hash()
 			recipe := ai.Recipe{Title: "Braised beans", Instructions: []string{"Simmer the beans."}, OriginHash: hash}
@@ -300,7 +301,11 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 				w.Header().Set("Content-Type", "application/javascript")
 				_, err := fmt.Fprintf(w, `window.Clerk = { isSignedIn: %t, load: async () => {} };
 				if (Clerk.isSignedIn) {
-					setTimeout(() => { document.cookie = "test-session=fresh; path=/"; }, %d);
+					const freshCookie = new Promise(resolve => setTimeout(() => {
+						document.cookie = "test-session=fresh; path=/";
+						resolve("token");
+					}, %d));
+					Clerk.session = { getToken: async () => %t ? freshCookie : "token" };
 				}
 
 				// Capture the buttons Chrome actually shows together on this recipe after each swap.
@@ -310,7 +315,7 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 					card.dataset.visibleButtons = [...card.querySelectorAll("button")]
 						.filter(button => button.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
 						.map(button => button.innerText.trim()).join(",");
-				});`, tc.signedIn, tc.cookieDelayMS, recipe.ComputeHash())
+				});`, tc.signedIn, tc.cookieDelayMS, tc.waitForToken, recipe.ComputeHash())
 				assert.NoError(t, err)
 			})
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -332,13 +337,7 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 					return
 				}
 				pages.Add(1)
-				// Serve the initial document with the Clerk SDK URL pointed at the local stub.
-				page := httptest.NewRecorder()
-				mux.ServeHTTP(page, r)
-				maps.Copy(w.Header(), page.Header())
-				w.WriteHeader(page.Code)
-				_, err := fmt.Fprint(w, strings.Replace(page.Body.String(), "https://cdn.jsdelivr.net/npm/@clerk/", "/test-clerk/", 1))
-				assert.NoError(t, err)
+				serveWithTestClerk(t, w, r, mux)
 			}))
 			t.Cleanup(srv.Close)
 
@@ -363,6 +362,118 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Point the real page's pinned Clerk script at the browser test double.
+func serveWithTestClerk(t *testing.T, w http.ResponseWriter, r *http.Request, mux *http.ServeMux) {
+	t.Helper()
+	page := httptest.NewRecorder()
+	mux.ServeHTTP(page, r)
+	maps.Copy(w.Header(), page.Header())
+	w.WriteHeader(page.Code)
+	_, err := fmt.Fprint(w, strings.Replace(page.Body.String(), "https://cdn.jsdelivr.net/npm/@clerk/", "/test-clerk/", 1))
+	assert.NoError(t, err)
+}
+
+func TestExpiredQuestionSessionKeepsDraftForRetry(t *testing.T) {
+	chrome, err := exec.LookPath("google-chrome")
+	if err != nil {
+		t.Skip("browser regression test requires Google Chrome")
+	}
+	cfg := &config.Config{Mocks: config.MockConfig{Enable: true}}
+	cfg.Clerk.PublishableKey = "pk_test_recipe"
+	t.Cleanup(func() { require.NoError(t, templates.Init(&config.Config{})) })
+	store := cache.NewInMemoryCache()
+	mux := newTestWebMux(t, cfg, store, browserSessionAuth{AuthClient: auth.Mock(cfg), signedIn: true})
+	params := recipes.DefaultParams(&locations.Location{ID: "70000123", Name: "Test Store"}, time.Now())
+	recipe := ai.Recipe{Title: "Braised beans", OriginHash: params.Hash()}
+	require.NoError(t, recipes.IO(store).SaveParams(t.Context(), params))
+	require.NoError(t, recipes.IO(store).SaveRecipe(t.Context(), recipe))
+
+	// Simulate a failed startup, a failed token renewal, then a server that still
+	// sees an expired cookie. Each recovery must preserve the same question.
+	mux.HandleFunc("GET /test-clerk/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, err := fmt.Fprint(w, `let loads = 0, tokens = 0;
+			window.Clerk = {
+				isSignedIn: true,
+				load: async () => { if (++loads === 1) throw Error("temporarily offline"); },
+				session: { getToken: async () => {
+					if (++tokens === 1) throw Error("temporarily offline");
+					if (tokens > 2) {
+						await new Promise(resolve => setTimeout(resolve, 100));
+						document.cookie = "test-session=fresh; path=/";
+					}
+					return "token";
+				} }
+			};`)
+		assert.NoError(t, err)
+	})
+	mux.HandleFunc("GET /test-question", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, err := fmt.Fprintf(w, `<body><iframe src="/recipe/%s"></iframe><script>
+			const frame = document.querySelector("iframe");
+			frame.addEventListener("load", () => {
+				const page = frame.contentDocument;
+				const question = page.getElementById("question");
+				question.value = "More garlic?";
+				const error = page.getElementById("clerk-session-error");
+				const observer = new MutationObserver(() => {
+					if (error.hidden) return;
+					observer.disconnect();
+					document.body.dataset.clientDraft = question.value;
+					question.form.requestSubmit();
+				});
+				observer.observe(error, { attributes: true });
+				page.addEventListener("htmx:afterRequest", event => {
+					if (event.detail.xhr.status === 401 && !document.body.dataset.draft) {
+						const link = page.querySelector("#question-error a");
+						if (!link.checkVisibility() || link.target !== "_blank") return;
+						document.body.dataset.draft = question.value;
+						setTimeout(() => question.form.requestSubmit(), 0);
+					} else if (event.detail.successful) {
+						document.body.dataset.answer = page.getElementById("question-thread").innerText;
+						document.cookie = "test-session=expired; path=/";
+						setTimeout(() => page.querySelector('#question-thread form').requestSubmit(), 50);
+					}
+				});
+				question.form.requestSubmit();
+				question.form.requestSubmit(); // Double click while Clerk is pending.
+			}, {once: true});
+		</script></body>`, recipe.ComputeHash())
+		assert.NoError(t, err)
+	})
+	var questions, tweaks atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/recipe/"+recipe.ComputeHash():
+			serveWithTestClerk(t, w, r, mux)
+			return
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/question"):
+			questions.Add(1)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/regenerate"):
+			tweaks.Add(1)
+			assert.True(t, httpx.IsHTMX(r))
+			cookie, err := r.Cookie("test-session")
+			if assert.NoError(t, err) {
+				assert.Equal(t, "fresh", cookie.Value)
+			}
+		}
+		mux.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	dom, err := exec.CommandContext(ctx, chrome, "--headless", "--no-sandbox", "--disable-gpu",
+		"--user-data-dir="+t.TempDir(), "--dump-dom", "--virtual-time-budget=3000", srv.URL+"/test-question").Output()
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, questions.Load(), "only the server-side 401 and successful retry should reach Go")
+	assert.EqualValues(t, 1, tweaks.Load(), "the Tweak form from the answer fragment should submit once")
+	assert.Contains(t, string(dom), `data-client-draft="More garlic?"`)
+	assert.Contains(t, string(dom), `data-draft="More garlic?"`)
+	answer := regexp.MustCompile(`data-answer="([^"]*)"`).FindStringSubmatch(string(dom))
+	require.Len(t, answer, 2, "expected the resubmitted question to receive an answer")
+	assert.Contains(t, answer[1], "Mock answer: Regarding Braised beans: More garlic?")
 }
 
 func TestHomeShowsFavoriteStoreChefNotesEvenWhenNameLookupFails(t *testing.T) {

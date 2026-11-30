@@ -2,18 +2,59 @@ package auth
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"careme/internal/config"
 	"careme/internal/templates"
 
 	"github.com/clerk/clerk-sdk-go/v2"
+	"github.com/clerk/clerk-sdk-go/v2/clerktest"
+	"github.com/clerk/clerk-sdk-go/v2/jwks"
+	"github.com/go-jose/go-jose/v4"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
+
+func TestWithAuthHTTPPreservesSessionCookies(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		expiresIn time.Duration
+		wantUser  string
+	}{
+		{"expired", -time.Hour, ""},
+		{"valid", time.Hour, "user_123"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kid := uuid.NewString() // Clerk caches verification keys by ID across requests.
+			token, key := clerktest.GenerateJWT(t, map[string]any{
+				"iss": "https://clerk.example.test", "sub": "user_123", "sid": "sess_123", "exp": time.Now().Add(tc.expiresIn).Unix(),
+			}, kid)
+			keys, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: key, KeyID: kid, Algorithm: "RS256", Use: "sig"}}})
+			require.NoError(t, err)
+			api := &http.Client{Transport: &clerktest.RoundTripper{T: t, Method: http.MethodGet, Path: "/v1/jwks", Out: keys}}
+			client := &clerkClient{jwksClient: jwks.NewClient(&clerk.ClientConfig{BackendConfig: clerk.BackendConfig{HTTPClient: api, Key: new("sk_test")}})}
+			r := httptest.NewRequest(http.MethodPost, "/recipe/beans/question", strings.NewReader("question=More+garlic%3F"))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.AddCookie(&http.Cookie{Name: "__session", Value: token})
+			w := httptest.NewRecorder()
+			client.WithAuthHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				id, ok := client.GetUserIDFromRequest(r)
+				require.Equal(t, tc.wantUser, id)
+				require.Equal(t, tc.wantUser != "", ok)
+				require.Equal(t, "More garlic?", r.FormValue("question"))
+				w.WriteHeader(http.StatusNoContent)
+			})).ServeHTTP(w, r)
+			require.Equal(t, http.StatusNoContent, w.Code)
+			require.Empty(t, w.Header().Values("Set-Cookie"))
+		})
+	}
+}
 
 func TestGetUserIDFromRequest(t *testing.T) {
 	t.Parallel()
