@@ -1,5 +1,5 @@
 {{define "shopping_progress"}}
-<div id="shopping-content" class="p-8"
+<div id="shopping-content" data-server-signed-in="{{.ServerSignedIn}}" class="p-8"
      hx-get="" hx-trigger="every 1s" hx-target="this" hx-swap="outerHTML">
   <div class="mb-6 rounded-2xl border border-brand-200 bg-brand-50 p-4" role="status" aria-live="polite">
     <div class="flex items-center gap-3">
@@ -15,4 +15,36 @@
     {{end}}
   </div>
 </div>
+{{end}}
+
+{{define "shopping_progress_session"}}
+<script>
+  document.addEventListener("careme:clerk-ready", () => {
+    let tokenRefresh;
+    let retriedFinal = false;
+
+    async function syncShoppingSession(content) {
+      if (content.id !== "shopping-content") return;
+      if (content.dataset.serverSignedIn === "true") {
+        tokenRefresh = undefined;
+        retriedFinal = false;
+        return;
+      }
+      if (!Clerk.isSignedIn) return;
+      tokenRefresh ??= Clerk.session.getToken({ skipCache: true }).catch(error => {
+        console.warn("Could not refresh the shopping list session", error);
+      });
+      // Progress polls pick up the cookie themselves. Retry the final fragment once.
+      if (content.hasAttribute("hx-trigger") || retriedFinal) return;
+      retriedFinal = true;
+      if (await tokenRefresh && content.isConnected) {
+        htmx.ajax("GET", location.href, { target: content, swap: "outerHTML" });
+      }
+    }
+
+    htmx.onLoad(syncShoppingSession);
+    // The final poll can arrive before Clerk finishes loading.
+    syncShoppingSession(document.getElementById("shopping-content"));
+  }, { once: true });
+</script>
 {{end}}
