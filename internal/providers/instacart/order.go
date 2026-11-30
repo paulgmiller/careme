@@ -144,15 +144,11 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 	sendOrderDestination(w, r, input.ReturnURL)
 }
 
-// Native forms follow the redirect. A fetch from the shopping list opens the URL in its reserved tab.
+// Both clients use Location. A native form follows a 303; the shopping page navigates its new tab.
 func sendOrderDestination(w http.ResponseWriter, r *http.Request, destination string) {
-	if r.Header.Get("Accept") == "application/json" {
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(struct {
-			URL string `json:"url"`
-		}{destination}); err != nil {
-			slog.ErrorContext(r.Context(), "write Instacart destination", "error", err)
-		}
+	if r.Header.Get("Prefer") == "return=minimal" {
+		w.Header().Set("Location", destination)
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	http.Redirect(w, r, destination, http.StatusSeeOther)

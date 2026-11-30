@@ -21,12 +21,12 @@ document.addEventListener("submit", async (event) => {
     const response = await window.fetch(form.action, {
       method: "POST",
       mode: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: { Prefer: "return=minimal" },
       body: new window.URLSearchParams(new window.FormData(form)),
     });
-    if (!response.ok) throw new Error("Order request failed");
-    const { url } = await response.json();
-    const destination = new URL(url, window.location.href).href;
+    const location = response.headers.get("Location");
+    if (!response.ok || !location) throw new Error("Missing order destination");
+    const destination = new URL(location, window.location.href).href;
     if (tab) {
       if (!tab.closed) tab.location.replace(destination);
     } else {

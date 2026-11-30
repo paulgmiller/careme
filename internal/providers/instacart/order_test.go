@@ -138,16 +138,13 @@ func TestOrderReturnsNewTabDestination(t *testing.T) {
 			handler.Register(mux)
 			for range 2 {
 				req := httptest.NewRequest(http.MethodPost, orderTransferURL, strings.NewReader(form.Encode()))
-				req.Header.Set("Accept", "application/json")
+				req.Header.Set("Prefer", "return=minimal")
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 				w := httptest.NewRecorder()
 				mux.ServeHTTP(w, req)
-				require.Equal(t, http.StatusOK, w.Code)
-				assert.Equal(t, "application/json", w.Header().Get("Content-Type"))
-				assert.Empty(t, w.Header().Get("Location"))
-				var result struct{ URL string }
-				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
-				assert.Equal(t, tt.wantURL, result.URL)
+				require.Equal(t, http.StatusNoContent, w.Code)
+				assert.Equal(t, tt.wantURL, w.Header().Get("Location"))
+				assert.Empty(t, w.Body.String())
 			}
 			if tt.signedOut {
 				assert.Zero(t, calls)

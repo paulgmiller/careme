@@ -30,8 +30,9 @@ Upstream states stay inside the adapter.
 copy. The form requests a new tab with `target="_blank"`,
 `rel="noopener noreferrer"`, and `hx-boost="false"`. Instacart opens the tab on
 the initial tap and sends a same-origin POST from the shopping-list page with
-`Accept: application/json`. The handler returns the destination in the `url`
-field, and the new tab loads it with GET. Native POSTs still receive a 303.
+`Prefer: return=minimal`. The handler responds with 204 and the destination in
+`Location`. The new tab loads that URL with GET. Native POSTs receive a 303
+with the same `Location`.
 Return URLs target `#shopping-finalize-controls`
 to land at the cart controls. HTMX refreshes only the cart/build controls with a GET
 when the window regains focus, the document becomes visible, or Back/Forward restores a
