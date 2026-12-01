@@ -181,7 +181,9 @@ func TestHandleRetryGenerationKicksAndRedirects(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, rr.Code)
 	redirect, err := url.Parse(rr.Header().Get("Location"))
 	require.NoError(t, err)
-	assert.Equal(t, p.Hash(), redirect.Query().Get(queryArgHash))
+	retry := *p
+	retry.RetryOf = p.Hash()
+	assert.Equal(t, retry.Hash(), redirect.Query().Get(queryArgHash))
 	assert.Equal(t, "Save two dinners", redirect.Query().Get(QueryArgHelp))
 	select {
 	case <-generator.called:
@@ -189,7 +191,7 @@ func TestHandleRetryGenerationKicksAndRedirects(t *testing.T) {
 		t.Fatal("timed out waiting for retried generation")
 	}
 	s.Wait()
-	status, err := s.generationStatuses.Load(t.Context(), p.Hash())
+	status, err := s.generationStatuses.Load(t.Context(), retry.Hash())
 	require.NoError(t, err)
 	assert.NotContains(t, status.Failed, "first attempt failed")
 }
@@ -3300,8 +3302,9 @@ func TestInteractiveRequestRacesBackgroundGeneration(t *testing.T) {
 			require.Equal(t, http.StatusSeeOther, response.Code)
 			redirect, err := url.Parse(response.Header().Get("Location"))
 			require.NoError(t, err)
-			assert.Equal(t, p.Hash(), redirect.Query().Get(queryArgHash))
+			resultHash := redirect.Query().Get(queryArgHash)
 			if first == "before confirmation" {
+				require.Equal(t, p.Hash(), resultHash)
 				_, err := s.generationStatuses.Load(t.Context(), p.Hash())
 				require.ErrorIs(t, err, cache.ErrNotFound, "a ready result must not start interactive generation")
 				select {
@@ -3311,6 +3314,9 @@ func TestInteractiveRequestRacesBackgroundGeneration(t *testing.T) {
 				}
 				return
 			}
+			retry := *p
+			retry.RetryOf = p.Hash()
+			require.Equal(t, retry.Hash(), resultHash)
 			select {
 			case <-started:
 			case <-time.After(time.Second):
@@ -3318,28 +3324,29 @@ func TestInteractiveRequestRacesBackgroundGeneration(t *testing.T) {
 			}
 			// Another viewer shares the active interactive attempt.
 			second := httptest.NewRecorder()
-			s.handleRecipes(second, req)
+			s.handleRecipes(second, httptest.NewRequest(http.MethodGet, redirect.String(), nil))
 			require.Equal(t, http.StatusOK, second.Code)
-			want := "Interactive dinner"
 			if first == "background" {
 				require.NoError(t, s.SaveShoppingList(t.Context(), background, p.Hash()))
-				want = "Background dinner"
 			}
 			unblock()
 			s.wg.Wait()
 			if first == "interactive" {
-				require.ErrorIs(t, s.SaveShoppingList(t.Context(), background, p.Hash()), cache.ErrAlreadyExists)
+				require.NoError(t, s.SaveShoppingList(t.Context(), background, p.Hash()))
 			}
-			saved, err := s.FromCache(t.Context(), p.Hash())
+			progress, err := s.generationStatuses.Load(t.Context(), resultHash)
 			require.NoError(t, err)
-			assert.Equal(t, want, saved.Recipes[0].Title)
-			progress, err := s.generationStatuses.Load(t.Context(), p.Hash())
-			require.NoError(t, err)
-			assert.Empty(t, progress.Failed, "losing the publication race is not a generation failure")
-			page := httptest.NewRecorder()
-			s.handleRecipes(page, req)
-			require.Equal(t, http.StatusOK, page.Code)
-			assert.Contains(t, page.Body.String(), want)
+			assert.Empty(t, progress.Failed)
+			for hash, title := range map[string]string{p.Hash(): "Background dinner", resultHash: "Interactive dinner"} {
+				saved, err := s.FromCache(t.Context(), hash)
+				require.NoError(t, err)
+				require.Len(t, saved.Recipes, 1)
+				assert.Equal(t, title, saved.Recipes[0].Title)
+				page := httptest.NewRecorder()
+				s.handleRecipes(page, httptest.NewRequest(http.MethodGet, "/recipes?h="+hash, nil))
+				require.Equal(t, http.StatusOK, page.Code)
+				assert.Contains(t, page.Body.String(), title)
+			}
 		})
 	}
 }
