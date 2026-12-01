@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,15 +177,43 @@ func TestShoppingControlsRefreshOnReturn(t *testing.T) {
 	}
 }
 
-func TestCartHandoffOpensNewTab(t *testing.T) {
-	_ = newTestServer(t)
-	var form bytes.Buffer
-	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&form, "shopping_order_form", ordertypes.OrderView{TransferURL: "/mnfoodclub/order-transfers", TransferLabel: "Add to MN Food Club cart"}))
-	assert.Contains(t, form.String(), `target="_blank"`)
-	assert.Contains(t, form.String(), `rel="noopener noreferrer"`)
-	assert.Contains(t, form.String(), ">Add to MN Food Club cart</button>")
-	assert.NotContains(t, form.String(), "opens a new tab")
-	assert.Contains(t, form.String(), `hx-boost="false"`)
+func TestCartNavigationByDevice(t *testing.T) {
+	s := newTestServer(t)
+	for _, tc := range []struct {
+		name, mobileHint, userAgent string
+		newTab                      bool
+	}{
+		{"desktop", "?0", "Mozilla/5.0 (X11; Linux x86_64) Chrome/158.0", true},
+		{"Android mobile hint", "?1", "", false},
+		{"Pixel browser or TWA", "", "Mozilla/5.0 (Linux; Android 10; K) Chrome/158.0 Mobile Safari/537.36", false},
+		{"iPhone Safari", "", "Mozilla/5.0 (iPhone) Mobile/15E148 Safari/604.1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/recipes?h=list", nil)
+			req.Header.Set("User-Agent", tc.userAgent)
+			req.Header.Set("Sec-CH-UA-Mobile", tc.mobileHint)
+			for _, order := range []ordertypes.OrderView{
+				{TransferURL: "/instacart/order-transfers", Instacart: true},
+				{ReviewCartURL: "https://www.instacart.com/list", Instacart: true},
+				{ReviewCartURL: "https://www.qfc.com/cart"},
+			} {
+				s.orderView = orderViewBuilderFunc(func(ordertypes.OrderViewInput) (*ordertypes.OrderView, error) { return &order, nil })
+				view := shoppingListPageView{Purchases: []shoppingPurchaseGroup{{Items: []shoppingPurchaseItem{{ProductID: "food", Buy: new(float64(1))}}}}}
+				view.User = &utypes.User{ID: "viewer"}
+				require.NoError(t, s.populateOrderView(req, &view))
+				var form bytes.Buffer
+				require.NoError(t, templates.ShoppingList.ExecuteTemplate(&form, "shopping_order_form", view.Order))
+				body := form.String()
+				if order.TransferURL != "" {
+					require.Contains(t, body, `method="POST" action="/instacart/order-transfers"`)
+					assert.Contains(t, body, `hx-boost="false"`)
+				} else {
+					require.Contains(t, body, `href="`+order.ReviewCartURL+`"`)
+				}
+				assert.Equal(t, tc.newTab, strings.Contains(body, `target="_blank"`))
+			}
+		})
+	}
 }
 
 func TestFinalizedCartStateAfterLoginReturn(t *testing.T) {

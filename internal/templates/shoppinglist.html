@@ -286,7 +286,8 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_ready"}}
-        <div id="shopping-content" class="p-8">
+        <div id="shopping-content" class="p-8"
+             {{if and .ExpectSession (not .ServerSignedIn)}}hx-get="" hx-trigger="load delay:1s" hx-target="this" hx-swap="outerHTML"{{end}}>
           {{if .HelpMessage}}
           <input id="shopping-list-help-dismiss" type="checkbox" class="peer/help sr-only" />
           <aside id="shopping-list-help"
@@ -398,12 +399,12 @@ hx-sync="this:drop"
 <p role="alert" class="text-sm text-action-red-700">Add to cart failed.</p>
 {{else if .ReviewCartURL}}
 {{if .Instacart}}
-<a href="{{.ReviewCartURL}}" target="_blank" rel="noopener noreferrer" class="instacart-cta">{{template "instacart_cta_content"}}</a>
+<a href="{{.ReviewCartURL}}" {{if not .SameTab}}target="_blank" rel="noopener noreferrer"{{end}} class="instacart-cta">{{template "instacart_cta_content"}}</a>
 {{else}}
-<a href="{{.ReviewCartURL}}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center rounded-lg bg-action-green-500 px-4 py-2.5 text-sm font-semibold text-white">Review cart</a>
+<a href="{{.ReviewCartURL}}" {{if not .SameTab}}target="_blank" rel="noopener noreferrer"{{end}} class="inline-flex items-center rounded-lg bg-action-green-500 px-4 py-2.5 text-sm font-semibold text-white">Review cart</a>
 {{end}}
 {{else if .TransferURL}}
-<form method="POST" action="{{.TransferURL}}" target="_blank" rel="noopener noreferrer" hx-boost="false">
+<form method="POST" action="{{.TransferURL}}" {{if not .SameTab}}target="_blank" rel="noopener noreferrer"{{end}} hx-boost="false">
   <input type="hidden" name="idempotency_key" value="{{.IdempotencyKey}}">
   <input type="hidden" name="transfer_request" value="{{.TransferRequestJSON}}">
   {{if .Instacart}}
