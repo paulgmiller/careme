@@ -180,7 +180,7 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		Recipes: p.Saved,
 		Plan:    currentList.Plan,
 	}
-	if err := s.SaveShoppingList(ctx, shoppingList, newHash); err != nil {
+	if err := s.SaveShoppingList(ctx, shoppingList, newHash); err != nil && !errors.Is(err, cache.ErrAlreadyExists) {
 		slog.ErrorContext(ctx, "failed to save finalized shopping list", "hash", newHash, "error", err)
 		http.Error(w, "failed to finalize recipes", http.StatusInternalServerError)
 		return
@@ -489,6 +489,8 @@ func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *g
 	}
 	templateName := "shoppinglist.html"
 	if progress.Fragment {
+		// Only progress fragments forward this hint. The completed list can retry once.
+		view.ExpectSession = r.Header.Get("X-Expect-Session") == "true"
 		templateName = "shopping_content"
 	}
 	renderHTML(w, templates.ShoppingList, templateName, view)
@@ -673,23 +675,24 @@ func (s *server) setFavoriteStore(ctx context.Context, currentUser *utypes.User,
 }
 
 func AugmentParamsFromUser(ctx context.Context, user utypes.User, fio feedback.FeedbackIO, p *generatorParams) {
-	recent := lo.Filter(user.LastRecipes, func(r utypes.Recipe, _ int) bool {
-		// magic number of days. Also should we include non feedback ones in shorter window
-		return r.CreatedAt.After(time.Now().AddDate(0, 0, -14))
-	})
-	hashes := make([]string, 0, len(recent))
-	for _, recipe := range recent {
-		hashes = append(hashes, recipe.Hash)
-	}
+	augmentParamsFromUserAt(ctx, user, fio, p, time.Now())
+}
 
-	// just checking exist enough?
+func augmentParamsFromUserAt(ctx context.Context, user utypes.User, fio feedback.FeedbackIO, p *generatorParams, now time.Time) {
+	cookedCandidates := lo.Filter(user.LastRecipes, func(r utypes.Recipe, _ int) bool {
+		return r.CreatedAt.After(now.Add(-utypes.CookedCooldownWindow))
+	})
+	hashes := lo.Map(cookedCandidates, func(r utypes.Recipe, _ int) string { return r.Hash })
 	cooked := fio.FeedbackByHash(ctx, hashes)
-
-	// doens't change hash
-	p.LastRecipes = lo.FilterMap(recent, func(r utypes.Recipe, _ int) (string, bool) {
-		return r.Title, cooked[r.Hash].Cooked
+	titles := lo.FilterMap(cookedCandidates, func(r utypes.Recipe, _ int) (string, bool) {
+		return r.Title, cooked[r.Hash].Cooked || r.CreatedAt.After(now.Add(-utypes.RecipeCooldownWindow))
 	})
-
+	for _, recipe := range user.DismissedRecipes {
+		if recipe.CreatedAt.After(now.Add(-utypes.RecipeCooldownWindow)) {
+			titles = append(titles, recipe.Title)
+		}
+	}
+	p.LastRecipes = lo.Uniq(titles)
 	p.Directive = user.Directive
 }
 
@@ -712,7 +715,7 @@ func (s *server) kickgeneration(ctx context.Context, p *generatorParams, userID 
 			return
 		}
 
-		if err := s.SaveShoppingList(ctx, shoppingList, hash); err != nil {
+		if err := s.SaveShoppingList(ctx, shoppingList, hash); err != nil && !errors.Is(err, cache.ErrAlreadyExists) {
 			slog.ErrorContext(ctx, "save error", "error", err)
 			if statusErr := s.generationStatuses.Fail(ctx, hash, err); statusErr != nil {
 				slog.ErrorContext(ctx, "failed to record shopping list save failure", "hash", hash, "error", statusErr)

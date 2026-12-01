@@ -86,6 +86,7 @@ type shoppingListPageView struct {
 	HasSavedRecipes      bool
 	Finalized            bool
 	ServerSignedIn       bool
+	ExpectSession        bool // A progress poll came from a previously signed-in list.
 	User                 *utypes.User
 	AuthReturnTo         string
 	UseTodaysIngredients bool

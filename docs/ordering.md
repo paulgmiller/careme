@@ -8,8 +8,7 @@ using a provider lookup during server rendering. It never polls from the browser
 
 This browser contract differs from the [MN Food Club proposal](mnfoodclub-ordering.openapi.yaml),
 which describes a server-to-server JSON API. The Food Club adapter receives
-Careme’s form and calls that upstream API. Applied transfers return to the
-shopping list; unresolved customers navigate to the returned login handoff.
+Careme’s form and calls that upstream API. Applied transfers open the partner cart. Unresolved customers open the partner login handoff.
 Upstream states stay inside the adapter.
 
 ## Browser form
@@ -27,17 +26,16 @@ Upstream states stay inside the adapter.
   request’s return URL; OAuth callbacks use their saved continuation’s return URL.
 
 `OrderView` supplies the POST URL, serialized request, idempotency key, and button
-copy. The template uses a native form with `hx-boost="false"`, `target="_blank"`,
-and `rel="noopener noreferrer"`. Cart submission and any login redirects request
-a new tab to preserve the finalized shopping-list page. Button copy describes the
-action without promising a new tab. Return URLs target `#shopping-finalize-controls`
+copy. The native form submits once. On mobile the form and saved cart links use
+the current tab. On desktop they request a new tab. Providers redirect to
+the cart or sign-in with HTTP 303. Instacart's HTTPS shopping-list URL supports
+opening the installed Instacart app. Return URLs target `#shopping-finalize-controls`
 to land at the cart controls. HTMX refreshes only the cart/build controls with a GET
 when the window regains focus, the document becomes visible, or Back/Forward restores a
 cached page. The GET reads the saved transfer without submitting products again;
 recipe cards and unsent form input stay in place. Overlapping refreshes are dropped.
 Finalized lists without ordering controls show “Shopping list ready.” instead of
-offering Build again. There is no HTMX
-transfer request, status URL, polling, JSON response, or connect-account control.
+offering Build again. The provider handles sign-in during the transfer.
 A native form cannot set a custom header. The Food Club adapter derives its
 upstream `Idempotency-Key` from the authenticated Careme user and form key, since
 Food Club scopes keys across the whole integration rather than by shopper.
@@ -113,12 +111,11 @@ in `internal/providers/kroger/products/openapi.json` and
 ### Transfer flow
 
 1. The POST checks the shopper’s encrypted per-user token and refreshes it when needed.
-2. If a Kroger connection is needed, it immediately returns a 303 redirect to
-   Kroger OAuth. The shopper does not have to click a separate connect button.
+2. If a Kroger connection is needed, the browser opens Kroger OAuth. The shopper does not have to click a separate connect button.
 3. OAuth continuation data preserves the request separately from order transfers.
    `/kroger/callback` validates the state cookie, ownership, and ten-minute age. It exchanges the authorization code, saves the
    encrypted token, and resumes the saved request.
-4. A saved outcome returns a 303 redirect to the saved local shopping list.
+4. After authorization, the callback redirects to the cart on success or to the Careme list on failure.
    Expired access tokens are refreshed internally.
 
 No products are added on shopping-list page load. There are no transfer-status
@@ -141,7 +138,7 @@ HTTP errors on the provider route. They do not create an order transfer.
 
 After authentication succeeds, the handler creates a pending transfer. Missing
 selected item UPCs and cart write errors are saved as failed.
-Both successful and failed transfers redirect to the request’s shopping-list URL.
+Successful transfers open the banner’s cart. Failed transfers return to the shopping list.
 The shopping list replaces the form with “Add to cart failed.” for a failed
 transfer. There is no retry control, and repeated posts or OAuth callbacks reuse
 the saved result without another cart submission.
@@ -205,7 +202,7 @@ shopping snapshot. Older snapshots and items without a selected variant omit it,
 using the partner’s documented default variant selection.
 
 An `applied` response saves the shared transfer result and returns the browser
-to the shopping list. The shared result contains each product’s accepted and
+to the partner cart. The shared result contains each product’s accepted and
 rejected package quantities and rejection reason directly from the partner.
 Partial and all-rejected responses remain applied and retain the supplied cart
 link. The partner’s product IDs, totals, statuses, and cart URLs must be valid;
@@ -232,22 +229,39 @@ for future identity hints.
 ## Instacart shopping lists
 
 Set `INSTACART_API_KEY` to enable `POST /instacart/order-transfers`. The provider
-registry currently offers Instacart only for IDs recognized by the Albertsons
-provider, including Albertsons, Safeway, and Haggen. Whole Foods is excluded. Mock
+registry offers Instacart for Kroger, Albertsons family stores (including Safeway
+and Haggen), ALDI, H-E-B, and Publix. Configured Instacart replaces the native
+Kroger shopping option; without an Instacart key, configured native Kroger
+ordering remains available. Whole Foods is excluded. Mock
 mode still uses only the mock provider. Localhost and loopback `PUBLIC_ORIGIN`
 hosts always select `https://connect.dev.instacart.tools`, overriding an explicit
 production endpoint; use a development key locally. For other origins,
 `INSTACART_BASE_URL` defaults to `https://connect.instacart.com` and can explicitly
 select the development endpoint. `deploy/deploy.sh` explicitly sets the development
-endpoint for `caremetest` staging, which requires a development API key.
+endpoint for `caremetest` staging, which requires a development API key. Production
+uses the production endpoint. Both namespaces load `INSTACART_API_KEY` from their
+own `instacart` secret; provision a production key in the `careme` namespace
+before deploying.
 
 Instacart follows the same native form, sign-in return, conditional reservation,
 and saved `Transfer` flow as Kroger and MN Food Club. The key is the finalized
 list hash, scoped to the authenticated Careme user. Reposts reuse the saved
 outcome without comparing the submitted payload. There are no query-string
 statuses, browser polling, extra recipe-handler interfaces, or multiple ordering
-forms. The cache-bound view reads the saved result and supplies the existing
-form, review link, or failure label. View rendering never calls Instacart.
+forms. Existing native Kroger transfers and connections are retained, but do not
+control the Instacart option. New links include a `retailer_key` hint derived from
+the source chain: prefixed store IDs use their prefix, while numeric Kroger IDs
+use the stored chain name, lowercased with spaces replaced by hyphens (for example,
+`QFC` becomes `qfc` and `Fred Meyer` becomes `fred-meyer`). Kroger's `FRED` alias
+also maps to `fred-meyer`; a missing Kroger chain uses `kroger`. The QFC,
+Fred Meyer, and Kroger keys were checked against Instacart's nearby-retailers API.
+ALDI and Publix use `aldi` and `publix`; H-E-B's `heb` prefix maps to `h-e-b`.
+These keys were also verified with the nearby-retailers API.
+The hint is documented for recipe links; support on shopping-list links remains
+experimental. Existing cached links retain their saved URLs. Shoppers can change
+their retailer on Instacart. The cache-bound view reads the saved
+result and supplies the existing form, review link, or failure label. View
+rendering never calls Instacart.
 
 Both the creation button and saved link use “Shop on Instacart” with the official
 full-color carrot and approved dark CTA styling. Other providers retain their
@@ -255,9 +269,14 @@ existing controls.
 
 The API request creates a shopping-list page with every displayed item, including
 pantry ingredients and selected wines. The full Careme return URL is sent both
-in `instructions` and as `partner_linkback_url`. Names drive matching; source product and
-variant IDs and source-store package counts are not Instacart identifiers or
-measurements. Positive numeric recipe amounts with supported units become
+in `instructions` and as `partner_linkback_url`. Nonempty selected variant IDs
+are sent as `upcs`, alongside ingredient names. Among the providers currently
+routed to Instacart, only Kroger supplies variant IDs, populated from item UPCs.
+Thirteen-digit identifiers gain a leading zero to use the equivalent fourteen-digit
+GTIN representation; twelve- and fourteen-digit values retain their format.
+Instacart prioritizes UPC matching when supplied.
+Source product IDs are not sent as Instacart identifiers. Source-store package
+counts are not sent as measurements. Positive numeric recipe amounts with supported units become
 `line_item_measurements`. Other amounts remain display text, and every original
 amount is retained for review. No ingredient is omitted for an unknown unit.
 Unlike catalog-based providers, Instacart requires nonempty item names and allows
@@ -265,8 +284,8 @@ items without product IDs.
 
 An API success saves an `applied` handoff with the generated URL as `cart_url`.
 This confirms creation of the shopping page, not acceptance of any cart products;
-no accepted or rejected cart quantities are invented. Successful POSTs redirect
-directly to the saved Instacart shopping page, including repeat submissions.
+no accepted or rejected cart quantities are invented. A successful POST returns
+the saved Instacart shopping page as the destination, including on repeat submissions.
 Failed or pending handoffs return to the current request's local shopping-list URL.
 The shopper selects a supported retailer, reviews matches and quantities,
 and adds products to their cart on Instacart. Careme does not select the source
@@ -291,13 +310,12 @@ or OAuth callback registration are needed. Generate and finalize a shopping
 list, then submit “Add to mock cart”. The provider accepts items with `buy`
 rounded up to whole packages and excludes items with no `buy`. Invalid
 quantities are logged and use one package in every order provider. It saves a shared
-`Transfer` and redirects back to the shopping list. “Review cart”
-opens the local `/mock/order-transfers/<id>` endpoint, which displays the saved
+`Transfer` and opens the cart. “Review cart” reopens the local `/mock/order-transfers/<id>` endpoint, which displays the saved
 result as JSON. Repeated submissions reuse the result without adding again.
 
 Mock transfers use `mock_order_transfers/<user ID>/<idempotency key>` and remain
 separate from real provider records. The normal web E2E test follows this native
-form POST through the redirect and checks the resulting shopping list and cart.
+form POST through the redirect and checks the saved cart and the review link on the shopping list.
 Kroger's own tests cover OAuth and upstream API contracts separately.
 
 ## Adding a destination
@@ -322,3 +340,20 @@ show “Add to cart failed.” without a form. Missing transfers keep Add to car
 Read or decoding errors fail the page request. There is no browser status fetch.
 The saved handoff remains after checkout or cart edits; this is transfer history,
 not a live cart read. A different finalized list has its own idempotency key.
+
+### Future multiple-destination UI
+
+The current view builder selects one destination. When adding multiple ordering
+links, return an ordered collection of destination views from the registry and
+pass it through the shopping-list and finalize-control views. Render one existing
+handoff form or saved link per destination, with provider names on review links
+and failures so the controls remain distinguishable. Keep eligibility and ordering
+in the registry rather than the template.
+
+Each destination must retain its own transfer state, provider cache prefix,
+authentication, and idempotency handling. A saved or failed Kroger transfer must
+not suppress the Instacart option, or vice versa. Preserve contextual errors for
+transfer-read failures rather than silently dropping destinations. Test mixed
+states, user isolation, empty purchasable lists, and finalize-control refreshes
+before offering multiple links. No transfer-cache migration is needed merely to
+render multiple destinations.

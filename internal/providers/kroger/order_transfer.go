@@ -19,7 +19,7 @@ func (a *OrderHandler) createTransfer(w http.ResponseWriter, r *http.Request, us
 	var previous ordertypes.Transfer
 	if err := a.loadJSON(ctx, key, &previous); err == nil {
 		// A finalized list key identifies the payload; always reuse the saved result.
-		http.Redirect(w, r, input.ReturnURL, http.StatusSeeOther)
+		http.Redirect(w, r, previous.Destination(input.ReturnURL), http.StatusSeeOther)
 		return
 	} else if !errors.Is(err, cache.ErrNotFound) {
 		http.Error(w, "Unable to read cart transfer.", http.StatusInternalServerError)
@@ -52,5 +52,5 @@ func (a *OrderHandler) createTransfer(w http.ResponseWriter, r *http.Request, us
 		http.Error(w, "Unable to save your cart result. Review your Kroger cart.", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, input.ReturnURL, http.StatusSeeOther)
+	http.Redirect(w, r, transfer.Destination(input.ReturnURL), http.StatusSeeOther)
 }

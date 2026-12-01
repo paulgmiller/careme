@@ -89,7 +89,7 @@ func testService() (*service, *campaignGeneratorStub, *campaignImageStub, *statu
 	g.images = recipes.NewRecipeImageGenerator(images.ImageStore, images)
 	return &service{
 		locations: advertisedLocationStoreStub{}, generator: g, store: recipes.IO(c),
-		statuses: statuses, wait: func() {},
+		wait: func() {},
 	}, g, images, statuses
 }
 
@@ -144,18 +144,12 @@ func TestRunOnceReportsFailuresWithoutRestartingExistingParams(t *testing.T) {
 	require.ErrorContains(t, s.RunOnce(t.Context(), campaignTestTime), "flex unavailable")
 	require.Len(t, g.params, len(generatedCampaignLocationIDs))
 	for _, p := range g.params {
-		state, err := statuses.Load(t.Context(), p.Hash())
-		require.NoError(t, err)
-		assert.Contains(t, state.Failed, "flex unavailable")
+		_, err := statuses.Load(t.Context(), p.Hash())
+		require.ErrorIs(t, err, cache.ErrNotFound, "background failures must not create interactive status")
 	}
 	g.err = nil
 	require.ErrorContains(t, s.RunOnce(t.Context(), campaignTestTime), "generation already admitted; shopping list is not ready")
 	assert.Len(t, g.params, len(generatedCampaignLocationIDs))
-	for _, p := range g.params {
-		state, err := statuses.Load(t.Context(), p.Hash())
-		require.NoError(t, err)
-		assert.Contains(t, state.Failed, "flex unavailable")
-	}
 }
 
 func TestGenerateDoesNotTreatCacheFailureAsMiss(t *testing.T) {
@@ -317,9 +311,9 @@ func TestCampaignDoesNotRestartAdmittedGeneration(t *testing.T) {
 			s, g, _, statuses := testService()
 			p := recipes.DefaultParams(&locations.Location{ID: "70100023"}, time.Now())
 			require.NoError(t, s.store.SaveParams(t.Context(), p))
-			require.NoError(t, s.statuses.Start(t.Context(), p.Hash(), "existing owner"))
+			require.NoError(t, statuses.Start(t.Context(), p.Hash(), "existing owner"))
 			if failed {
-				require.NoError(t, s.statuses.Fail(t.Context(), p.Hash(), errors.New("existing failure")))
+				require.NoError(t, statuses.Fail(t.Context(), p.Hash(), errors.New("existing failure")))
 			}
 			before, err := statuses.Load(t.Context(), p.Hash())
 			require.NoError(t, err)
@@ -350,7 +344,7 @@ func TestCampaignCompletedReusePreservesStatus(t *testing.T) {
 			s, g, images, statuses := testService()
 			p := recipes.DefaultParams(&locations.Location{ID: "70100023"}, time.Now())
 			list := &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Existing meal"}}}
-			require.NoError(t, s.statuses.Start(t.Context(), p.Hash(), "original progress"))
+			require.NoError(t, statuses.Start(t.Context(), p.Hash(), "original progress"))
 			if completedDuringAdmission {
 				s.store = completedCampaignAdmission{recipeStore: s.store, list: list}
 			} else {

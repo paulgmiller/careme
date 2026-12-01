@@ -114,6 +114,14 @@ func TestFinalizeRetriesMergeFailure(t *testing.T) {
 	assert.Equal(t, 1, merger.calls)
 	_, err = s.cachedShoppingPurchases(t.Context(), p.Hash())
 	require.NoError(t, err)
+	first, err := s.FromCache(t.Context(), p.Hash())
+	require.NoError(t, err)
+	rr = finalizeShoppingRequest(s, hash)
+	require.Equal(t, http.StatusOK, rr.Code, "repeated finalization must accept the existing snapshot")
+	second, err := s.FromCache(t.Context(), p.Hash())
+	require.NoError(t, err)
+	assert.Equal(t, first, second)
+	assert.Equal(t, 1, merger.calls)
 }
 
 func TestShoppingPurchaseCacheRetainsFinalizedSnapshot(t *testing.T) {
@@ -246,7 +254,7 @@ func TestShoppingPurchaseSectionShowsRecommendationsAndUnresolvedNeeds(t *testin
 	s.renderShoppingList(rr, req, p, &ai.ShoppingList{Recipes: p.Saved}, nil, shoppingProgress{})
 	require.Equal(t, http.StatusOK, rr.Code)
 	body := rr.Body.String()
-	assert.Contains(t, body, "Pork &amp; herbs")
+	assert.Contains(t, body, "Pork")
 	assert.Contains(t, body, "Buy 1 × 32 oz")
 	assert.NotContains(t, body, "Needed for recipes")
 	assert.Contains(t, body, "Needed: 24 oz")

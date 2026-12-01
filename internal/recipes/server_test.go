@@ -118,6 +118,7 @@ func TestNotFoundReportedErrorOrUnknownGenerationShowsExpectedPage(t *testing.T)
 				require.NoError(t, s.generationStatuses.Fail(t.Context(), hash, errors.New("store returned 404")))
 			},
 		},
+		{name: "status missing", wantRetry: true, setup: func(testing.TB, *server, string) {}},
 		{
 			name:     "untimed legacy progress",
 			wantText: "Planning your meals…",
@@ -125,12 +126,12 @@ func TestNotFoundReportedErrorOrUnknownGenerationShowsExpectedPage(t *testing.T)
 				s.generationStatuses.(*fakeStatusStore).setProgress(hash, "Planning your meals…")
 			},
 		},
-		{name: "status missing", wantRetry: true, setup: func(testing.TB, *server, string) {}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newTestServer(t, withTestStatusStore(newFakeStatusStore()))
+			t.Cleanup(s.wg.Wait)
 			p := DefaultParams(&locations.Location{ID: "70000123", Name: "Test"}, time.Now())
 			require.NoError(t, s.SaveParams(t.Context(), p))
 			tt.setup(t, s, p.Hash())
@@ -195,7 +196,7 @@ func TestHandleRetryGenerationKicksAndRedirects(t *testing.T) {
 	assert.NotContains(t, status.Failed, "first attempt failed")
 }
 
-func TestHandleRecipesLocationRedirectsToHashAndThenNotFound(t *testing.T) {
+func TestHandleRecipesLocationAsksBeforeInteractiveGeneration(t *testing.T) {
 	t.Parallel()
 	location := &locations.Location{
 		ID:      "70100023",
@@ -227,9 +228,11 @@ func TestHandleRecipesLocationRedirectsToHashAndThenNotFound(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, followRR.Code)
 	assert.Contains(t, followRR.Body.String(), "Try again, chef")
+	assert.Contains(t, followRR.Body.String(), `method="POST"`)
+	assert.Contains(t, followRR.Body.String(), `action="/recipes/`+p.Hash()+`/retry"`)
 	select {
 	case <-generator.called:
-		t.Fatal("GET location redirect should not start generation")
+		t.Fatal("GET must ask before starting interactive generation")
 	default:
 	}
 }
@@ -1411,7 +1414,7 @@ func (c *captureKickgenerationGenerator) LastParams() *generatorParams {
 	return &clone
 }
 
-func TestKickgeneration_OnlyAvoidsRecentlyCookedRecipes(t *testing.T) {
+func TestKickgeneration_AvoidsRecentlyCookedAndSavedRecipes(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	storage := users.NewStorage(cacheStore)
@@ -1450,8 +1453,8 @@ func TestKickgeneration_OnlyAvoidsRecentlyCookedRecipes(t *testing.T) {
 
 	captured := generator.LastParams()
 	require.NotNil(t, captured)
-	if got, want := captured.LastRecipes, []string{"Cooked Recently"}; !slices.Equal(got, want) {
-		t.Fatalf("expected only recently cooked recipes in avoid list, got %v", got)
+	if got, want := captured.LastRecipes, []string{"Cooked Recently", "Only Saved"}; !slices.Equal(got, want) {
+		t.Fatalf("expected recently cooked and saved recipes in avoid list, got %v", got)
 	}
 }
 
@@ -3245,6 +3248,107 @@ func TestRecipeImagesGenerateInBackground(t *testing.T) {
 	exists, err := s.images.Exists(t.Context(), recipe.ComputeHash())
 	require.NoError(t, err)
 	require.False(t, exists)
+}
+
+type shoppingRaceGenerator struct {
+	*captureKickgenerationGenerator
+	generate func(context.Context, *generatorParams) (*ai.ShoppingList, error)
+}
+
+func (f shoppingRaceGenerator) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+	return f.generate(ctx, p)
+}
+
+func TestInteractiveRequestRacesBackgroundGeneration(t *testing.T) {
+	for _, first := range []string{"interactive", "background", "before confirmation"} {
+		t.Run(first, func(t *testing.T) {
+			started := make(chan struct{})
+			release := make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			location := &locations.Location{ID: "70000123", Name: "Store", ZipCode: "94105"}
+			s := newTestServer(t, withTestLocationServer(staticLocationLookup{location: location}), withTestGenerator(shoppingRaceGenerator{&captureKickgenerationGenerator{}, func(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+				close(started)
+				<-release
+				return &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Interactive dinner"}}}, nil
+			}}))
+			t.Cleanup(func() { unblock(); s.wg.Wait() })
+			p := DefaultParams(location, time.Date(2026, 7, 29, 9, 0, 0, 0, time.UTC))
+			// This is the only shared state left by an unfinished campaign/mail job.
+			require.NoError(t, s.SaveParams(t.Context(), p))
+			req := httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil)
+			rr := httptest.NewRecorder()
+			s.handleRecipes(rr, req)
+			require.Equal(t, http.StatusOK, rr.Code)
+			assert.Contains(t, rr.Body.String(), "Try again, chef")
+			assert.Contains(t, rr.Body.String(), `action="/recipes/`+p.Hash()+`/retry"`)
+			select {
+			case <-started:
+				t.Fatal("GET must not start generation")
+			default:
+			}
+			background := &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Background dinner"}}}
+			if first == "before confirmation" {
+				require.NoError(t, s.SaveShoppingList(t.Context(), background, p.Hash()))
+			}
+			confirm := func() *httptest.ResponseRecorder {
+				post := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/retry", nil)
+				post.SetPathValue("hash", p.Hash())
+				response := httptest.NewRecorder()
+				s.handleRetryGeneration(response, post)
+				return response
+			}
+			response := confirm()
+			require.Equal(t, http.StatusSeeOther, response.Code)
+			redirect, err := url.Parse(response.Header().Get("Location"))
+			require.NoError(t, err)
+			resultHash := redirect.Query().Get(queryArgHash)
+			if first == "before confirmation" {
+				require.Equal(t, p.Hash(), resultHash)
+				_, err := s.generationStatuses.Load(t.Context(), p.Hash())
+				require.ErrorIs(t, err, cache.ErrNotFound, "a ready result must not start interactive generation")
+				select {
+				case <-started:
+					t.Fatal("POST must reuse a background result that is already ready")
+				default:
+				}
+				return
+			}
+			retry := *p
+			retry.RetryOf = p.Hash()
+			require.Equal(t, retry.Hash(), resultHash)
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				t.Fatal("confirmed POST did not start interactive generation")
+			}
+			// Another viewer shares the active interactive attempt.
+			second := httptest.NewRecorder()
+			s.handleRecipes(second, httptest.NewRequest(http.MethodGet, redirect.String(), nil))
+			require.Equal(t, http.StatusOK, second.Code)
+			if first == "background" {
+				require.NoError(t, s.SaveShoppingList(t.Context(), background, p.Hash()))
+			}
+			unblock()
+			s.wg.Wait()
+			if first == "interactive" {
+				require.NoError(t, s.SaveShoppingList(t.Context(), background, p.Hash()))
+			}
+			progress, err := s.generationStatuses.Load(t.Context(), resultHash)
+			require.NoError(t, err)
+			assert.Empty(t, progress.Failed)
+			for hash, title := range map[string]string{p.Hash(): "Background dinner", resultHash: "Interactive dinner"} {
+				saved, err := s.FromCache(t.Context(), hash)
+				require.NoError(t, err)
+				require.Len(t, saved.Recipes, 1)
+				assert.Equal(t, title, saved.Recipes[0].Title)
+				page := httptest.NewRecorder()
+				s.handleRecipes(page, httptest.NewRequest(http.MethodGet, "/recipes?h="+hash, nil))
+				require.Equal(t, http.StatusOK, page.Code)
+				assert.Contains(t, page.Body.String(), title)
+			}
+		})
+	}
 }
 
 func TestSingleRecipeRegenerationMissingParamsFailsBeforeAI(t *testing.T) {

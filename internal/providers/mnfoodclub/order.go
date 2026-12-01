@@ -187,13 +187,9 @@ func orderItems(input ordertypes.TransferRequest) handoffRequest {
 }
 
 func redirectOrder(w http.ResponseWriter, r *http.Request, transfer ordertypes.Transfer, returnURL string) {
-	if transfer.Status == ordertypes.TransferPending {
-		if transfer.CartURL == "" {
-			http.Error(w, "MN Food Club transfer has no saved handoff yet.", http.StatusInternalServerError)
-			return
-		}
-		http.Redirect(w, r, transfer.CartURL, http.StatusSeeOther)
+	if transfer.Status == ordertypes.TransferPending && transfer.CartURL == "" {
+		http.Error(w, "MN Food Club transfer has no saved handoff yet.", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, returnURL, http.StatusSeeOther)
+	http.Redirect(w, r, transfer.Destination(returnURL), http.StatusSeeOther)
 }

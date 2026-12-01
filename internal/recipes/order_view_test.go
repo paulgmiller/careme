@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,6 +46,35 @@ func TestPopulateOrderViewUsesDestinationPresentation(t *testing.T) {
 	}
 	assert.NotContains(t, page.String(), "Kroger")
 	assert.NotContains(t, page.String(), `name="store_id"`)
+}
+
+func TestShoppingOrderPreservesIngredientNameThroughCatalogAndCache(t *testing.T) {
+	s := newTestServer(t)
+	needed := "1 medium, yielding 1 teaspoon zest and 2 tablespoons juice"
+	s.shoppingMerger = shoppingMergerFunc(func(context.Context, []ai.Ingredient, []ai.InputIngredient) ([]ai.ShoppingItem, error) {
+		return []ai.ShoppingItem{{ProductID: "lemon", Name: "Organic lemon", Needed: needed, Buy: new(float64(1))}}, nil
+	})
+	require.NoError(t, s.mergeAndCacheShoppingList(t.Context(), "lemon-list",
+		[]ai.Ingredient{{ProductID: "lemon", Name: "Organic lemon", Quantity: needed}},
+		[]ai.InputIngredient{{ProductID: "lemon", VariantID: "lemon-upc", Description: "Fresh Organic Lemon - Each", Size: "1 each", AisleNumber: "Produce"}}))
+	purchases, err := s.cachedShoppingPurchases(t.Context(), "lemon-list")
+	require.NoError(t, err)
+	require.Len(t, purchases, 1)
+	require.Len(t, purchases[0].Items, 1)
+	view := shoppingListPageView{Hash: "lemon-list", Purchases: purchases}
+	view.User = &utypes.User{ID: "viewer"}
+	s.orderView = orderViewBuilderFunc(func(input ordertypes.OrderViewInput) (*ordertypes.OrderView, error) {
+		require.Len(t, input.Items, 1)
+		assert.Equal(t, ai.ShoppingItem{ProductID: "lemon", VariantID: "lemon-upc", Name: "Organic lemon", Needed: needed, Buy: new(float64(1))}, input.Items[0])
+		return nil, nil
+	})
+	require.NoError(t, s.populateOrderView(httptest.NewRequest(http.MethodGet, "/recipes?h=lemon-list", nil), &view))
+	var page bytes.Buffer
+	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&page, "shopping_purchase_section", view))
+	assert.Contains(t, page.String(), "Buy 1 × 1 each")
+	assert.Contains(t, page.String(), needed)
+	assert.Contains(t, page.String(), "Organic lemon")
+	assert.NotContains(t, page.String(), "Fresh Organic Lemon - Each")
 }
 
 func TestPopulateOrderViewOptionalDestinationAndFailure(t *testing.T) {
@@ -147,15 +177,43 @@ func TestShoppingControlsRefreshOnReturn(t *testing.T) {
 	}
 }
 
-func TestCartHandoffOpensNewTab(t *testing.T) {
-	_ = newTestServer(t)
-	var form bytes.Buffer
-	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&form, "shopping_order_form", ordertypes.OrderView{TransferURL: "/mnfoodclub/order-transfers", TransferLabel: "Add to MN Food Club cart"}))
-	assert.Contains(t, form.String(), `target="_blank"`)
-	assert.Contains(t, form.String(), `rel="noopener noreferrer"`)
-	assert.Contains(t, form.String(), ">Add to MN Food Club cart</button>")
-	assert.NotContains(t, form.String(), "opens a new tab")
-	assert.Contains(t, form.String(), `hx-boost="false"`)
+func TestCartNavigationByDevice(t *testing.T) {
+	s := newTestServer(t)
+	for _, tc := range []struct {
+		name, mobileHint, userAgent string
+		newTab                      bool
+	}{
+		{"desktop", "?0", "Mozilla/5.0 (X11; Linux x86_64) Chrome/158.0", true},
+		{"Android mobile hint", "?1", "", false},
+		{"Pixel browser or TWA", "", "Mozilla/5.0 (Linux; Android 10; K) Chrome/158.0 Mobile Safari/537.36", false},
+		{"iPhone Safari", "", "Mozilla/5.0 (iPhone) Mobile/15E148 Safari/604.1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/recipes?h=list", nil)
+			req.Header.Set("User-Agent", tc.userAgent)
+			req.Header.Set("Sec-CH-UA-Mobile", tc.mobileHint)
+			for _, order := range []ordertypes.OrderView{
+				{TransferURL: "/instacart/order-transfers", Instacart: true},
+				{ReviewCartURL: "https://www.instacart.com/list", Instacart: true},
+				{ReviewCartURL: "https://www.qfc.com/cart"},
+			} {
+				s.orderView = orderViewBuilderFunc(func(ordertypes.OrderViewInput) (*ordertypes.OrderView, error) { return &order, nil })
+				view := shoppingListPageView{Purchases: []shoppingPurchaseGroup{{Items: []shoppingPurchaseItem{{ProductID: "food", Buy: new(float64(1))}}}}}
+				view.User = &utypes.User{ID: "viewer"}
+				require.NoError(t, s.populateOrderView(req, &view))
+				var form bytes.Buffer
+				require.NoError(t, templates.ShoppingList.ExecuteTemplate(&form, "shopping_order_form", view.Order))
+				body := form.String()
+				if order.TransferURL != "" {
+					require.Contains(t, body, `method="POST" action="/instacart/order-transfers"`)
+					assert.Contains(t, body, `hx-boost="false"`)
+				} else {
+					require.Contains(t, body, `href="`+order.ReviewCartURL+`"`)
+				}
+				assert.Equal(t, tc.newTab, strings.Contains(body, `target="_blank"`))
+			}
+		})
+	}
 }
 
 func TestFinalizedCartStateAfterLoginReturn(t *testing.T) {
