@@ -100,9 +100,10 @@ func (h *handler) transfer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Sign in to transfer your cart", http.StatusUnauthorized)
 		return
 	}
-	if _, err := readTransfer(r.Context(), h.cache, userID, id); errors.Is(err, cache.ErrNotFound) {
+	transfer, err := readTransfer(r.Context(), h.cache, userID, id)
+	if errors.Is(err, cache.ErrNotFound) {
 		// The mock accepts purchase quantities without external product matching.
-		transfer := ordertypes.Transfer{TransferID: id, Status: ordertypes.TransferApplied, CartURL: transferURL + "/" + url.PathEscape(id)}
+		transfer = ordertypes.Transfer{TransferID: id, Status: ordertypes.TransferApplied, CartURL: transferURL + "/" + url.PathEscape(id)}
 		for _, item := range input.Items {
 			quantity := item.PackageQuantity()
 			if quantity == 0 {
@@ -123,7 +124,7 @@ func (h *handler) transfer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unable to read mock transfer", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, input.ReturnURL, http.StatusSeeOther)
+	http.Redirect(w, r, transfer.Destination(input.ReturnURL), http.StatusSeeOther)
 }
 
 // cart lets the local Review cart link display the mock's saved result.

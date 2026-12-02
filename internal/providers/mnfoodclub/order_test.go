@@ -76,7 +76,7 @@ func TestOrderAppliedRelaysFormAndReusesResult(t *testing.T) {
 	})
 	response := postTransfer(t, h, orderInput())
 	require.Equal(t, http.StatusSeeOther, response.Code, response.Body.String())
-	assert.Equal(t, "/recipes?h=list", response.Header().Get("Location"))
+	assert.Equal(t, "https://shop.foodclub.test/cart", response.Header().Get("Location"))
 	assert.Equal(t, "no-store", response.Header().Get("Cache-Control"))
 	transfer, err := loadOrderTransfer(t.Context(), c, "mock-clerk-user-id", "list")
 	require.NoError(t, err)
@@ -84,7 +84,7 @@ func TestOrderAppliedRelaysFormAndReusesResult(t *testing.T) {
 	input := orderInput()
 	input.Items = []ai.ShoppingItem{{ProductID: "different"}}
 	input.ReturnURL = "/recipes?h=other"
-	assert.Equal(t, input.ReturnURL, postTransfer(t, h, input).Header().Get("Location"))
+	assert.Equal(t, "https://shop.foodclub.test/cart", postTransfer(t, h, input).Header().Get("Location"))
 	view, err := OrderViewForUser(t.Context(), c, client, ordertypes.OrderViewInput{UserID: "mock-clerk-user-id", ListKey: "list"})
 	require.NoError(t, err)
 	assert.Equal(t, transfer.CartURL, view.ReviewCartURL)
@@ -137,7 +137,7 @@ func TestOrderPendingRedirectsToLoginAndRefreshesOnServer(t *testing.T) {
 	}, transfer.Items)
 	_, err = OrderViewForUser(t.Context(), c, client, input)
 	require.NoError(t, err)
-	assert.Equal(t, "/recipes?h=list", postTransfer(t, h, orderInput()).Header().Get("Location"))
+	assert.Equal(t, "https://shop.foodclub.test/cart", postTransfer(t, h, orderInput()).Header().Get("Location"))
 	assert.Equal(t, int32(1), posts.Load())
 	assert.Equal(t, int32(2), gets.Load(), "applied transfers no longer need status reads")
 }

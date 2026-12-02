@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"careme/internal/config"
 	locationtypes "careme/internal/locations/types"
 	ordertypes "careme/internal/orders/types"
+	"careme/internal/routing"
 	"careme/internal/templates"
 
 	"github.com/stretchr/testify/assert"
@@ -70,7 +72,6 @@ func TestOrderPayloadAndSavedTransfer(t *testing.T) {
 		body, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
 		assert.NotContains(t, string(body), "source-product")
-		assert.NotContains(t, string(body), "source-variant")
 		assert.NotContains(t, string(body), `"product_ids"`)
 		assert.NotContains(t, string(body), `"enable_pantry_items"`)
 		var payload shoppingList
@@ -84,7 +85,7 @@ func TestOrderPayloadAndSavedTransfer(t *testing.T) {
 		assert.Equal(t, []string{"https://careme.test/recipes?h=list-hash#shopping-finalize-controls"}, payload.Instructions)
 		assert.Equal(t, "https://careme.test/recipes?h=list-hash#shopping-finalize-controls", payload.LandingPage.LinkbackURL)
 		require.Len(t, payload.Items, 3)
-		assert.Equal(t, lineItem{Name: `Chicken & "herbs"`, DisplayText: `Chicken & "herbs" — 2 lbs`, Measurements: []measurement{{Quantity: 2, Unit: "pound"}}}, payload.Items[0])
+		assert.Equal(t, lineItem{Name: `Chicken & "herbs"`, DisplayText: `Chicken & "herbs" — 2 lbs`, UPCs: []string{"source-variant"}, Measurements: []measurement{{Quantity: 2, Unit: "pound"}}}, payload.Items[0])
 		assert.Equal(t, []measurement{{Quantity: 4.5, Unit: "tablespoon"}}, payload.Items[1].Measurements)
 		assert.Equal(t, lineItem{Name: "Wine", DisplayText: "Wine — 1 bottle"}, payload.Items[2])
 		return response(200, `{"products_link_url":"https://www.instacart.com/store/shopping_lists/1"}`), nil
@@ -111,6 +112,16 @@ func TestOrderPayloadAndSavedTransfer(t *testing.T) {
 	handler.auth = requestAuth{AuthClient: auth.DefaultMock(), userID: "second-user"}
 	assert.Equal(t, 303, submit(handler, orderForm(t, orderInput(), "list-hash")).Code)
 	assert.Equal(t, 3, calls)
+}
+
+func TestOrderViewRetainsExistingCachedLink(t *testing.T) {
+	store := cache.NewInMemoryCache()
+	require.NoError(t, store.Put(t.Context(), "instacart_order_transfers/viewer/list",
+		`{"transfer_id":"list","status":"applied","cart_url":"https://www.instacart.com/existing-list"}`, cache.Unconditional()))
+	view, err := OrderViewForUser(t.Context(), store, ordertypes.OrderViewInput{UserID: "viewer", ListKey: "list"})
+	require.NoError(t, err)
+	assert.Equal(t, "https://www.instacart.com/existing-list", view.ReviewCartURL)
+	assert.Empty(t, view.TransferURL)
 }
 
 type requestAuth struct {
@@ -220,6 +231,38 @@ func TestInvalidOrders(t *testing.T) {
 	}
 	// The old form contract is intentionally gone.
 	assert.Equal(t, 400, submit(handler, url.Values{"items": {`[{"name":"Food"}]`}, "location": {`{"id":"store"}`}, "return_url": {"/recipes"}, "list_key": {"list"}}).Code)
+}
+
+func TestRejectedSessionReachesOrderSignIn(t *testing.T) {
+	authClient, err := auth.NewFromConfig(&config.Config{Clerk: config.ClerkConfig{SecretKey: "test"}})
+	require.NoError(t, err)
+	handler := testHandler(t, cache.NewInMemoryCache(), transportFunc(func(_ *http.Request) (*http.Response, error) {
+		return nil, errors.New("unexpected Instacart request before sign-in")
+	}))
+	handler.auth = authClient
+	mux := http.NewServeMux()
+	handler.Register(routing.Wrap(mux, authClient.WithAuthHTTP))
+	mux.HandleFunc("GET /sign-in", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	server := httptest.NewTLSServer(mux)
+	t.Cleanup(server.Close)
+
+	client := server.Client()
+	client.Jar, err = cookiejar.New(nil)
+	require.NoError(t, err)
+	origin, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	// A decodable JWT without a key ID triggers Clerk's verification failure locally.
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256"}`))
+	client.Jar.SetCookies(origin, []*http.Cookie{{Name: "__session", Value: header + ".e30.AA", Path: "/", Secure: true}})
+
+	input := orderInput()
+	resp, err := client.PostForm(server.URL+orderTransferURL, orderForm(t, input, "list-hash"))
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "/sign-in", resp.Request.URL.Path)
+	assert.Equal(t, base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)), resp.Request.URL.Query().Get("return_to_b64"))
+	assert.Empty(t, client.Jar.Cookies(origin))
 }
 
 func TestSignInAndCrossOrigin(t *testing.T) {

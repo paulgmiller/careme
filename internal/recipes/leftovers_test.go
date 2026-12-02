@@ -248,10 +248,13 @@ func TestLeftoversRecipeUsesExistingSaveAndFeedbackPage(t *testing.T) {
 		h.recentMeals(updated, &input)
 		if action == "save" {
 			require.Len(t, updated.LastRecipes, 1)
+			assert.Empty(t, updated.DismissedRecipes)
 			assert.Contains(t, input.RecentMeals, recipe.Title)
 			assert.Contains(t, result.Body.String(), "Dismiss")
 		} else {
 			assert.Empty(t, updated.LastRecipes)
+			require.Len(t, updated.DismissedRecipes, 1)
+			assert.Equal(t, hash, updated.DismissedRecipes[0].Hash)
 			assert.Empty(t, input.RecentMeals)
 		}
 	}
