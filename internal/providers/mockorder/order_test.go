@@ -29,15 +29,16 @@ func TestTransferPersistsAndReusesResult(t *testing.T) {
 	view, err := OrderView(t.Context(), c, input)
 	require.NoError(t, err)
 	form := url.Values{"idempotency_key": {view.IdempotencyKey}, "transfer_request": {view.TransferRequestJSON}}
-	post := func() *httptest.ResponseRecorder {
+	post := func(prefer string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, transferURL, strings.NewReader(form.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Prefer", prefer)
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
 		return w
 	}
-	response := post()
-	assert.Equal(t, http.StatusSeeOther, response.Code)
+	response := post("return=minimal")
+	assert.Equal(t, http.StatusNoContent, response.Code)
 	assert.Equal(t, "/mock/order-transfers/list", response.Header().Get("Location"))
 	assert.Equal(t, "no-store", response.Header().Get("Cache-Control"))
 	transfer, err := readTransfer(t.Context(), c, input.UserID, input.ListKey)
@@ -50,7 +51,7 @@ func TestTransferPersistsAndReusesResult(t *testing.T) {
 	assert.Empty(t, view.TransferURL)
 	// Changed items under the same key cannot replace the saved outcome.
 	form.Set("transfer_request", `{"items":[{"name":"Rice"}],"return_url":"/recipes?h=list"}`)
-	assert.Equal(t, http.StatusSeeOther, post().Code)
+	assert.Equal(t, http.StatusSeeOther, post("").Code)
 	repeated, err := readTransfer(t.Context(), c, input.UserID, input.ListKey)
 	require.NoError(t, err)
 	assert.Equal(t, transfer, repeated)

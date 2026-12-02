@@ -1,6 +1,6 @@
 # Cart transfers
 
-Careme's shopping list submits a normal browser form to its ordering destination.
+Careme's shopping list submits a form to its ordering destination.
 The destination handler owns authentication, product matching, cart writes,
 idempotency and redirects. The shopping list renders an “Add to cart” form,
 a saved cart link, or a failure label,
@@ -26,10 +26,12 @@ Upstream states stay inside the adapter.
   request’s return URL; OAuth callbacks use their saved continuation’s return URL.
 
 `OrderView` supplies the POST URL, serialized request, idempotency key, and button
-copy. The native form submits once. On mobile the form and saved cart links use
-the current tab. On desktop they request a new tab. Providers redirect to
-the cart or sign-in with HTTP 303. Instacart's HTTPS shopping-list URL supports
-opening the installed Instacart app. Return URLs target `#shopping-finalize-controls`
+copy. On tap, the shopping page opens a tab with a progress message and submits
+the form from the original page using HTMX and `Prefer: return=minimal`.
+The handler returns HTTP 204 with the cart or sign-in URL in `Location`.
+The new tab navigates to that URL with GET. If the browser blocks opening the
+tab, navigation continues in the current tab. Native form submissions receive
+HTTP 303. Saved cart links open the retailer directly in a new tab. Return URLs target `#shopping-finalize-controls`
 to land at the cart controls. HTMX refreshes only the cart/build controls with a GET
 when the window regains focus, the document becomes visible, or Back/Forward restores a
 cached page. The GET reads the saved transfer without submitting products again;
