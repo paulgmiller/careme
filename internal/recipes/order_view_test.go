@@ -122,6 +122,8 @@ func TestShoppingListCartReplacesBuildAction(t *testing.T) {
 				assert.NotContains(t, controls.String(), "Build Shopping List")
 			} else {
 				assert.Contains(t, controls.String(), "Build Shopping List")
+				// HX-Redirect leaves successful unset. Only HTTP or transport failures should show the alert.
+				assert.Contains(t, controls.String(), `hx-on::after-request="if (event.detail.failed || event.detail.error)`)
 			}
 			assert.Contains(t, controls.String(), `aria-label="Share shopping list"`)
 		})
