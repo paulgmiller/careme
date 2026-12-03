@@ -122,6 +122,7 @@ func TestShoppingListCartReplacesBuildAction(t *testing.T) {
 				assert.NotContains(t, controls.String(), "Build Shopping List")
 			} else {
 				assert.Contains(t, controls.String(), "Build Shopping List")
+				assert.Contains(t, controls.String(), `hx-on::error="document.getElementById('shopping-finalize-error').hidden = false"`)
 			}
 			assert.Contains(t, controls.String(), `aria-label="Share shopping list"`)
 		})
