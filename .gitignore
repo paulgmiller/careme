@@ -41,3 +41,5 @@ node_modules/
 cache/
 /careme
 bin/
+
+/e2e/test-results/
