@@ -12,6 +12,7 @@ import (
 
 	"careme/internal/auth"
 	"careme/internal/cache"
+	"careme/internal/orders"
 	ordertypes "careme/internal/orders/types"
 	"careme/internal/routing"
 )
@@ -124,7 +125,7 @@ func (h *handler) transfer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unable to read mock transfer", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, transfer.Destination(input.ReturnURL), http.StatusSeeOther)
+	orders.Redirect(w, r, transfer.Destination(input.ReturnURL))
 }
 
 // cart lets the local Review cart link display the mock's saved result.

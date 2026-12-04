@@ -75,7 +75,7 @@ func TestKrogerOrderFormContainsMergedFoodAndSelectedWine(t *testing.T) {
 	assert.Equal(t, p.Hash(), values["idempotency_key"])
 	assert.Contains(t, posted.ReturnURL, "#shopping-finalize-controls")
 	assert.Contains(t, page.String(), `action="/kroger/order-transfers"`)
-	assert.Contains(t, page.String(), `target="_blank"`)
+	assert.Contains(t, page.String(), `hx-post="/kroger/order-transfers"`)
 	assert.NotContains(t, page.String(), "other")
 	assert.Len(t, food, 1, "wine is appended without changing cached food")
 }
