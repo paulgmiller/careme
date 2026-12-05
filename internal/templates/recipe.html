@@ -173,7 +173,11 @@
                 </button>
               </div>
             </form>
-            <p id="question-error" class="hidden text-sm font-medium text-red-700">Could not answer your question. Please try again.</p>
+            <p id="question-error" role="alert" class="hidden text-sm font-medium text-red-700">
+              Try again, chef. If you need to sign in again,
+              <a href="{{SignInPath (print "/recipe/" .RecipeHash)}}" target="_blank" rel="noopener" class="underline">open the sign-in page in a new tab</a>,
+              then return here to ask your question.
+            </p>
             {{else}}
             <a href="{{SignInPath (print "/recipe/" .RecipeHash)}}"
                class="inline-flex items-center justify-center rounded-lg border border-brand-300 bg-white px-4 py-2 text-sm font-semibold text-brand-700 shadow-sm transition hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
@@ -292,11 +296,13 @@
   {{if and .ServerSignedIn .Thread}}
   <form method="POST"
         action="/recipe/{{.RecipeHash}}/regenerate"
-        onsubmit="const button=this.querySelector('button[type=submit]'); button.textContent='Tweaking...'; button.disabled=true;"
+        hx-boost="true"
+        hx-disabled-elt="find button"
         class="pt-2">
     <button type="submit"
-            class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-brand-400 disabled:text-white/90">
-      Tweak it, chef
+            class="group inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-brand-400 disabled:text-white/90">
+      <span class="group-disabled:hidden">Tweak it, chef</span>
+      <span class="hidden group-disabled:inline">Tweaking...</span>
     </button>
     <p class="mt-2 text-xs text-gray-500">Keeps this version linked, updates your saved recipe, and leaves the shopping list as-is.</p>
   </form>

@@ -408,10 +408,7 @@ func TestHandleRecipes_MissingShoppingListRefreshesClerkSession(t *testing.T) {
 			body := rr.Body.String()
 			assert.Contains(t, body, "Let&#39;s get cooking")
 			assert.Contains(t, body, `data-clerk-publishable-key="pk_test_123"`)
-			assert.Regexp(t, fmt.Sprintf(`const serverSignedIn =\s*%t\s*;`, tt.signedIn), body)
-			assert.Contains(t, body, `await Clerk.load()`)
-			assert.Contains(t, body, `!serverSignedIn && clerkSignedIn && !sessionStorage.getItem(key)`)
-			assert.Contains(t, body, `location.reload()`)
+			assert.Contains(t, body, fmt.Sprintf(`session.js" data-server-signed-in="%t"`, tt.signedIn))
 			assert.Contains(t, body, `name="instructions" value="make it vegetarian"`)
 			assert.Contains(t, rr.Header().Get("Cache-Control"), "no-store")
 			select {
@@ -1179,6 +1176,7 @@ func TestHandleQuestion_RequiresSignedInUser(t *testing.T) {
 	s.handleQuestion(rr, req)
 
 	require.Equal(t, http.StatusUnauthorized, rr.Code)
+	require.Empty(t, rr.Header().Get("HX-Redirect"), "the question must stay in the form")
 }
 
 func TestHandleQuestion_RejectsNonHTMXRequest(t *testing.T) {
@@ -1707,33 +1705,8 @@ func TestHandleQuestion_HTMXReturnsThreadFragment(t *testing.T) {
 	if !strings.Contains(body, `action="/recipe/`+recipeHash+`/regenerate"`) || !strings.Contains(body, "Tweak it, chef") {
 		t.Fatalf("expected regenerate action after first question, got body: %s", body)
 	}
-	if !strings.Contains(body, `button.textContent='Tweaking...'; button.disabled=true;`) {
+	if !strings.Contains(body, `hx-boost="true"`) || !strings.Contains(body, "Tweaking...") {
 		t.Fatalf("expected regenerate action to show its pending state, got body: %s", body)
-	}
-}
-
-func TestHandleQuestion_NoSessionHTMXSetsRedirectHeader(t *testing.T) {
-	t.Parallel()
-	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
-	s := newTestServer(t, withTestCache(cacheStore), withTestClerk(noSessionAuth{}))
-
-	form := url.Values{
-		"response_id": {"resp-test"},
-		"question":    {"Can I swap the protein?"},
-	}
-	req := httptest.NewRequest(http.MethodPost, "/recipe/hash/question", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("HX-Request", "true")
-	req.SetPathValue("hash", "hash")
-	rr := httptest.NewRecorder()
-
-	s.handleQuestion(rr, req)
-
-	if rr.Code != http.StatusUnauthorized {
-		t.Fatalf("expected status %d, got %d", http.StatusUnauthorized, rr.Code)
-	}
-	if got, want := rr.Header().Get("HX-Redirect"), signInPath("/recipe/hash/question"); got != want {
-		t.Fatalf("expected HX-Redirect %q, got %q", want, got)
 	}
 }
 

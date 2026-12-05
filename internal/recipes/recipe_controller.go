@@ -258,7 +258,8 @@ func (s *server) handleQuestion(w http.ResponseWriter, r *http.Request) {
 	}
 	_, ok := s.clerk.GetUserIDFromRequest(r)
 	if !ok {
-		redirectToSignIn(w, r, http.StatusUnauthorized)
+		// Keep the draft in the open form while Clerk refreshes the session.
+		http.Error(w, "sign in to ask a question", http.StatusUnauthorized)
 		return
 	}
 
