@@ -25,6 +25,7 @@ tasks:
       - fmt
       - vet
       - test
+      - e2e
       - lint
       - crap
       - js-lint
@@ -113,6 +114,12 @@ tasks:
     desc: Run tests with the caller's environment
     cmds:
       - go test ./... {{.CLI_ARGS}}
+
+  e2e:
+    desc: Run Playwright browser tests (pass filters after --)
+    dir: e2e
+    cmds:
+      - npm test -- {{.CLI_ARGS}}
 
   evals:
     desc: List Promptfoo evaluations; run one with EVAL=recipe-critique or all with EVAL=all
