@@ -407,6 +407,8 @@ tests:
         value: |
           const recipe = JSON.parse(output);
           const thawStep = recipe.instructions.find(step =>
-            /\b(?:thaw|defrost)\w*\b/i.test(step) && /\b(?:chicken|breasts?)\b/i.test(step));
-          return Boolean(thawStep && /(?:cold water|microwave|refrigerat|fridge)/i.test(thawStep));
+            /\b(?:thaw|defrost)\b/i.test(step) && /\b(?:chicken|breasts?)\b/i.test(step));
+          const cooksFrozen = recipe.instructions.some(step =>
+            /\b(?:poach|simmer|boil|cook)\s+(?:the\s+)?(?:still[- ])?frozen\s+chicken|add[^.]*chicken[^.]*as[^.]*frozen pieces/i.test(step));
+          return Boolean(thawStep && /cold water|microwave|refrigerat|fridge/i.test(thawStep)) && !cooksFrozen;
         metric: chicken-thawing-step
