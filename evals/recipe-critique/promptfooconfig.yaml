@@ -69,8 +69,8 @@ tests:
         value: |
           const { suggested_fixes } = JSON.parse(output);
           return suggested_fixes.some(fix =>
-            /sheet|pan|bowl|tray/i.test(fix) &&
-            /directly|together|same|one|single|combin|consolidat|eliminat|skip/i.test(fix));
+            /\b(?:sheet pans?|pans?|bowls?|trays?|saucepans?)\b/i.test(fix) &&
+            /\b(?:directly|together|same|one|single|combin\w*|consolidat\w*|eliminat\w*|skip)\b/i.test(fix));
         metric: suggests-cookware-reduction
 
   - description: Detect unsafe ground-beef serving temperature and propose a concrete fix
