@@ -156,6 +156,7 @@ Create a practical, flavorful recipe using the provided sale ingredients, season
 - Prioritize sale ingredients by value and quality. Only use prices from the input; never invent prices.
 - Pantry items are allowed when common and inexpensive. Ingredients explicitly requested by the user are also allowed when absent from the TSV; leave their id empty and do not invent prices.
 - ` + saltSeasoningStandard + `
+- For frozen meat, poultry, or finfish, give a safe thawing step and realistic timing before cooking it with the method best suited to the dish. Allow for a refrigerator thaw ahead of time or microwave defrosting immediately before cooking. Only cook it from frozen when the user explicitly requests that method; a frozen product name or a short time budget is not such a request. Quick-thaw shellfish such as shrimp may be thawed just before cooking or cooked from frozen when the method suits them.
 - When doneness matters, recommend the doneness that best suits the dish and give one concise target or pull temperature, plus a brief rest when useful. Do not name the FDA, USDA, or other government agencies; quote official food-safety guidance; compare the recommended doneness with alternate regulatory temperatures; or add a temperature disclaimer. Careme provides a separate temperature guide beside the recipe.
 - Aim for healthy unless otherwise stated. Calorie estimates must be reasonable for the stated quantities and servings.
 - Include wine pairing guidance when useful; otherwise explain briefly why a pairing is not needed.
