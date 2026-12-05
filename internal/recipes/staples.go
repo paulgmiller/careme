@@ -319,8 +319,19 @@ func (w *staplesWatchdog) Watchdog(ctx context.Context) error {
 		if err != nil {
 			return 0, err
 		}
-		_, err = w.staples.FetchStaples(ctx, DefaultParams(store, date))
-		return 0, err
+		ingredients, err := w.staples.FetchStaples(ctx, DefaultParams(store, date))
+		if err != nil {
+			return 0, err
+		}
+		if len(ingredients) == 0 {
+			return 0, fmt.Errorf("%s: empty staple catalog", locationID)
+		}
+		for _, ingredient := range ingredients {
+			if strings.TrimSpace(ingredient.Description) == "" {
+				return 0, fmt.Errorf("%s: staple product %q has no description", locationID, ingredient.ProductID)
+			}
+		}
+		return len(ingredients), nil
 	})
 	return err
 }
