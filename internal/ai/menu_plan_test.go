@@ -196,6 +196,37 @@ func TestCreateMenuPlanRejectsNonPositiveCount(t *testing.T) {
 	}
 }
 
+func TestCreateMenuPlanRequiresIngredientDescriptions(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		ingredients []InputIngredient
+	}{
+		{"empty catalog", nil},
+		{"unnamed products", []InputIngredient{{ProductID: "1", Brand: "H-E-B"}, {ProductID: "2", Description: "  "}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			httpClient := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				t.Fatal("unexpected model request")
+				return nil, nil
+			})}
+			client := NewClient(testAIConfig(config.DefaultRecipeModel), httpClient, &capturePromptRecorder{})
+			_, err := client.CreateMenuPlan(t.Context(), &locationtypes.Location{ID: "heb_781"}, tc.ingredients, nil, time.Now(), nil, 3)
+			require.ErrorContains(t, err, fmt.Sprintf("heb_781: none of %d ingredients have a description", len(tc.ingredients)))
+		})
+	}
+}
+
+func TestCreateMenuPlanRejectsEmptyModelPlan(t *testing.T) {
+	httpClient := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return menuPlanHTTPResponse(req, "resp-empty", `{"plans":[],"chef_note_suggestion":"add ingredient names"}`), nil
+	})}
+	client := NewClient(testAIConfig(config.DefaultRecipeModel), httpClient, &capturePromptRecorder{})
+	ingredients := []InputIngredient{{ProductID: "1"}, {ProductID: "2", Description: "Serrano peppers"}}
+	plan, err := client.CreateMenuPlan(t.Context(), &locationtypes.Location{ID: "heb_781"}, ingredients, nil, time.Now(), nil, 3)
+	require.ErrorContains(t, err, "menu planner returned no recipe plans")
+	assert.Nil(t, plan)
+}
+
 func TestCreateMenuPlanRecordsPrompt(t *testing.T) {
 	const model = "candidate-model"
 	recorder := &capturePromptRecorder{}

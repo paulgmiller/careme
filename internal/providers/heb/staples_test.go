@@ -25,7 +25,7 @@ func TestIdentityProviderHashForStoreIncludesStapleDefinitions(t *testing.T) {
 	const locationID = "heb_540"
 	raw, err := json.Marshal(stapleCategories())
 	require.NoError(t, err)
-	signature := string(raw)
+	signature := "heb-full-display-name-v1/" + string(raw)
 	want := cachekey.NewHash(locationID, date, signature).Sum(nil)
 	assert.Equal(t, want, NewIdentityProvider().HashForStore(locationID, date).Sum(nil))
 }
@@ -99,7 +99,7 @@ func TestStaplesProvider_MapsProductsToIngredients(t *testing.T) {
 			categoryPorkParent + ":" + categoryPorkChild: {
 				{
 					ID:                    "pork-1",
-					DisplayName:           "H-E-B Pork Shoulder Roast",
+					FullDisplayName:       "H-E-B Pork Shoulder Roast",
 					Size:                  "Avg. 2.0 lbs",
 					FullCategoryHierarchy: "Meat & seafood/Meat/Pork",
 					Brand:                 &brand{Name: "H-E-B"},
