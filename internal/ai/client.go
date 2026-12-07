@@ -99,26 +99,25 @@ func scheme(schema map[string]any) responses.ResponseTextConfigParam {
 	}
 }
 
-// Older responses can omit phase on the final message.
-func isFinalAnswerMessage(item *responses.ResponseOutputItemUnion) bool {
-	return item.Type == "message" && (item.Phase == "" || item.Phase == responses.ResponseOutputMessagePhaseFinalAnswer)
-}
-
 // The SDK feature request for decoding structured output from the final answer
 // is tracked at https://github.com/openai/openai-go/issues/1364.
-func structuredOutputText(resp *responses.Response) string {
+func structuredOutputText(resp *responses.Response) (string, error) {
 	var answer strings.Builder
 	for _, item := range resp.Output {
-		if !isFinalAnswerMessage(&item) {
+		// Older responses can omit phase on the final message.
+		if item.Type != "message" || (item.Phase != "" && item.Phase != responses.ResponseOutputMessagePhaseFinalAnswer) {
 			continue
 		}
 		for _, part := range item.Content {
-			if part.Type == "output_text" {
+			switch part.Type {
+			case "refusal":
+				return "", fmt.Errorf("response %q was refused", resp.ID)
+			case "output_text":
 				answer.WriteString(part.Text)
 			}
 		}
 	}
-	return answer.String()
+	return answer.String(), nil
 }
 
 func noReasoning() responses.ReasoningParam {

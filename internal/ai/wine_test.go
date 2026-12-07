@@ -174,7 +174,7 @@ func TestPickWineRejectsUnusableResponses(t *testing.T) {
 	}{
 		{name: "trailing text", status: "completed", content: `{"type":"output_text","text":"{}<"}`, wantErr: "after top-level value"},
 		{name: "non-JSON text", status: "completed", content: `{"type":"output_text","text":"These wines pair well."}`, wantErr: `failed to parse wine selection response "resp-wine-error"`},
-		{name: "refusal", status: "completed", content: `{"type":"refusal","refusal":"Cannot fulfill this request."}`, wantErr: `wine selection response "resp-wine-error" was refused`},
+		{name: "refusal", status: "completed", content: `{"type":"refusal","refusal":"Cannot fulfill this request."}`, wantErr: `response "resp-wine-error" was refused`},
 		{name: "truncated JSON", status: "incomplete", reason: "max_output_tokens", content: `{"type":"output_text","text":"{\"wines\":["}`, wantErr: `has status "incomplete" (incomplete reason: "max_output_tokens")`},
 		{name: "empty output", status: "completed", content: `{"type":"output_text","text":""}`, wantErr: `failed to parse wine selection response "resp-wine-error"`},
 	} {

@@ -29,8 +29,23 @@ func TestStructuredOutputText(t *testing.T) {
 			{"type":"message","content":[{"type":"output_text","text":"{"},{"type":"output_text","text":"}"}]}
 		]}`), &resp))
 		resp.Output[2].Phase = responses.ResponseOutputMessagePhase(phase)
-		assert.Equal(t, "{}", structuredOutputText(&resp), "phase %q", phase)
+		answer, err := structuredOutputText(&resp)
+		require.NoError(t, err)
+		assert.Equal(t, "{}", answer, "phase %q", phase)
 	}
+}
+
+func TestStructuredOutputTextRejectsRefusalAfterValidJSON(t *testing.T) {
+	var resp responses.Response
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"resp-refused","output":[
+		{"type":"message","phase":"final_answer","content":[
+			{"type":"output_text","text":"{}"},
+			{"type":"refusal","refusal":"Cannot fulfill this request."}
+		]}
+	]}`), &resp))
+	answer, err := structuredOutputText(&resp)
+	require.ErrorContains(t, err, `response "resp-refused" was refused`)
+	assert.Empty(t, answer)
 }
 
 func TestNewClientTrimsModels(t *testing.T) {
