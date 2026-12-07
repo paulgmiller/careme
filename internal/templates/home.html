@@ -25,7 +25,7 @@
             <div>
               <h1 class="font-display text-3xl font-extrabold sm:text-4xl tracking-tight text-brand-700">Careme</h1>
               <p class="mt-2 text-ink-600">
-                Your personal chef and sommelier.
+                {{if .User}}Your personal chef and sommelier.{{else}}Plan your week’s meals with seasonal ingredients from a nearby store.{{end}}
               </p>
             </div>
             {{if .User}}{{template "account_widget" .}}{{end}}
@@ -74,26 +74,7 @@
             {{end}}
 
             <div class="friendly-card-soft border border-brand-100 bg-brand-50/40 p-4">
-              <h2 class="text-lg font-semibold text-brand-700">Find a store</h2>
-              <form method="GET" action="/locations" class="mt-3 space-y-2">
-                <label for="zip" class="block text-sm font-semibold text-ink-900">ZIP code</label>
-                <div class="flex flex-col gap-3">
-                  <div class="relative min-w-0 w-full sm:flex-1">
-                    <input id="zip" name="zip" type="text" inputmode="numeric" autocomplete="postal-code" pattern="\d{5}" maxlength="5" required
-                           placeholder="e.g. 98101"
-                           class="w-full rounded-xl border border-brand-300 bg-white py-3 pl-4 pr-14 text-base text-ink-900 placeholder-ink-500 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400" />
-                    <button type="button" id="use-location-btn" aria-label="Use my location" title="Use my location"
-                            class="absolute inset-y-0 right-1 my-auto inline-flex h-11 w-11 items-center justify-center rounded-lg text-brand-700 transition hover:bg-brand-50 hover:text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-400 disabled:opacity-60">
-                      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
-                    </button>
-                  </div>
-                  <button type="submit"
-                          class="inline-flex w-full items-center justify-center rounded-lg bg-brand-500 px-4 py-2.5 font-medium text-white shadow-md transition hover:bg-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
-                    Find stores
-                  </button>
-                  <p id="use-location-message" class="hidden text-xs text-ink-600" aria-live="polite"></p>
-                </div>
-              </form>
+              {{template "home_store_search"}}
             </div>
 
             <div class="friendly-card-soft border border-brand-100 bg-brand-50/40 p-4">
@@ -119,53 +100,16 @@
           </div>
           {{else}}
           <div class="mx-auto max-w-xl space-y-6">
-            <div class="friendly-card-soft border border-brand-100 bg-brand-50/40 p-4">
-              <h2 class="text-lg font-semibold text-brand-700">Careme will:</h2>
-              <ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-ink-700">
-                <li>Check your local store's inventory for fresh meat and seasonal produce.</li>
-                <li>Generate a weekly recipe plan from a variety of cuisines and cooking styles.</li>
-              </ul>
-              <a href="/about"
-                 class="mt-4 inline-flex w-full items-center justify-center rounded-lg border-2 border-brand-300 bg-white/90 px-4 py-2.5 font-semibold text-brand-700 shadow-sm transition hover:border-brand-400 hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
-                About Careme
-              </a>
-            </div>
-
-            <div class="friendly-card-soft border border-brand-100 bg-brand-50/40 p-4">
-              <h2 class="text-lg font-semibold text-brand-700">Find a store</h2>
-              <form method="GET" action="/locations" class="mt-3 space-y-2">
-                <label for="zip" class="block text-sm font-semibold text-ink-900">ZIP code</label>
-                <div class="flex flex-col gap-3">
-                  <div class="relative min-w-0 w-full sm:flex-1">
-                    <input id="zip" name="zip" type="text" inputmode="numeric" autocomplete="postal-code" pattern="\d{5}" maxlength="5" required
-                           placeholder="e.g. 98101"
-                           class="w-full rounded-xl border border-brand-300 bg-white py-3 pl-4 pr-14 text-base text-ink-900 placeholder-ink-500 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400" />
-                    <button type="button" id="use-location-btn" aria-label="Use my location" title="Use my location"
-                            class="absolute inset-y-0 right-1 my-auto inline-flex h-11 w-11 items-center justify-center rounded-lg text-brand-700 transition hover:bg-brand-50 hover:text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-400 disabled:opacity-60">
-                      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
-                    </button>
-                  </div>
-                  <button type="submit"
-                          class="inline-flex w-full items-center justify-center rounded-lg bg-brand-500 px-4 py-2.5 font-medium text-white shadow-md transition hover:bg-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
-                    Find stores
-                  </button>
-                  <p id="use-location-message" class="hidden text-xs text-ink-600" aria-live="polite"></p>
-                </div>
-              </form>
-            </div>
-
-            <div class="friendly-card-soft border border-brand-100 bg-brand-50/40 p-4">
-              <p class="mb-3 block text-sm font-medium text-ink-700">Build two recipe lists free, then sign in to keep cooking and save recipes.</p>
-              <div class="flex flex-col gap-3">
-                <a href="/sign-in"
-                   class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 font-semibold text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
-                  Sign In
-                </a>
-                <a href="/sign-up"
-                   class="inline-flex items-center justify-center rounded-lg border border-brand-300 bg-white px-4 py-2.5 font-semibold text-brand-700 shadow-sm transition hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
-                  Sign Up
-                </a>
-              </div>
+            <section>
+              {{template "home_store_search"}}
+            </section>
+            <div class="space-y-2 border-t border-brand-100 pt-4 text-sm text-ink-700">
+              <p>Build two recipe lists free, then sign in to keep cooking and save recipes.</p>
+              <nav aria-label="Account and about" class="flex flex-wrap gap-x-5 gap-y-2 font-semibold text-brand-700 underline underline-offset-4">
+                <a href="/sign-in">Sign in</a>
+                <a href="/sign-up">Sign up</a>
+                <a href="/about">About Careme</a>
+              </nav>
             </div>
           </div>
           {{end}}
@@ -214,3 +158,26 @@
   </script>
 </body>
 </html>
+
+{{define "home_store_search"}}
+<h2 class="text-lg font-semibold text-brand-700">Find a store</h2>
+<form method="GET" action="/locations" class="mt-3 space-y-2">
+  <label for="zip" class="block text-sm font-semibold text-ink-900">ZIP code</label>
+  <div class="flex flex-col gap-3">
+    <div class="relative min-w-0 w-full sm:flex-1">
+      <input id="zip" name="zip" type="text" inputmode="numeric" autocomplete="postal-code" pattern="\d{5}" maxlength="5" required
+             placeholder="e.g. 98101"
+             class="w-full rounded-xl border border-brand-300 bg-white py-3 pl-4 pr-14 text-base text-ink-900 placeholder-ink-500 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400" />
+      <button type="button" id="use-location-btn" aria-label="Use my location" title="Use my location"
+              class="absolute inset-y-0 right-1 my-auto inline-flex h-11 w-11 items-center justify-center rounded-lg text-brand-700 transition hover:bg-brand-50 hover:text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-400 disabled:opacity-60">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
+      </button>
+    </div>
+    <button type="submit"
+            class="inline-flex w-full items-center justify-center rounded-lg bg-brand-500 px-4 py-2.5 font-medium text-white shadow-md transition hover:bg-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
+      Find stores
+    </button>
+    <p id="use-location-message" class="hidden text-xs text-ink-600" aria-live="polite"></p>
+  </div>
+</form>
+{{end}}
