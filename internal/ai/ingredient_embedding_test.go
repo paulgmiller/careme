@@ -17,7 +17,7 @@ func testEmbeddingResponse(req *http.Request, body string) *http.Response {
 }
 
 func TestEmbedIngredientsAPI(t *testing.T) {
-	g := NewIngredientEmbedder("test", &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	g := newIngredientEmbedder("test", &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		assert.Equal(t, "/v1/embeddings", req.URL.Path)
 		var body map[string]any
 		require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
@@ -41,7 +41,7 @@ func TestEmbedIngredientsRejectsInvalidResponses(t *testing.T) {
 		"index":   `{"data":[{"index":2,"embedding":[1,0]}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			g := NewIngredientEmbedder("test", &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) { return testEmbeddingResponse(req, body), nil })})
+			g := newIngredientEmbedder("test", &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) { return testEmbeddingResponse(req, body), nil })})
 			got, err := g.EmbedIngredients(t.Context(), []string{"broccoli"})
 			require.Error(t, err)
 			assert.Nil(t, got)
@@ -55,7 +55,7 @@ func TestNearestIngredients(t *testing.T) {
 		return InputIngredient{ProductID: id, Grade: &IngredientGrade{Score: 8}, Embedding: IngredientEmbedding(vector)}
 	}
 	catalog := []InputIngredient{item("far", []float64{-1, 0}), item("near", []float64{2 / 2.23606797749979, 1 / 2.23606797749979}), item("exact", []float64{1, 0})}
-	got, err := NearestIngredients(query, catalog, 2)
+	got, err := nearestIngredients(query, catalog, 2)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	assert.Equal(t, "exact", got[0].Ingredient.ProductID)
@@ -68,12 +68,12 @@ func TestNearestIngredients(t *testing.T) {
 		"missing":    {{ProductID: "a"}},
 		"dimensions": {item("a", []float64{1})},
 	} {
-		t.Run(name, func(t *testing.T) { _, err := NearestIngredients(query, ingredients, 1); require.Error(t, err) })
+		t.Run(name, func(t *testing.T) { _, err := nearestIngredients(query, ingredients, 1); require.Error(t, err) })
 	}
 }
 
 func TestEmbedIngredientsRejectsDuplicateIndices(t *testing.T) {
-	g := NewIngredientEmbedder("test", &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	g := newIngredientEmbedder("test", &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return testEmbeddingResponse(req, `{"data":[{"index":0,"embedding":[1,0]},{"index":0,"embedding":[0,1]}]}`), nil
 	})})
 	_, err := g.EmbedIngredients(t.Context(), []string{"broccoli", "asparagus"})
@@ -81,7 +81,7 @@ func TestEmbedIngredientsRejectsDuplicateIndices(t *testing.T) {
 }
 
 func TestEmbedIngredientsEmptyInputs(t *testing.T) {
-	g := NewIngredientEmbedder("test", &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	g := newIngredientEmbedder("test", &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		t.Fatal("unexpected API request")
 		return nil, nil
 	})})
@@ -98,15 +98,15 @@ func TestNearestIngredientsLimitsAndTies(t *testing.T) {
 		{ProductID: "b", Embedding: query},
 		{ProductID: "a", Embedding: query},
 	}
-	got, err := NearestIngredients(query, catalog, 10)
+	got, err := nearestIngredients(query, catalog, 10)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	assert.ElementsMatch(t, []string{"a", "b"}, []string{got[0].Ingredient.ProductID, got[1].Ingredient.ProductID})
-	_, err = NearestIngredients(query, catalog, 0)
+	_, err = nearestIngredients(query, catalog, 0)
 	require.Error(t, err)
-	_, err = NearestIngredients(IngredientEmbedding{}, catalog, 1)
+	_, err = nearestIngredients(IngredientEmbedding{}, catalog, 1)
 	require.Error(t, err)
-	got, err = NearestIngredients(query, nil, 1)
+	got, err = nearestIngredients(query, nil, 1)
 	require.NoError(t, err)
 	assert.Empty(t, got)
 }
@@ -131,7 +131,7 @@ func TestNearestIngredientsKeepsBestAtLimit(t *testing.T) {
 		{10, []string{"best", "a", "b", "z", "worse", "low"}},
 	} {
 		t.Run(fmt.Sprint(tc.limit), func(t *testing.T) {
-			got, err := NearestIngredients(query, catalog, tc.limit)
+			got, err := nearestIngredients(query, catalog, tc.limit)
 			require.NoError(t, err)
 			ids := make([]string, len(got))
 			for i, neighbor := range got {
@@ -152,6 +152,6 @@ func TestNearestIngredientsKeepsBestAtLimit(t *testing.T) {
 		})
 	}
 	// A full heap must not prevent validation of later catalog entries.
-	_, err := NearestIngredients(query, append(catalog, InputIngredient{ProductID: "invalid"}), 1)
+	_, err := nearestIngredients(query, append(catalog, InputIngredient{ProductID: "invalid"}), 1)
 	require.ErrorContains(t, err, `ingredient "invalid" has no embedding`)
 }
