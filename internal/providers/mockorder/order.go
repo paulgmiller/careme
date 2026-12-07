@@ -12,6 +12,7 @@ import (
 
 	"careme/internal/auth"
 	"careme/internal/cache"
+	"careme/internal/httpx"
 	ordertypes "careme/internal/orders/types"
 	"careme/internal/routing"
 )
@@ -113,15 +114,15 @@ func (h *handler) transfer(w http.ResponseWriter, r *http.Request) {
 		}
 		body, err := json.Marshal(transfer)
 		if err != nil {
-			http.Error(w, "Unable to encode mock transfer", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "Unable to encode mock transfer")
 			return
 		}
 		if err := h.cache.Put(r.Context(), transferKey(userID, id), string(body), cache.IfNoneMatch()); err != nil {
-			http.Error(w, "Unable to save mock transfer", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "Unable to save mock transfer")
 			return
 		}
 	} else if err != nil {
-		http.Error(w, "Unable to read mock transfer", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to read mock transfer")
 		return
 	}
 	http.Redirect(w, r, transfer.Destination(input.ReturnURL), http.StatusSeeOther)
@@ -145,7 +146,7 @@ func (h *handler) cart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		http.Error(w, "Unable to read mock transfer", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to read mock transfer")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

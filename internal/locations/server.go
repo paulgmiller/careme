@@ -123,13 +123,12 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 		}
 
 		if err := l.storage.RequestStore(ctx, storeID); err != nil {
-			http.Error(w, "failed to submit request", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "failed to submit request")
 			return
 		}
 
 		if err := templates.Location.ExecuteTemplate(w, "location_request_store_success", nil); err != nil {
-			slog.ErrorContext(ctx, "failed to render request-store success fragment", "store_id", storeID, "error", err)
-			http.Error(w, "failed to submit request", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "failed to submit request", "step", "render request-store success fragment", "store_id", storeID)
 			return
 		}
 	})
