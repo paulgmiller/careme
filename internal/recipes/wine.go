@@ -117,10 +117,10 @@ func NewRecipeWineGenerator(c cache.Cache, client aiClient, staples staplesServi
 }
 
 func (w *recipeWineGenerator) RecipeReady(ctx context.Context, recipe ai.Recipe, locationID string, date time.Time) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
+	pickCtx, cancelPick := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancelPick()
 	hash := recipe.ComputeHash()
-	exists, err := w.wineExists(ctx, hash)
+	exists, err := w.wineExists(pickCtx, hash)
 	if err != nil {
 		return fmt.Errorf("check wine cache: %w", err)
 	}
@@ -128,12 +128,15 @@ func (w *recipeWineGenerator) RecipeReady(ctx context.Context, recipe ai.Recipe,
 		return nil
 	}
 
-	selection, err := pickWine(ctx, w.client, w.staples, locationID, recipe, date)
+	selection, err := pickWine(pickCtx, w.client, w.staples, locationID, recipe, date)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to pick optional wine", "recipe_hash", hash, "error", err)
+		slog.WarnContext(ctx, "failed to pick optional wine", "recipe_hash", hash, "error", err)
 		selection = &ai.WineSelection{Wines: []ai.Ingredient{}}
 	}
-	if err := w.saveWine(ctx, hash, selection); err != nil {
+	// Record completion even if the pick used its entire budget.
+	saveCtx, cancelSave := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelSave()
+	if err := w.saveWine(saveCtx, hash, selection); err != nil {
 		return fmt.Errorf("save wine selection: %w", err)
 	}
 	return nil

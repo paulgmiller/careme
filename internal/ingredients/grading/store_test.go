@@ -1,9 +1,13 @@
 package grading
 
 import (
+	"context"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/synctest"
 
 	"careme/internal/ai"
 	"careme/internal/cache"
@@ -11,6 +15,49 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type blockedGradeReads struct {
+	cache.Cache
+	release chan struct{}
+}
+
+func (c blockedGradeReads) Get(context.Context, string) (io.ReadCloser, error) {
+	<-c.release
+	return io.NopCloser(strings.NewReader("{}")), nil
+}
+
+func TestGradeCacheSharesCapacityAcrossReadsAndWrites(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := blockedGradeReads{Cache: cache.NewInMemoryCache(), release: make(chan struct{})}
+		s := newStore(c)
+		readErrors := make(chan error, maxConcurrentGradeCacheOps)
+		for range maxConcurrentGradeCacheOps {
+			go func() {
+				_, err := s.load(t.Context(), "grade")
+				readErrors <- err
+			}()
+		}
+		synctest.Wait()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		writeErr := make(chan error, 1)
+		go func() { writeErr <- s.save(ctx, "new-grade", &ai.InputIngredient{}) }()
+		synctest.Wait()
+		assert.Empty(t, writeErr)
+		cancel()
+		err := <-writeErr
+		close(c.release)
+		require.ErrorIs(t, err, context.Canceled)
+		exists, err := c.Exists(t.Context(), "new-grade")
+		require.NoError(t, err)
+		assert.False(t, exists)
+
+		for range maxConcurrentGradeCacheOps {
+			require.NoError(t, <-readErrors)
+		}
+		require.NoError(t, s.save(t.Context(), "new-grade", &ai.InputIngredient{}))
+	})
+}
 
 func TestStoreSaveLoadUsesPrefixedKey(t *testing.T) {
 	tmpDir := t.TempDir()

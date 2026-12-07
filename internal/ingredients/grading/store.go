@@ -11,22 +11,39 @@ import (
 
 const cachePrefix = "ingredient_grades/"
 
+// A store's staples can trigger hundreds of concurrent grade lookups and writes.
+const maxConcurrentGradeCacheOps = 16
+
 func cacheKey(ingredientHash string) string {
 	return cachePrefix + ingredientHash
 }
 
 type store struct {
 	cache cache.Cache
+	slots chan struct{}
 }
 
 func newStore(c cache.Cache) store {
 	if c == nil {
 		panic("cache must not be nil")
 	}
-	return store{cache: c}
+	return store{cache: c, slots: make(chan struct{}, maxConcurrentGradeCacheOps)}
+}
+
+func (s store) acquire(ctx context.Context) error {
+	select {
+	case s.slots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s store) load(ctx context.Context, key string) (*ai.InputIngredient, error) {
+	if err := s.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer func() { <-s.slots }()
 	reader, err := s.cache.Get(ctx, key)
 	if err != nil {
 		return nil, err
@@ -52,5 +69,9 @@ func (s store) save(ctx context.Context, key string, ingredient *ai.InputIngredi
 	if err != nil {
 		return err
 	}
+	if err := s.acquire(ctx); err != nil {
+		return err
+	}
+	defer func() { <-s.slots }()
 	return s.cache.Put(ctx, key, string(body), cache.Unconditional())
 }
