@@ -282,7 +282,7 @@ func (c *client) RegenerateMenuPlan(ctx context.Context, instructions []string, 
 
 func responseToMenuPlan(ctx context.Context, category, model string, resp *responses.Response, cacheKey string) (*MenuPlan, error) {
 	var plan MenuPlan
-	if err := json.Unmarshal([]byte(resp.OutputText()), &plan); err != nil {
+	if err := json.Unmarshal([]byte(structuredOutputText(resp)), &plan); err != nil {
 		return nil, fmt.Errorf("failed to parse variety plan: %w", err)
 	}
 	if strings.TrimSpace(resp.ID) == "" {

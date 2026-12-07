@@ -188,7 +188,7 @@ Do not include these checks in the output.`
 func responseToRecipe(ctx context.Context, category, model, promptCacheKey string, resp *responses.Response) (*Recipe, error) {
 	slog.InfoContext(ctx, "API usage", "ai_category", category, "model", model, responseUsageLogAttr(model, resp.Usage, string(resp.ServiceTier)))
 	var recipe Recipe
-	if err := json.Unmarshal([]byte(resp.OutputText()), &recipe); err != nil {
+	if err := json.Unmarshal([]byte(structuredOutputText(resp)), &recipe); err != nil {
 		return nil, fmt.Errorf("failed to parse AI response: %w", err)
 	}
 	recipe.WineStyles = normalizeRecipeWineStyles(recipe.WineStyles)

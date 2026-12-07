@@ -99,6 +99,28 @@ func scheme(schema map[string]any) responses.ResponseTextConfigParam {
 	}
 }
 
+// Older responses can omit phase on the final message.
+func isFinalAnswerMessage(item *responses.ResponseOutputItemUnion) bool {
+	return item.Type == "message" && (item.Phase == "" || item.Phase == responses.ResponseOutputMessagePhaseFinalAnswer)
+}
+
+// The SDK feature request for decoding structured output from the final answer
+// is tracked at https://github.com/openai/openai-go/issues/1364.
+func structuredOutputText(resp *responses.Response) string {
+	var answer strings.Builder
+	for _, item := range resp.Output {
+		if !isFinalAnswerMessage(&item) {
+			continue
+		}
+		for _, part := range item.Content {
+			if part.Type == "output_text" {
+				answer.WriteString(part.Text)
+			}
+		}
+	}
+	return answer.String()
+}
+
 func noReasoning() responses.ReasoningParam {
 	return responses.ReasoningParam{Effort: responses.ReasoningEffortNone}
 }

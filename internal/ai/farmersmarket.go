@@ -75,7 +75,7 @@ func (c *client) ExtractFarmersMarketIngredients(ctx context.Context, imageDataU
 	slog.InfoContext(ctx, "API usage", "ai_category", aiCategoryFarmersMarket, "model", farmersMarketIngredientModel, responseUsageLogAttr(farmersMarketIngredientModel, resp.Usage, string(resp.ServiceTier)))
 
 	var parsed farmersMarketIngredientResponse
-	if err := json.Unmarshal([]byte(resp.OutputText()), &parsed); err != nil {
+	if err := json.Unmarshal([]byte(structuredOutputText(resp)), &parsed); err != nil {
 		return nil, fmt.Errorf("parse farmers market ingredient response: %w", err)
 	}
 

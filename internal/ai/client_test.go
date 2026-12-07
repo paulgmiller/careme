@@ -15,9 +15,23 @@ import (
 	"careme/internal/config"
 
 	openai "github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/responses"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestStructuredOutputText(t *testing.T) {
+	for _, phase := range []string{"final_answer", ""} {
+		var resp responses.Response
+		require.NoError(t, json.Unmarshal([]byte(`{"output":[
+			{"type":"message","phase":"commentary","content":[{"type":"output_text","text":"draft"}]},
+			{"type":"message","phase":"unknown","content":[{"type":"output_text","text":"other"}]},
+			{"type":"message","content":[{"type":"output_text","text":"{"},{"type":"output_text","text":"}"}]}
+		]}`), &resp))
+		resp.Output[2].Phase = responses.ResponseOutputMessagePhase(phase)
+		assert.Equal(t, "{}", structuredOutputText(&resp), "phase %q", phase)
+	}
+}
 
 func TestNewClientTrimsModels(t *testing.T) {
 	client := NewClient(config.AIConfig{

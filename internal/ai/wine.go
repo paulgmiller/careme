@@ -54,7 +54,7 @@ func (c *client) PickWine(ctx context.Context, recipe Recipe, wines []InputIngre
 		return nil, fmt.Errorf("wine selection response %q has status %q (incomplete reason: %q)", resp.ID, resp.Status, resp.IncompleteDetails.Reason)
 	}
 	for _, item := range resp.Output {
-		if item.Type != "message" {
+		if !isFinalAnswerMessage(&item) {
 			continue
 		}
 		for _, content := range item.Content {
@@ -64,7 +64,7 @@ func (c *client) PickWine(ctx context.Context, recipe Recipe, wines []InputIngre
 		}
 	}
 	var selection WineSelection
-	if err := json.Unmarshal([]byte(resp.OutputText()), &selection); err != nil {
+	if err := json.Unmarshal([]byte(structuredOutputText(resp)), &selection); err != nil {
 		return nil, fmt.Errorf("failed to parse wine selection response %q: %w", resp.ID, err)
 	}
 	return &selection, nil

@@ -91,7 +91,7 @@ func (c *client) MergeShoppingQuantities(ctx context.Context, ingredients []Ingr
 
 	slog.InfoContext(ctx, "API usage", "ai_category", aiCategoryShoppingMerge, "model", shoppingMergeModel, responseUsageLogAttr(shoppingMergeModel, resp.Usage, string(resp.ServiceTier)))
 	var merged shoppingIngredientsResponse
-	if err := json.Unmarshal([]byte(resp.OutputText()), &merged); err != nil {
+	if err := json.Unmarshal([]byte(structuredOutputText(resp)), &merged); err != nil {
 		return nil, fmt.Errorf("decode shopping ingredients: %w", err)
 	}
 	for _, item := range merged.Items {
