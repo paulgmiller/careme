@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"careme/internal/httpx"
 	"careme/internal/logsetup"
 
 	"github.com/clerk/clerk-sdk-go/v2"
@@ -49,6 +50,24 @@ func TestTelemetryHandlerRecordsResponseCode(t *testing.T) {
 	}
 	if got := attrs["user_agent.original"].AsString(); got != "Mozilla/5.0 test browser" {
 		t.Fatalf("expected user_agent.original %q, got %q", "Mozilla/5.0 test browser", got)
+	}
+}
+
+func TestTelemetryHandlerRecordsClientCancellation(t *testing.T) {
+	recorder := installTestTracerProvider(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	handler := newTelemetryHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpx.InternalError(r.Context(), w, r.Context().Err(), "search failed")
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/locations", nil))
+	spans := recorder.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("expected one span, got %d", len(spans))
+	}
+	span := spans[0]
+	if got := spanAttributes(span)["http.status_code"].AsInt64(); got != 499 || span.Status().Code != codes.Unset {
+		t.Fatalf("status %d, span status %v", got, span.Status())
 	}
 }
 

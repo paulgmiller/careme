@@ -1,12 +1,28 @@
 package httpx
 
 import (
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 )
 
 const htmlContentType = "text/html; charset=utf-8"
+
+// StatusClientClosedRequest records a request abandoned by the client.
+const StatusClientClosedRequest = 499
+
+// InternalError reports handler failures while keeping client disconnects out of error logs.
+func InternalError(ctx context.Context, w http.ResponseWriter, err error, message string, attrs ...any) {
+	if ctx.Err() == context.Canceled && errors.Is(err, context.Canceled) {
+		w.WriteHeader(StatusClientClosedRequest)
+		return
+	}
+	slog.ErrorContext(ctx, message, append(attrs, "error", err)...)
+	http.Error(w, message, http.StatusInternalServerError)
+}
 
 // SetHTMLContentType marks a response as UTF-8 HTML.
 func SetHTMLContentType(w http.ResponseWriter) {
