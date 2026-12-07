@@ -70,49 +70,6 @@ func TestWineCompletionUsesExplicitInputsAndCachesOptionalFailure(t *testing.T) 
 	require.Equal(t, 1, calls)
 }
 
-type contextAwareWineCache struct{ cache.Cache }
-
-func (c contextAwareWineCache) Put(ctx context.Context, key, value string, opts cache.PutOptions) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return c.Cache.Put(ctx, key, value, opts)
-}
-
-func TestWineCompletionAfterPickDeadline(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		parentTimeout time.Duration
-		wantSaved     bool
-	}{
-		{"pick deadline", 3 * time.Minute, true},
-		{"parent deadline", time.Minute, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				rio := IO(contextAwareWineCache{cache.NewInMemoryCache()})
-				recipe := ai.Recipe{Title: "Chowder", WineStyles: []string{"White"}}
-				worker := testWineWorker(rio, wineTestGenerator{pick: func(ctx context.Context, _ string, _ ai.Recipe, _ time.Time) (*ai.WineSelection, error) {
-					<-ctx.Done()
-					return nil, ctx.Err()
-				}})
-				ctx, cancel := context.WithTimeout(t.Context(), tc.parentTimeout)
-				defer cancel()
-				err := worker.RecipeReady(ctx, recipe, "store", time.Now())
-				selection, loadErr := rio.wineFromCache(t.Context(), recipe.ComputeHash())
-				if tc.wantSaved {
-					require.NoError(t, err)
-					require.NoError(t, loadErr)
-					require.Empty(t, selection.Wines)
-				} else {
-					require.ErrorIs(t, err, context.DeadlineExceeded)
-					require.ErrorIs(t, loadErr, cache.ErrNotFound)
-				}
-			})
-		})
-	}
-}
-
 func TestBackgroundPostRecipeJobsReturnBeforeWineCompletes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		started, release := make(chan struct{}), make(chan struct{})

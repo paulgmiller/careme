@@ -23,20 +23,6 @@ type blobCache struct {
 
 var _ ListCache = (*blobCache)(nil)
 
-// WithBackgroundReadRetries allows up to five SDK retries for Azure blob reads.
-func WithBackgroundReadRetries(c Cache) Cache {
-	if b, ok := c.(*blobCache); ok {
-		return backgroundBlobReads{b}
-	}
-	return c
-}
-
-type backgroundBlobReads struct{ *blobCache }
-
-func (b backgroundBlobReads) Get(ctx context.Context, key string) (io.ReadCloser, error) {
-	return b.blobCache.Get(policy.WithRetryOptions(ctx, policy.RetryOptions{MaxRetries: 5}), key)
-}
-
 func newBlobCache(container string, transport http.RoundTripper) (*blobCache, error) {
 	// Should come from config
 	accountName, ok := os.LookupEnv("AZURE_STORAGE_ACCOUNT_NAME")
@@ -60,6 +46,7 @@ func newBlobCache(container string, transport http.RoundTripper) (*blobCache, er
 	// The service URL for blob endpoints is usually in the form: http(s)://<account>.blob.core.windows.net/
 	client, err := azblob.NewClientWithSharedKeyCredential(fmt.Sprintf("https://%s.blob.core.windows.net/", accountName), cred, &azblob.ClientOptions{
 		Transport: &http.Client{Transport: transport},
+		Retry:     policy.RetryOptions{MaxRetries: 5},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create blob client: %w", err)

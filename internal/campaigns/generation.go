@@ -66,7 +66,7 @@ func NewService(cfg *config.Config, providers providerFactory) (*service, error)
 		return nil, fmt.Errorf("create campaign locations: %w", err)
 	}
 	httpClient := &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
-	grader := ingredientgrading.NewManager(cfg, cache.WithBackgroundReadRetries(c), httpClient)
+	grader := ingredientgrading.NewManager(cfg, c, httpClient)
 	backends, err := providers.NewStaplesBackends()
 	if err != nil {
 		return nil, fmt.Errorf("create campaign staples backends: %w", err)
