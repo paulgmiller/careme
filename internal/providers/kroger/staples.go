@@ -77,8 +77,8 @@ func (p staplesProvider) FetchStaples(ctx context.Context, locationID string) ([
 	})
 }
 
-// FetchPantry returns the separate pantry catalog used for meal-plan retrieval.
-func (p staplesProvider) FetchPantry(ctx context.Context, locationID string) ([]ai.InputIngredient, error) {
+// fetchPantry loads products from the Kroger pantry search terms.
+func (p staplesProvider) fetchPantry(ctx context.Context, locationID string) ([]ai.InputIngredient, error) {
 	return parallelism.Flatten(pantryFilters(), func(category staplesFilter) ([]ai.InputIngredient, error) {
 		ingredients, err := searchIngredients(ctx, p.client, locationID, category.Term, false)
 		if err != nil {
@@ -96,8 +96,8 @@ func (p staplesProvider) FetchPantry(ctx context.Context, locationID string) ([]
 	})
 }
 
-// PantryCategories returns the search terms used to source pantry products.
-func PantryCategories() []string {
+// pantryCategories returns the search terms used to source pantry products.
+func pantryCategories() []string {
 	return lo.Map(pantryFilters(), func(filter staplesFilter, _ int) string { return filter.Term })
 }
 

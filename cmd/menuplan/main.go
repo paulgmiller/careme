@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -24,7 +23,6 @@ import (
 	"careme/internal/locations/geo"
 	"careme/internal/parallelism"
 	"careme/internal/providerregistry"
-	"careme/internal/providers/kroger"
 	"careme/internal/recipes"
 	"careme/internal/recipes/prompts"
 
@@ -46,19 +44,9 @@ type staplesService interface {
 	FetchStaples(ctx context.Context, p *recipes.GeneratorParams) ([]ai.InputIngredient, error)
 }
 
-type pantryService interface {
-	FetchPantry(ctx context.Context, p *recipes.GeneratorParams) ([]ai.InputIngredient, error)
-}
-
-type ingredientEmbedder interface {
-	EmbedIngredients(context.Context, []string) ([]ai.IngredientEmbedding, error)
-}
-
 type planService struct {
-	planner  menuPlanner
-	staples  staplesService
-	pantry   pantryService
-	embedder ingredientEmbedder
+	planner menuPlanner
+	staples staplesService
 }
 
 type storeMenuPlan struct {
@@ -168,22 +156,19 @@ func newPlanService(cfg *config.Config, cacheStore cache.ListCache, providers pr
 		return planService{
 			planner: mockMenuPlanner{},
 			staples: mockStaplesService{},
-			pantry:  mockPantryService{},
 		}, nil
 	}
 
 	httpClient := &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
-	grader := ingredientgrading.NewEnrichingGrader(cfg, cacheStore, httpClient)
+	grader := ingredientgrading.NewManager(cfg, cacheStore, httpClient)
 	backends, err := providers.NewStaplesBackends()
 	if err != nil {
 		return planService{}, fmt.Errorf("create staples backends: %w", err)
 	}
 	staples := recipes.NewCachedStaplesService(backends, cacheStore, grader)
 	return planService{
-		planner:  ai.NewClient(cfg.AI, httpClient, prompts.NewCacheRecorder(cacheStore)),
-		staples:  staples,
-		pantry:   staples,
-		embedder: ai.NewIngredientEmbedder(cfg.AI.APIKey, httpClient),
+		planner: ai.NewClient(cfg.AI, httpClient, prompts.NewCacheRecorder(cacheStore)),
+		staples: staples,
 	}, nil
 }
 
@@ -196,69 +181,14 @@ func makeMenuPlans(ctx context.Context, service planService, store locations.Loc
 		return nil, fmt.Errorf("fetch staples: %w", err)
 	}
 	ingredients = filterMenuIngredients(ingredients)
-	pantry, err := service.pantry.FetchPantry(ctx, params)
-	if err != nil {
-		return nil, fmt.Errorf("fetch pantry: %w", err)
-	}
-	pantry = lo.Filter(pantry, func(ingredient ai.InputIngredient, _ int) bool {
-		return ingredient.Grade == nil || ingredient.Grade.Score >= 5
-	})
 
 	return parallelism.Flatten(lo.Range(plans), func(int) ([]ai.RecipePlan, error) {
 		plan, err := service.planner.CreateMenuPlan(ctx, &store, ingredients, compactStrings(params.Instructions), date, nil, count)
 		if err != nil {
 			return nil, fmt.Errorf("create menu plan: %w", err)
 		}
-		for i := range plan.Plans {
-			if len(pantry) == 0 || service.embedder == nil {
-				continue
-			}
-			query := pantryQuery(plan.Plans[i], ingredients)
-			vectors, err := service.embedder.EmbedIngredients(ctx, []string{query})
-			if err != nil {
-				return nil, fmt.Errorf("embed pantry query %q: %w", query, err)
-			}
-			var output strings.Builder
-			fmt.Fprintf(&output, "Pantry for %s\n", query)
-			for _, category := range kroger.PantryCategories() {
-				neighbors, err := pantryCategoryNeighbors(vectors[0], pantry, category)
-				if err != nil {
-					return nil, fmt.Errorf("find %s pantry items for %q: %w", category, query, err)
-				}
-				fmt.Fprintf(&output, "  %s\n %s\n", category, formatPantryNeighbors(neighbors))
-			}
-			fmt.Print(output.String())
-		}
 		return plan.Plans, nil
 	})
-}
-
-func pantryCategoryNeighbors(query ai.IngredientEmbedding, pantry []ai.InputIngredient, category string) ([]ai.IngredientNeighbor, error) {
-	candidates := lo.Filter(pantry, func(ingredient ai.InputIngredient, _ int) bool {
-		return slices.Contains(ingredient.Categories, category)
-	})
-	return ai.NearestIngredients(query, candidates, 5)
-}
-
-func pantryQuery(plan ai.RecipePlan, ingredients []ai.InputIngredient) string {
-	brands := make([]string, 0, len(ingredients))
-	for _, ingredient := range ingredients {
-		brand := strings.TrimSpace(strings.NewReplacer("®", "", "™", "", "℠", "").Replace(ingredient.Brand))
-		if brand != "" {
-			brands = append(brands, brand)
-		}
-	}
-	// Remove longer names first, e.g. Simple Truth Organic before Simple Truth.
-	slices.SortFunc(brands, func(a, b string) int { return len(b) - len(a) })
-	clean := func(name string) string {
-		name = strings.NewReplacer("®", "", "™", "", "℠", "").Replace(name)
-		for _, brand := range brands {
-			pattern := regexp.MustCompile(`(?i)(^|[^\p{L}\p{N}])` + regexp.QuoteMeta(brand) + `($|[^\p{L}\p{N}])`)
-			name = pattern.ReplaceAllString(name, "${1}${2}")
-		}
-		return strings.Join(strings.Fields(name), " ")
-	}
-	return strings.Join(compactStrings(plan.Cuisine, clean(plan.AnchorIngredient), clean(plan.SideVegetable)), ", ")
 }
 
 func makeStoreMenuPlans(ctx context.Context, service planService, stores []locations.Location, instructions string, now time.Time, plans int) []ai.RecipePlan {
@@ -304,20 +234,6 @@ func (mockStaplesService) FetchStaples(context.Context, *recipes.GeneratorParams
 		{ProductID: "mock-beans", Description: "black beans"},
 		{ProductID: "mock-greens", Description: "seasonal greens"},
 	}, nil
-}
-
-type mockPantryService struct{}
-
-func (mockPantryService) FetchPantry(context.Context, *recipes.GeneratorParams) ([]ai.InputIngredient, error) {
-	return []ai.InputIngredient{{ProductID: "mock-cumin", Description: "ground cumin", Embedding: ai.IngredientEmbedding{1, 0}}}, nil
-}
-
-func formatPantryNeighbors(neighbors []ai.IngredientNeighbor) string {
-	parts := make([]string, 0, len(neighbors))
-	for _, neighbor := range neighbors {
-		parts = append(parts, fmt.Sprintf("\t%.3f %s", neighbor.Similarity, neighbor.Ingredient.Description))
-	}
-	return strings.Join(parts, "\n")
 }
 
 type mockMenuPlanner struct{}

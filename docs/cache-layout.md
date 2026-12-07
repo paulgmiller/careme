@@ -110,7 +110,7 @@ Wine cache keys keep their existing calendar-date and style hashing formula.
 | `kroger_oauth_continuations/` | Posted request, user ID, idempotency key, and issued timestamp keyed by user and random OAuth state | Kroger authorization start | OAuth callback; accepted for ten minutes |
 | `shopping_quantities/v7/` | JSON `[]shoppingPurchaseGroup` containing merged amounts, nullable buy quantities, ingredient names, selected variant IDs, sizes, and aisle details for food and selected wine, keyed directly by finalized shopping-list hash (`shopping_quantities/v7/<hash>`) | Finalize (Build Shopping List) handler | Shopping-list page handler (which posts displayed food and wine to Kroger) |
 | `ingredients/` | JSON `[]ai.InputIngredient` keyed by location hash for staple caches, or by location/date/normalized wine style set for wine candidate caches | `internal/recipes/io.go` (`SaveInputIngredients`, `SaveIngredients`) via `internal/recipes/staples.go` (`FetchStaples`, `FetchWines`) | `internal/recipes/io.go` (`InputIngredientsFromCache`, `IngredientsFromCache`) via `internal/recipes/staples.go` (`FetchStaples`, `FetchWines`) and `internal/ingredients/server.go` |
-| `pantry/query-categories-v1/` | JSON `[]ai.InputIngredient` keyed by the store-day location hash; categories include each originating Kroger pantry search term. This version bypasses older pantry snapshots without query categories. | `internal/recipes/staples.go` (`FetchPantry`) | `internal/recipes/staples.go` (`FetchPantry`) |
+| `pantry/query-categories-v1/` | JSON `[]ai.InputIngredient` keyed by the store-day location hash; categories include each originating Kroger pantry search term. This version bypasses older pantry snapshots without query categories. | Inactive | Inactive |
 | `params/` | JSON `generatorParams` keyed by shopping hash; params no longer embed the resolved staple filter list | `internal/recipes/io.go` (`SaveParams`) | `internal/recipes/io.go` (`ParamsFromCache`) |
 | `generation_status/` | JSON generation attempt (`started_at`, optional rolling `message`, optional reported `error`, optional result `redirect`, ordered `slots` containing meal-plan metadata and a final `recipe_hash` once each recipe finishes generation and revision) keyed by shopping hash for a full plan or by the URL-safe regeneration ID for a single-recipe update; older JSON records without slots show the planning stage | `internal/recipes/status/generation_status.go` via full-plan and single-recipe generation handlers, with progress updates from `internal/recipes/generator.go` | `internal/recipes/status/generation_status.go` via progressive shopping-list polling, single-recipe spinner, result redirect, and retry handling |
 | `recipe_prompts/` | JSON `ai.PromptRecord` (`created_at`, `response_id`, `model`, optional `instructions`, optional `previous_response_id`, OpenAI `input`) keyed by `<response_id>.json` for recipe generation evals | `internal/recipes/prompts/recorder.go` via `internal/ai/client.go` for successful initial generation and regeneration responses | Admin prompt endpoints in `internal/recipes/prompts/admin.go` and eval-building workflows that find the response ID on `shoppinglist/` records, then join prompt fields with `recipe_critiques/` |
@@ -123,7 +123,7 @@ Wine cache keys keep their existing calendar-date and style hashing formula.
 | `recipe_feedback/` | JSON `feedback.Feedback` (`cooked`, `stars`, `comment`, `updated_at`) per recipe hash | `internal/recipes/feedback.go` (`SaveFeedback`) using `internal/recipes/feedback/model.go` (`Marshal`) via `internal/recipes/server.go` (`handleFeedback`) | `internal/recipes/feedback.go` (`FeedbackFromCache`) using `internal/recipes/feedback/model.go` (`Decode`) and `internal/recipes/server.go` (`handleSingle`, `handleFeedback`) |
 | `recipe_critiques/` | JSON `ai.RecipeCritique` (`schema_version`, `overall_score`, `summary`, `strengths`, `issues`, `suggested_fixes`, `model`, `critiqued_at`) per recipe hash | `internal/recipes/critique.go` (`SaveCritique`) via `internal/recipes/generator.go` (`GenerateRecipes`) after OpenAI recipe generation/regeneration | `internal/recipes/critique.go` (`CritiqueFromCache`) for internal analysis and future tuning workflows |
 | `ingredient_grades/` | JSON `ai.InputIngredient` with embedded `grade` (`score`, `reason`); embeddings are excluded keyed by `<cache_version>/<ingredient_hash>` | `internal/ingredients/grading/store.go` (`Save`) via `internal/ingredients/grading/cache.go` (`GradeIngredients`) during recipe ingredient prioritization and admin inspection | `internal/ingredients/grading/store.go` (`Load`) via `internal/ingredients/grading/cache.go` (`GradeIngredients`) and `internal/ingredients/server.go` (`GET /ingredients/{hash}/graded`) |
-| `ingredient_embeddings/` | JSON embedding vector keyed by `<embedding_model>/<dimensions>/description-v1/<SHA256(trimmed_description)>` | `internal/ingredients/embeddings` after grading | `internal/ingredients/embeddings`, independently of grade cache hits |
+| `ingredient_embeddings/` | JSON embedding vector keyed by `<embedding_model>/<dimensions>/description-v1/<SHA256(trimmed_description)>` | Inactive | Inactive |
 | `ingredient_grade_reviews/` | JSON `gradereview.Review` with the graded ingredient snapshot (without embeddings), human verdict (`too_high`, `correct`, or `too_low`), and review time, keyed by `catalog-v1/<ingredient_hash>/<score>`; reviews are shared across stores for the same ingredient and score. Legacy `<cache_version>/<ingredient_hash>` reviews remain stored separately | Standalone `cmd/ingredientreview` web app | Offline ingredient-grade evaluation and calibration workflows |
 | `locations/` in the `farmersmarket` backend | JSON shared farmers market metadata (`id`, submitted names, average lat/lon, nearest ZIP, photo count, timestamps) keyed by farmers market location ID | `internal/farmersmarket` upload handler/store | `internal/farmersmarket` location backend and upload merge logic |
 | `inventory/` in the `farmersmarket` backend | JSON `{cached_at, ingredients}` keyed by `<farmersmarket_location_id>/<YYYY-MM-DD>.json`; item brand is the visible farm/stall/store name when available, otherwise `Farmers market` | `internal/farmersmarket` upload handler/store after GPT image extraction | `internal/farmersmarket` staples provider reads the freshest cached list from the last 24 hours via recipe generation |
@@ -244,24 +244,10 @@ they capture the latest saved/dismissed state per menu, not an action log.
 - Recipe records store `instructions` as a string array. Each string may contain the constrained Markdown supported by the instruction renderer: plain paragraphs and `- ` bullet lists.
 - Do not create nested keys under `recipe/<hash>` (for example `recipe/<hash>/wine`) because `FileCache` stores `recipe/<hash>` as a file path.
 
-### Ingredient embeddings
+### Ingredient grades and embeddings
 
-The opt-in enriching grader used by the ingredients command resolves description embeddings through OpenAI's
-`text-embedding-3-small` model with 256 dimensions. Vectors are independent fields
-on `ai.InputIngredient` (JSON `embeddings`), and their authoritative cache is
-`ingredient_embeddings/`. Grade records exclude vectors; staple snapshots can
-include them. Prices, product IDs, brands, and grades are excluded from embedding
-input. Identical trimmed descriptions share an embedding across products/stores.
-
-Responses grade cache versions depend on the grading model and prompt; Decisions
-versions also include the rubric and score conversion. Embedding keys
-include the embedding model, dimensions, input format version, and SHA-256 of the
-trimmed description. Changing the grader reuses embeddings, while changing the
-embedding configuration leaves grades intact. Existing grades without vectors
-receive embeddings without regrading. The embedding service always resolves the
-configured cache rather than trusting unversioned vectors in staple snapshots.
-Old combined grade/embedding cache entries remain on disk and are not migrated.
-Grading-disabled mode does not request or store embeddings.
+Existing ingredient vectors use `ingredient_embeddings/<model>/<dimensions>/description-v1/<SHA256(trimmed_description)>`.
+Embedding lookups are disabled. The grading cache stores scores and reasons separately.
 
 The default ingredient grader changed from `gpt-5.6-luna` to `gpt-6-luna` on
 2026-09-29. This produces a different model-derived grade cache version in the
@@ -278,10 +264,6 @@ suffix ensures older grades without distributions are refreshed. The rubric,
 score conversion, and Responses grade versions are unchanged.
 Wine pairing now uses `gpt-6-luna`, while existing
 `wine_recommendations/<recipe_hash>` records from the current version are reused.
-
-The ingredients CLI fetches the selected store's current staple catalog, reuses
-cached grades and embeddings, embeds the query description, and ranks that
-catalog by cosine similarity. It does not search other stores or filter by grade.
 
 ## Ordering handoffs
 

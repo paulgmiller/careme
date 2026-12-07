@@ -172,19 +172,23 @@ func TestPickWineRejectsUnusableResponses(t *testing.T) {
 		content string
 		wantErr string
 	}{
+		{name: "trailing text", status: "completed", content: `{"type":"output_text","text":"{}<"}`, wantErr: "after top-level value"},
 		{name: "non-JSON text", status: "completed", content: `{"type":"output_text","text":"These wines pair well."}`, wantErr: `failed to parse wine selection response "resp-wine-error"`},
-		{name: "refusal", status: "completed", content: `{"type":"refusal","refusal":"Cannot fulfill this request."}`, wantErr: `wine selection response "resp-wine-error" was refused`},
+		{name: "refusal", status: "completed", content: `{"type":"refusal","refusal":"Cannot fulfill this request."}`, wantErr: `response "resp-wine-error" was refused`},
 		{name: "truncated JSON", status: "incomplete", reason: "max_output_tokens", content: `{"type":"output_text","text":"{\"wines\":["}`, wantErr: `has status "incomplete" (incomplete reason: "max_output_tokens")`},
 		{name: "empty output", status: "completed", content: `{"type":"output_text","text":""}`, wantErr: `failed to parse wine selection response "resp-wine-error"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
 			client := NewClient(testAIConfig(config.DefaultRecipeModel), &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				requests++
 				body := fmt.Sprintf(`{"id":"resp-wine-error","status":%q,"incomplete_details":{"reason":%q},"output":[{"type":"message","role":"assistant","content":[%s]}]}`, tc.status, tc.reason, tc.content)
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 			})}, nil)
 			selection, err := client.PickWine(t.Context(), Recipe{Title: "Roast Chicken"}, []InputIngredient{{ProductID: "pinot", Description: "Pinot Noir"}})
 			require.ErrorContains(t, err, tc.wantErr)
 			assert.Nil(t, selection)
+			assert.Equal(t, 1, requests)
 		})
 	}
 }
