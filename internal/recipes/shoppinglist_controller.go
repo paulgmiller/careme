@@ -68,22 +68,20 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 			}
 			currentUser = guestUser
 		} else {
-			http.Error(w, "unable to loadRecipeRegenerationJob account", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "unable to load account")
 			return
 		}
 	}
 
 	p, err := paramsForAction(ctx, hash, currentUser.ID, instructions, s.recipeio)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to start recipe regeneration", "hash", hash, "error", err)
-		http.Error(w, "failed to prepare regeneration", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
 	}
 	if len(p.Dismissed) == 0 {
 		currentList, err := s.FromCache(ctx, hash)
 		if err != nil {
-			slog.ErrorContext(ctx, "failed to load recipe list for regeneration", "hash", hash, "error", err)
-			http.Error(w, "failed to prepare regeneration", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "load recipe list for regeneration", "hash", hash)
 			return
 		}
 		p.Dismissed = recipesNotSaved(currentList.Recipes, p.Saved)
@@ -92,13 +90,11 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	newHash := p.Hash()
 
 	if err := s.SaveParams(ctx, p); err != nil && !errors.Is(err, ErrAlreadyExists) {
-		slog.ErrorContext(ctx, "failed to save params for regeneration", "hash", newHash, "error", err)
-		http.Error(w, "failed to prepare regeneration", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "save params for regeneration", "hash", newHash)
 		return
 	}
 	if err := s.kickgeneration(ctx, p, currentUser.ID); err != nil {
-		slog.ErrorContext(ctx, "failed to start recipe regeneration", "hash", newHash, "error", err)
-		http.Error(w, "failed to start recipe regeneration", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", newHash)
 		return
 	}
 	redirectToHashWithConversion(w, r, newHash, templates.RecipeGenerationConversion)
@@ -146,8 +142,7 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 	}
 	currentList, err := s.FromCache(ctx, hash)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to load shopping list for finalize", "hash", hash, "error", err)
-		http.Error(w, "failed to finalize recipes", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "load shopping list for finalize", "hash", hash)
 		return
 	}
 	if len(p.Saved) == 0 {
@@ -159,15 +154,13 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 
 	newHash := p.Hash()
 	if err := s.SaveParams(ctx, p); err != nil && !errors.Is(err, ErrAlreadyExists) {
-		slog.ErrorContext(ctx, "failed to save params for finalize", "hash", newHash, "error", err)
-		http.Error(w, "failed to finalize recipes", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "save params for finalize", "hash", newHash)
 		return
 	}
 
 	err = s.finalizeShoppingPurchases(ctx, newHash)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to merge finalized shopping list", "hash", newHash, "error", err)
-		http.Error(w, "Could not build your shopping list. Try again, chef", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "Could not build your shopping list. Try again, chef", "step", "merge finalized shopping list", "hash", newHash)
 		return
 	}
 
@@ -176,13 +169,11 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		Plan:    currentList.Plan,
 	}
 	if err := s.SaveShoppingList(ctx, shoppingList, newHash); err != nil && !errors.Is(err, cache.ErrAlreadyExists) {
-		slog.ErrorContext(ctx, "failed to save finalized shopping list", "hash", newHash, "error", err)
-		http.Error(w, "failed to finalize recipes", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "save finalized shopping list", "hash", newHash)
 		return
 	}
 	if err := s.recordShoppingListForUser(userid, newHash, p.Location); err != nil {
-		slog.ErrorContext(ctx, "failed to remember finalized shopping list", "user_id", userid, "hash", newHash, "error", err)
-		http.Error(w, "failed to finalize recipes", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "remember finalized shopping list", "user_id", userid, "hash", newHash)
 		return
 	}
 
@@ -265,8 +256,7 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 			http.Error(w, "shoppinglist not found", http.StatusNotFound)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load params", "hash", hash, "error", err)
-		http.Error(w, "failed to load recipe parameters", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to load recipe parameters", "step", "load params", "hash", hash)
 		return
 	}
 	progress, err := s.generationStatuses.Load(ctx, hash)
@@ -301,14 +291,14 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 		}
 		recipe, err := s.SingleFromCache(ctx, slot.RecipeHash)
 		if err != nil {
-			http.Error(w, "failed to load ready recipe", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "failed to load ready recipe")
 			return
 		}
 		finished[slot.RecipeHash] = *recipe
 	}
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil && !errors.Is(err, auth.ErrNoSession) {
-		http.Error(w, "unable to load account", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "unable to load account")
 		return
 	}
 
@@ -336,8 +326,7 @@ func (s *server) handleRecipes(w http.ResponseWriter, r *http.Request) {
 
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil && !errors.Is(err, auth.ErrNoSession) {
-		slog.ErrorContext(ctx, "failed to get user for recipe redirect", "error", err)
-		http.Error(w, "unable to load account", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "unable to load account", "step", "get user for recipe redirect")
 		return
 	}
 
@@ -359,8 +348,7 @@ func (s *server) handleRecipes(w http.ResponseWriter, r *http.Request) {
 				renderMissingShoppingList(ctx, w, p, r.URL.Query().Get(QueryArgHelp), currentUser != nil)
 				return
 			}
-			slog.ErrorContext(ctx, "failed to check recipe parameters", "error", err)
-			http.Error(w, "failed to load recipe parameters", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "failed to load recipe parameters", "step", "check recipe parameters")
 			return
 		}
 		redirectToHash(w, r, p.Hash(), QueryArgHelp)
@@ -380,15 +368,13 @@ func (s *server) handleRecipes(w http.ResponseWriter, r *http.Request) {
 			s.notFound(ctx, w, r)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load recipe list for hash", "hash", hashParam, "error", err)
-		http.Error(w, "invalid recipe", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "invalid recipe", "step", "load recipe list for hash", "hash", hashParam)
 		return
 	}
 
 	p, err := s.ParamsFromCache(ctx, hashParam)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to load params for hash", "hash", hashParam, "error", err)
-		http.Error(w, "failed to load recipe parameters", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to load recipe parameters", "step", "load params for hash", "hash", hashParam)
 		return
 	}
 
@@ -451,8 +437,7 @@ func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *g
 		useTodaysIngredients: shoppingListIsOlderThanFreshIngredientsWindow(ctx, p),
 	})
 	if err != nil {
-		slog.ErrorContext(ctx, "prepare shopping list view", "error", err)
-		http.Error(w, "Unable to load shopping list", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "Unable to load shopping list", "step", "prepare shopping list view")
 		return
 	}
 	templateName := "shoppinglist.html"
@@ -461,7 +446,7 @@ func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *g
 		view.ExpectSession = r.Header.Get("X-Expect-Session") == "true"
 		templateName = "shopping_content"
 	}
-	renderHTML(w, templates.ShoppingList, templateName, view)
+	renderHTML(ctx, w, templates.ShoppingList, templateName, view)
 }
 
 // Purchases belong to the saved recipes in the hashed parameters. A viewer's
@@ -509,8 +494,7 @@ func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk) // just for logging purposes in kickgeneration. We could do this in the generateion function instead to avoid the extra call on every not found.
 	if err != nil {
 		if !errors.Is(err, auth.ErrNoSession) {
-			slog.ErrorContext(ctx, "failed to get clerk user ID", "error", err)
-			http.Error(w, "unable to load account", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "unable to load account", "step", "get clerk user ID")
 			return
 		}
 		if _, cacheErr := s.FromCache(ctx, p.Hash()); cacheErr == nil {
@@ -543,16 +527,14 @@ func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 			redirectToHash(w, r, p.Hash(), QueryArgHelp)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to save params", "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "internal server error", "step", "save params")
 		return
 	}
 
 	hash := p.Hash()
 
 	if err := s.kickgeneration(ctx, p, currentUser.ID); err != nil {
-		slog.ErrorContext(ctx, "failed to start recipe regeneration", "hash", hash, "error", err)
-		http.Error(w, "failed to start recipe regeneration", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
 		return
 	}
 	redirectToHashWithConversion(w, r, hash, templates.RecipeGenerationConversion)
@@ -569,8 +551,7 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 		redirectToHash(w, r, hash, QueryArgHelp)
 		return
 	} else if !errors.Is(err, cache.ErrNotFound) {
-		slog.ErrorContext(ctx, "failed to check recipe list before retry", "hash", hash, "error", err)
-		http.Error(w, "failed to retry recipe generation", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to retry recipe generation", "step", "check recipe list before retry", "hash", hash)
 		return
 	}
 
@@ -585,14 +566,12 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "shoppinglist not found or expired", http.StatusNotFound)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load params for recipe retry", "hash", hash, "error", err)
-		http.Error(w, "failed to retry recipe generation", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to retry recipe generation", "step", "load params for recipe retry", "hash", hash)
 		return
 	}
 
 	if err := s.kickgeneration(ctx, p, userID); err != nil {
-		slog.ErrorContext(ctx, "failed to start recipe regeneration", "hash", hash, "error", err)
-		http.Error(w, "failed to start recipe regeneration", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
 		return
 	}
 	redirectToHashWithConversion(w, r, hash, templates.RecipeGenerationConversion)
@@ -716,8 +695,8 @@ func writeShoppingListPage(ctx context.Context, w http.ResponseWriter, input sho
 	}
 	view, err := newShoppingListPageView(ctx, input)
 	if err != nil {
-		http.Error(w, "render HTML: "+err.Error(), http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to render HTML")
 		return
 	}
-	renderHTML(w, templates.ShoppingList, name, view)
+	renderHTML(ctx, w, templates.ShoppingList, name, view)
 }

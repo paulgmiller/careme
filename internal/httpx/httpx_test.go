@@ -1,6 +1,11 @@
 package httpx
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -8,6 +13,45 @@ import (
 
 	"github.com/stretchr/testify/assert"
 )
+
+func TestInternalError(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+		err    error
+		status int
+	}{
+		{"client disconnected", true, fmt.Errorf("lookup: %w", context.Canceled), 499},
+		{"backend canceled", false, context.Canceled, 500},
+		{"backend failed during disconnect", true, errors.New("database failed"), 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs.Reset()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancel {
+				cancel()
+			}
+			w := httptest.NewRecorder()
+			InternalError(ctx, w, tc.err, "Search failed", "step", "lookup")
+			assert.Equal(t, tc.status, w.Code)
+			if tc.status == 499 {
+				assert.Empty(t, logs.String())
+				assert.Empty(t, w.Body.String())
+			} else {
+				assert.Contains(t, logs.String(), `msg="Search failed"`)
+				assert.Contains(t, logs.String(), "step=lookup")
+				assert.Contains(t, logs.String(), tc.err.Error())
+				assert.Equal(t, "Search failed\n", w.Body.String())
+			}
+		})
+	}
+}
 
 func TestSetHTMLContentType(t *testing.T) {
 	response := httptest.NewRecorder()
