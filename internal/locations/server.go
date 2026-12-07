@@ -25,6 +25,8 @@ import (
 
 const ZipCodeCookieName = "careme_zip_code"
 
+const statusClientClosedRequest = 499
+
 type userLookup interface {
 	FromRequest(ctx context.Context, r *http.Request, authClient auth.AuthClient) (*utypes.User, error)
 }
@@ -92,6 +94,10 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 			favoriteStore = currentUser.FavoriteStore
 		}
 		if err := l.renderLocationsPage(w, ctx, coordinates, favoriteStore, currentUser != nil, r.URL.Query().Get("instructions")); err != nil {
+			if errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled) {
+				w.WriteHeader(statusClientClosedRequest)
+				return
+			}
 			slog.ErrorContext(ctx, "failed to render locations page", "lat", coordinates.Lat, "lon", coordinates.Lon, "error", err)
 			http.Error(w, "Failed to render locations page. ", http.StatusInternalServerError)
 		}
