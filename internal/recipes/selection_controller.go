@@ -171,37 +171,42 @@ func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.Respon
 		if err := templates.Recipe.ExecuteTemplate(&response, "recipe_save_action", newRecipeSaveActionView(recipe, shoppingListHash, saved)); err != nil {
 			return fmt.Errorf("render recipe save action: %w", err)
 		}
-	} else {
-		if err := writeShoppingRecipeCard(&response, recipe, shoppingRecipeInput{
-			Saved:              saved,
-			Dismissed:          !saved,
-			ShoppingListHash:   shoppingListHash,
-			WineRecommendation: s.wineRecommendationForCard(ctx, recipeHash),
-			HasImage:           s.recipeImageExistsForCard(ctx, recipeHash),
-			ServerSignedIn:     true,
-			Ready:              true,
-		}); err != nil {
-			return fmt.Errorf("render shopping recipe card: %w", err)
-		}
-
-		params, err := s.ParamsFromCache(ctx, shoppingListHash)
-		if err != nil {
-			return fmt.Errorf("load shopping list parameters: %w", err)
-		}
-		view, err := s.shoppingListViewForRequest(r, shoppingListViewInput{params: params, hash: shoppingListHash, currentUser: currentUser})
-		if err != nil {
-			return err
-		}
-		if err := templates.ShoppingList.ExecuteTemplate(&response, "shopping_finalize_controls_response", view); err != nil {
-			return fmt.Errorf("render shopping finalize controls: %w", err)
-		}
+		return sendRecipeSelectionResponse(w, saved, response.Bytes())
 	}
 
+	// HTMX replaces the recipe card and updates the shopping list section out of band.
+	if err := writeShoppingRecipeCard(&response, recipe, shoppingRecipeInput{
+		Saved:              saved,
+		Dismissed:          !saved,
+		ShoppingListHash:   shoppingListHash,
+		WineRecommendation: s.wineRecommendationForCard(ctx, recipeHash),
+		HasImage:           s.recipeImageExistsForCard(ctx, recipeHash),
+		ServerSignedIn:     true,
+		Ready:              true,
+	}); err != nil {
+		return fmt.Errorf("render shopping recipe card: %w", err)
+	}
+
+	params, err := s.ParamsFromCache(ctx, shoppingListHash)
+	if err != nil {
+		return fmt.Errorf("load shopping list parameters: %w", err)
+	}
+	view, err := s.shoppingListViewForRequest(r, shoppingListViewInput{params: params, hash: shoppingListHash, currentUser: currentUser})
+	if err != nil {
+		return err
+	}
+	if err := templates.ShoppingList.ExecuteTemplate(&response, "shopping_finalize_controls_response", view); err != nil {
+		return fmt.Errorf("render shopping finalize controls: %w", err)
+	}
+	return sendRecipeSelectionResponse(w, saved, response.Bytes())
+}
+
+func sendRecipeSelectionResponse(w http.ResponseWriter, saved bool, body []byte) error {
 	httpx.SetHTMLContentType(w)
 	if saved {
 		w.Header().Set("HX-Trigger", `{"careme:saved-recipes-changed":{},"careme:recipe-saved":{}}`)
 	}
-	if _, err := w.Write(response.Bytes()); err != nil {
+	if _, err := w.Write(body); err != nil {
 		return fmt.Errorf("write recipe selection response: %w", err)
 	}
 	return nil
