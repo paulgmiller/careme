@@ -139,8 +139,9 @@ in CI. It checks secret references, not the keys or values stored in the cluster
 
 ## Browser tests
 
-The Playwright suite drives the shopping journey in Chromium and checks session
-recovery during HTMX polling. Each case gets its own local Go server with
+The Playwright suite covers home and campaign entry points, farmers-market photo
+uploads, profile settings, the shopping journey, and session recovery during HTMX
+polling. Each case gets its own local Go server with
 in-memory storage and mock providers. Run the suite with Go and Node.js 22.
 
 ```sh

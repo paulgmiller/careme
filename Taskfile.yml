@@ -41,10 +41,11 @@ tasks:
       - task: lint
 
   verify-ui:
-    desc: Regenerate Tailwind CSS and run tests; inspect the UI afterward
+    desc: Regenerate Tailwind CSS and run Go and Playwright tests
     cmds:
       - task: css
       - task: test
+      - task: e2e
 
   fmt:
     desc: Format Go code with gofumpt
