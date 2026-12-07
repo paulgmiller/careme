@@ -65,7 +65,7 @@ hx-sync="this:drop"
             hx-disabled-elt="this"
             hx-indicator="#shopping-finalize-status"
             hx-on::before-request="document.getElementById('shopping-finalize-error').hidden = true"
-            hx-on::after-request="if (!event.detail.successful) document.getElementById('shopping-finalize-error').hidden = false"{{else}}disabled
+            hx-on::error="document.getElementById('shopping-finalize-error').hidden = false"{{else}}disabled
             aria-disabled="true"
             aria-describedby="finalize-help"{{end}}
             class="inline-flex items-center justify-center rounded-lg px-4 py-2.5 text-sm font-semibold shadow-md transition focus:outline-none focus:ring-2 focus:ring-offset-2 {{if .HasSavedRecipes}}bg-action-green-500 text-white hover:bg-action-green-600 focus:ring-action-green-300 disabled:cursor-not-allowed disabled:opacity-70{{else}}cursor-not-allowed bg-gray-200 text-gray-500 shadow-none focus:ring-gray-300{{end}}">

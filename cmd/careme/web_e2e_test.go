@@ -344,12 +344,13 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			// Allow for cold Chrome startup on CI before the page's virtual clock starts.
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			dom, err := exec.CommandContext(ctx, chrome, "--headless", "--no-sandbox", "--disable-gpu",
 				"--user-data-dir="+t.TempDir(), "--dump-dom", "--virtual-time-budget=5000",
 				srv.URL+"/recipes?h="+hash).Output()
-			require.NoError(t, err)
+			require.NoError(t, err, "Chrome dump-dom (context: %v, pages: %d, polls: %d)", ctx.Err(), pages.Load(), polls.Load())
 			assert.EqualValues(t, 1, pages.Load(), "recovery must preserve the open document")
 			assert.Equal(t, tc.wantPolls, polls.Load())
 			assert.Contains(t, string(dom), `hx-post="/recipe/`+recipe.ComputeHash()+`/save"`)

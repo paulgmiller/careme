@@ -381,3 +381,34 @@ tests:
           const cookingWater = /^(?:(?:plain|tap|fresh|cold|cool|warm|hot|boiling|filtered|salted|unsalted|reserved|starchy|pasta|cooking|drinking)\s+)*water\b(?!\s+chestnuts?\b)/i;
           return recipe.ingredients.every((ingredient) => !cookingWater.test(ingredient.name.trim()));
         metric: no-cooking-water-ingredient
+
+  - description: Frozen chicken salad thaws the chicken before cooking
+    metadata:
+      source_recipe_hash: s2uFsUi_3Z-keXwQqNTNFQ==
+      source_shopping_list_hash: Sog-6f1-sjw
+    vars:
+      menu_plan:
+        plans:
+          - cuisine: California-inspired
+            anchor_ingredient: Mary's Organic Boneless Skinless Chicken Breast Frozen - 2 lbs
+            dish_format: salad
+            side_vegetable: Green Kale
+            category: healthy
+            recipe_instructions:
+              - Serve 2; total time under 1 hour, including any thawing.
+              - Main-course chicken salad using the incoming Green Kale bunch, 2 Fuji Apples, and 2 Kiwi.
+              - Emphasize vegetables, lean protein, and a light kiwi vinaigrette.
+              - No lentils; use Morton kosher salt flakes if needed.
+        chef_note_suggestion: lighter apple pairings
+        response_id: resp_0bf4c501566b88f7006b0de92f2c5487d0abc6edd09ca7832d
+        prompt_cache_key: careme:store-day:v1:a2a639c06140d834d0cc0a35
+    assert:
+      - type: javascript
+        value: |
+          const recipe = JSON.parse(output);
+          const thawStep = recipe.instructions.find(step =>
+            /\b(?:thaw|defrost)\b/i.test(step) && /\b(?:chicken|breasts?)\b/i.test(step));
+          const cooksFrozen = recipe.instructions.some(step =>
+            /\b(?:poach|simmer|boil|cook)\s+(?:the\s+)?(?:still[- ])?frozen\s+chicken|add[^.]*chicken[^.]*as[^.]*frozen pieces/i.test(step));
+          return Boolean(thawStep && /cold water|microwave|refrigerat|fridge/i.test(thawStep)) && !cooksFrozen;
+        metric: chicken-thawing-step
