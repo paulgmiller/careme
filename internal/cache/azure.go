@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
@@ -21,6 +22,20 @@ type blobCache struct {
 }
 
 var _ ListCache = (*blobCache)(nil)
+
+// WithBackgroundReadRetries allows up to five SDK retries for Azure blob reads.
+func WithBackgroundReadRetries(c Cache) Cache {
+	if b, ok := c.(*blobCache); ok {
+		return backgroundBlobReads{b}
+	}
+	return c
+}
+
+type backgroundBlobReads struct{ *blobCache }
+
+func (b backgroundBlobReads) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	return b.blobCache.Get(policy.WithRetryOptions(ctx, policy.RetryOptions{MaxRetries: 5}), key)
+}
 
 func newBlobCache(container string, transport http.RoundTripper) (*blobCache, error) {
 	// Should come from config
