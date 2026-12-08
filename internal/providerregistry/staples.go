@@ -82,7 +82,7 @@ func (f Factory) NewStaplesBackends() ([]recipes.StaplesBackend, error) {
 	// TODO: Replace this temporary production gate with provider configuration.
 	if cfg.ResolvedPublicOrigin() != "https://careme.cooking" {
 		backends = append([]recipes.StaplesBackend{
-			boxofgood.NewStaplesProvider(boxofgood.NewClient(&http.Client{})),
+			boxofgood.NewStaplesProvider(boxofgood.NewClient(brightdataClient)),
 			imperfectfoods.NewStaplesProvider(),
 			localyokels.NewStaplesProvider(localyokels.NewClient(brightdataClient)),
 			fullcircle.NewStaplesProvider(fullcircle.NewClient(brightdataClient)),
