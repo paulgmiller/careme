@@ -2102,7 +2102,7 @@ func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	s.Wait()
 
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.Contains(t, rr.Body.String(), `class="recipe-save-action pt-2"`)
+	require.Contains(t, rr.Body.String(), `class="recipe-save-action"`)
 	require.Contains(t, rr.Body.String(), `Dismiss`)
 	require.NotContains(t, rr.Body.String(), `id="recipe-image-panel"`)
 	require.NotContains(t, rr.Body.String(), `hx-swap-oob="innerHTML:#recipe-image-panel"`)
@@ -2306,7 +2306,7 @@ func TestHandleDismissRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	s.handleDismissRecipe(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.Contains(t, rr.Body.String(), `class="recipe-save-action pt-2"`)
+	require.Contains(t, rr.Body.String(), `class="recipe-save-action"`)
 	require.Contains(t, rr.Body.String(), `Save`)
 	require.Contains(t, rr.Body.String(), `/save"`)
 	require.Contains(t, rr.Body.String(), `"source":"recipe"`)
