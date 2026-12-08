@@ -175,11 +175,11 @@ func TestWithMiddlewareProvidesTraceAndSessionContext(t *testing.T) {
 
 	var sessionID string
 	var traceID string
-	handler := appMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := newTelemetryHandler(appMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sessionID, _ = logsetup.SessionIDFromContext(r.Context())
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
-	}))
+	})))
 
 	req := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	req = req.WithContext(clerk.ContextWithSessionClaims(req.Context(), &clerk.SessionClaims{
@@ -215,10 +215,10 @@ func TestWithMiddlewarePreservesIncomingTraceContext(t *testing.T) {
 	installTestTracerProvider(t)
 
 	var traceID string
-	handler := appMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := newTelemetryHandler(appMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
-	}))
+	})))
 
 	req := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	req = req.WithContext(oteltrace.ContextWithSpanContext(req.Context(), oteltrace.NewSpanContext(oteltrace.SpanContextConfig{
@@ -257,7 +257,7 @@ func TestRouteScopedMiddlewareSkipsSessionCookieForStaticRoutes(t *testing.T) {
 	appMux.HandleFunc("/about", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	rootMux.Handle("/static/", baseMiddleware(infraMux))
+	rootMux.Handle("/static/", infraMux)
 	rootMux.Handle("/", appMiddleware(appMux))
 
 	staticReq := httptest.NewRequest(http.MethodGet, "http://careme.cooking/static/app.js", nil)
@@ -303,18 +303,21 @@ func spanAttributes(span sdktrace.ReadOnlySpan) map[string]attribute.Value {
 	return attrs
 }
 
-func TestLogMuxMisses(t *testing.T) {
+func TestRequestTelemetryRecordsMuxResponses(t *testing.T) {
+	traces := installTestTracerProvider(t)
+	const sessionID = "8d31449a-1f55-4e8b-8812-9d9a3c0f45d7"
 	var logs bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
 	mux := http.NewServeMux()
-	mux.Handle("GET /found", baseMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /found", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
-	})))
-	mux.Handle("GET /recipes", baseMiddleware(http.HandlerFunc(http.NotFound)))
-	handler := logMuxMisses(mux)
+	})
+	mux.HandleFunc("GET /recipes", http.NotFound)
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	handler := newTelemetryHandler(mux)
 
 	for _, tc := range []struct {
 		method string
@@ -326,15 +329,25 @@ func TestLogMuxMisses(t *testing.T) {
 		{http.MethodHead, "/missing", http.StatusNotFound, true},
 		{http.MethodGet, "/recipes", http.StatusNotFound, true},
 		{http.MethodGet, "/found", http.StatusNoContent, true},
-		{http.MethodPost, "/found", http.StatusMethodNotAllowed, false},
+		{http.MethodPost, "/found", http.StatusMethodNotAllowed, true},
+		{http.MethodGet, "/ready", http.StatusOK, false},
 	} {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			logs.Reset()
 			req := httptest.NewRequest(tc.method, tc.path, nil)
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionID})
 			req.Header.Set("HX-Request", "true")
 			req.Header.Set("HX-Target", "shopping-content")
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
+			if len(rec.Result().Cookies()) != 0 {
+				t.Fatal("expected no session cookie to be issued")
+			}
+			spans := traces.Ended()
+			span := spans[len(spans)-1]
+			if !span.SpanContext().IsValid() || spanAttributes(span)["session.id"].AsString() != sessionID {
+				t.Fatal("expected request trace and existing session ID")
+			}
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, want %d", rec.Code, tc.status)
 			}
