@@ -62,7 +62,7 @@ func runServer(cfg *config.Config, addr string) error {
 	appRoutes := routing.Wrap(rootMux, func(h http.Handler) http.Handler {
 		return authClient.WithAuthHTTP(appMiddleware(h))
 	})
-	infraRoutes := rootMux
+	infraRoutes := routing.Wrap(rootMux, baseMiddleware)
 
 	authClient.Register(appRoutes)
 	static.Register(infraRoutes)
@@ -205,9 +205,9 @@ func runServer(cfg *config.Config, addr string) error {
 	home{userStorage, locationStorage, authClient}.register(appRoutes)
 
 	// no logging for readyiness too noisy.
-	rootMux.Handle("/ready", ro)
+	rootMux.Handle("/ready", &recoverer{ro})
 
-	return serve(addr, newTelemetryHandler(&recoverer{rootMux}), waiters)
+	return serve(addr, logMuxMisses(rootMux), waiters)
 }
 
 func serve(addr string, handler http.Handler, waiters []waiter) error {

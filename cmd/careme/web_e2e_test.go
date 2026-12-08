@@ -425,8 +425,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 
 	cfg := &config.Config{Mocks: config.MockConfig{Enable: true}}
-	mux := newTestWebMux(t, cfg, cache.NewInMemoryCache(), auth.Mock(cfg))
-	return httptest.NewServer(newTelemetryHandler(&recoverer{mux}))
+	return httptest.NewServer(logMuxMisses(newTestWebMux(t, cfg, cache.NewInMemoryCache(), auth.Mock(cfg))))
 }
 
 func newTestWebMux(t *testing.T, cfg *config.Config, cacheStore cache.ListCache, mockAuth auth.AuthClient) *http.ServeMux {
@@ -456,7 +455,7 @@ func newTestWebMux(t *testing.T, cfg *config.Config, cacheStore cache.ListCache,
 	appRoutes := routing.Wrap(rootMux, func(h http.Handler) http.Handler {
 		return mockAuth.WithAuthHTTP(appMiddleware(h))
 	})
-	infraRoutes := rootMux
+	infraRoutes := routing.Wrap(rootMux, baseMiddleware)
 	static.Register(infraRoutes)
 	locationServer := locations.NewServer(locationStorage, centroids, userStorage, fakeProduceScorer{})
 	locationServer.Register(appRoutes, mockAuth)

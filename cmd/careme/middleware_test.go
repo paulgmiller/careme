@@ -175,11 +175,11 @@ func TestWithMiddlewareProvidesTraceAndSessionContext(t *testing.T) {
 
 	var sessionID string
 	var traceID string
-	handler := newTelemetryHandler(appMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := appMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sessionID, _ = logsetup.SessionIDFromContext(r.Context())
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
-	})))
+	}))
 
 	req := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	req = req.WithContext(clerk.ContextWithSessionClaims(req.Context(), &clerk.SessionClaims{
@@ -215,10 +215,10 @@ func TestWithMiddlewarePreservesIncomingTraceContext(t *testing.T) {
 	installTestTracerProvider(t)
 
 	var traceID string
-	handler := newTelemetryHandler(appMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := appMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
-	})))
+	}))
 
 	req := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	req = req.WithContext(oteltrace.ContextWithSpanContext(req.Context(), oteltrace.NewSpanContext(oteltrace.SpanContextConfig{
@@ -257,7 +257,7 @@ func TestRouteScopedMiddlewareSkipsSessionCookieForStaticRoutes(t *testing.T) {
 	appMux.HandleFunc("/about", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	rootMux.Handle("/static/", infraMux)
+	rootMux.Handle("/static/", baseMiddleware(infraMux))
 	rootMux.Handle("/", appMiddleware(appMux))
 
 	staticReq := httptest.NewRequest(http.MethodGet, "http://careme.cooking/static/app.js", nil)
@@ -303,67 +303,31 @@ func spanAttributes(span sdktrace.ReadOnlySpan) map[string]attribute.Value {
 	return attrs
 }
 
-func TestRequestTelemetryRecordsMuxResponses(t *testing.T) {
+func TestLogMuxMiss(t *testing.T) {
 	traces := installTestTracerProvider(t)
-	const sessionID = "8d31449a-1f55-4e8b-8812-9d9a3c0f45d7"
 	var logs bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /found", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.HandleFunc("GET /recipes", http.NotFound)
-	mux.HandleFunc("/ready", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	handler := newTelemetryHandler(mux)
-
-	for _, tc := range []struct {
-		method string
-		path   string
-		status int
-		logged bool
-	}{
-		{http.MethodGet, "/missing", http.StatusNotFound, true},
-		{http.MethodHead, "/missing", http.StatusNotFound, true},
-		{http.MethodGet, "/recipes", http.StatusNotFound, true},
-		{http.MethodGet, "/found", http.StatusNoContent, true},
-		{http.MethodPost, "/found", http.StatusMethodNotAllowed, true},
-		{http.MethodGet, "/ready", http.StatusOK, false},
-	} {
-		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
-			logs.Reset()
-			req := httptest.NewRequest(tc.method, tc.path, nil)
-			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionID})
-			req.Header.Set("HX-Request", "true")
-			req.Header.Set("HX-Target", "shopping-content")
-			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
-			if len(rec.Result().Cookies()) != 0 {
-				t.Fatal("expected no session cookie to be issued")
-			}
-			spans := traces.Ended()
-			span := spans[len(spans)-1]
-			if !span.SpanContext().IsValid() || spanAttributes(span)["session.id"].AsString() != sessionID {
-				t.Fatal("expected request trace and existing session ID")
-			}
-			if rec.Code != tc.status {
-				t.Fatalf("status = %d, want %d", rec.Code, tc.status)
-			}
-			if !tc.logged {
-				if logs.Len() != 0 {
-					t.Fatalf("unexpected log: %s", &logs)
-				}
-				return
-			}
-			entry := logs.String()
-			if strings.Count(entry, "\n") != 1 ||
-				!strings.Contains(entry, "method="+tc.method+" ") ||
-				!strings.Contains(entry, "url="+tc.path+" ") ||
-				(tc.status == http.StatusNotFound && !strings.Contains(entry, "response=404 ")) {
-				t.Fatalf("expected one request log for %s %s, got %q", tc.method, tc.path, entry)
-			}
-		})
+	mux.HandleFunc("GET /known", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	handler := logMuxMisses(mux)
+	const sessionID = "8d31449a-1f55-4e8b-8812-9d9a3c0f45d7"
+	req := httptest.NewRequest(http.MethodGet, "/missing", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionID})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound || !strings.Contains(logs.String(), "url=/missing response=404") || rec.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("unexpected miss response %d, headers %v, log %q", rec.Code, rec.Header(), logs.String())
+	}
+	spans := traces.Ended()
+	if len(spans) != 1 || spanAttributes(spans[0])["session.id"].AsString() != sessionID {
+		t.Fatal("expected one trace with the existing session")
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/known", nil))
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") == "" {
+		t.Fatalf("unexpected method mismatch response %d, headers %v", rec.Code, rec.Header())
 	}
 }
