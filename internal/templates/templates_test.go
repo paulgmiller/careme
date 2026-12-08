@@ -707,6 +707,19 @@ func TestFarmersMarketTemplateUsesHTMXUpload(t *testing.T) {
 	}
 }
 
+func TestAccountMenuLinksToKitchenTabs(t *testing.T) {
+	if err := Init(&config.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	data := struct{ User *utypes.User }{User: &utypes.User{Email: []string{"chef@example.com"}}}
+	var menu bytes.Buffer
+	if err := Home.ExecuteTemplate(&menu, "account_widget", data); err != nil {
+		t.Fatal(err)
+	}
+	assert.Regexp(t, `<a href="/user\?tab=past"[^>]*>\s*Past recipes\s*</a>`, menu.String())
+	assert.Regexp(t, `<a href="/user\?tab=customize"[^>]*>\s*Customize\s*</a>`, menu.String())
+}
+
 func TestHomeTemplateRendersFavoriteStoreChefNotes(t *testing.T) {
 	if err := Init(&config.Config{}); err != nil {
 		t.Fatalf("Init() error = %v", err)
