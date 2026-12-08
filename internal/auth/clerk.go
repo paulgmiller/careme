@@ -23,6 +23,8 @@ import (
 	"github.com/clerk/clerk-sdk-go/v2/session"
 	"github.com/clerk/clerk-sdk-go/v2/user"
 	"github.com/samber/lo"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 var ErrNoSession = errors.New("no valid session found")
@@ -131,14 +133,16 @@ func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 		return ""
 	})
 
-	wrapped := clerkhttp.WithHeaderAuthorization(
+	return clerkhttp.WithHeaderAuthorization(
 		purgeAndRedirect,
 		useSessionCookie,
 		clerkhttp.JWKSClient(c.jwksClient),
-	)(handler)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		wrapped.ServeHTTP(w, r)
-	})
+	)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := c.GetUserIDFromRequest(r); ok && id != "" {
+			trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("enduser.id", id))
+		}
+		handler.ServeHTTP(w, r)
+	}))
 }
 
 func (c *clerkClient) logout(w http.ResponseWriter, r *http.Request) {

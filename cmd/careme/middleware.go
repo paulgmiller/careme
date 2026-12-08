@@ -8,7 +8,6 @@ import (
 
 	"careme/internal/logsetup"
 
-	"github.com/clerk/clerk-sdk-go/v2"
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -124,20 +123,19 @@ func (r *recoverer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	r.Handler.ServeHTTP(w, req)
 }
 
-type sessionIDHandler struct {
+// sessionCookieHandler persists the request session ID on app routes.
+type sessionCookieHandler struct {
 	http.Handler
 }
 
-func (h *sessionIDHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	sessionID, _ := logsetup.SessionIDFromContext(ctx)
+func (h *sessionCookieHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	sessionID, _ := logsetup.SessionIDFromContext(r.Context())
 	http.SetCookie(w, sessionCookie(r, sessionID))
-	if claims, ok := clerk.SessionClaimsFromContext(ctx); ok && claims != nil && claims.Subject != "" {
-		oteltrace.SpanFromContext(ctx).SetAttributes(attribute.String("enduser.id", claims.Subject))
-	}
 	h.Handler.ServeHTTP(w, r)
 }
 
+// withSessionID reuses or creates a session ID in the request context before
+// tracing and logging, so even mux-generated 404s carry a session ID.
 func withSessionID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := logsetup.WithSessionID(r.Context(), readOrCreateSessionID(r))

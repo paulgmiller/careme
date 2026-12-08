@@ -11,7 +11,6 @@ import (
 
 	"careme/internal/logsetup"
 
-	"github.com/clerk/clerk-sdk-go/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -81,9 +80,9 @@ func TestTelemetryHandlerRecordsRecoveredPanicAs500(t *testing.T) {
 	}
 }
 
-func TestSessionIDHandlerIssuesCookieWhenMissing(t *testing.T) {
+func TestSessionCookieHandlerIssuesCookieWhenMissing(t *testing.T) {
 	var gotSessionID string
-	handler := &sessionIDHandler{
+	handler := &sessionCookieHandler{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var ok bool
 			gotSessionID, ok = logsetup.SessionIDFromContext(r.Context())
@@ -125,10 +124,10 @@ func TestSessionIDHandlerIssuesCookieWhenMissing(t *testing.T) {
 	}
 }
 
-func TestSessionIDHandlerReusesValidCookie(t *testing.T) {
+func TestSessionCookieHandlerReusesValidCookie(t *testing.T) {
 	const sessionID = "8d31449a-1f55-4e8b-8812-9d9a3c0f45d7"
 	var gotSessionID string
-	handler := &sessionIDHandler{
+	handler := &sessionCookieHandler{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			gotSessionID, _ = logsetup.SessionIDFromContext(r.Context())
 			w.WriteHeader(http.StatusNoContent)
@@ -152,8 +151,8 @@ func TestSessionIDHandlerReusesValidCookie(t *testing.T) {
 	}
 }
 
-func TestSessionIDHandlerReplacesInvalidCookie(t *testing.T) {
-	handler := &sessionIDHandler{
+func TestSessionCookieHandlerReplacesInvalidCookie(t *testing.T) {
+	handler := &sessionCookieHandler{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		}),
@@ -175,16 +174,13 @@ func TestWithMiddlewareProvidesTraceAndSessionContext(t *testing.T) {
 
 	var sessionID string
 	var traceID string
-	handler := rootMiddleware(&sessionIDHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := rootMiddleware(&sessionCookieHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sessionID, _ = logsetup.SessionIDFromContext(r.Context())
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
 	})})
 
 	req := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
-	req = req.WithContext(clerk.ContextWithSessionClaims(req.Context(), &clerk.SessionClaims{
-		Subject: "user-123",
-	}))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -206,16 +202,13 @@ func TestWithMiddlewareProvidesTraceAndSessionContext(t *testing.T) {
 	if got := attrs["session.id"].AsString(); got != sessionID {
 		t.Fatalf("expected session.id %q, got %q", sessionID, got)
 	}
-	if got := attrs["enduser.id"].AsString(); got != "user-123" {
-		t.Fatalf("expected enduser.id %q, got %q", "user-123", got)
-	}
 }
 
 func TestWithMiddlewarePreservesIncomingTraceContext(t *testing.T) {
 	installTestTracerProvider(t)
 
 	var traceID string
-	handler := rootMiddleware(&sessionIDHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := rootMiddleware(&sessionCookieHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
 	})})
@@ -258,7 +251,7 @@ func TestRouteScopedMiddlewareSkipsSessionCookieForStaticRoutes(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	rootMux.Handle("/static/", infraMux)
-	rootMux.Handle("/", &sessionIDHandler{appMux})
+	rootMux.Handle("/", &sessionCookieHandler{appMux})
 
 	staticReq := httptest.NewRequest(http.MethodGet, "http://careme.cooking/static/app.js", nil)
 	staticRec := httptest.NewRecorder()

@@ -60,7 +60,7 @@ func runServer(cfg *config.Config, addr string) error {
 
 	rootMux := http.NewServeMux()
 	appRoutes := routing.Wrap(rootMux, func(h http.Handler) http.Handler {
-		return authClient.WithAuthHTTP(&sessionIDHandler{h})
+		return authClient.WithAuthHTTP(&sessionCookieHandler{h})
 	})
 	infraRoutes := rootMux
 

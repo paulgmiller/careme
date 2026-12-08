@@ -13,6 +13,9 @@ import (
 
 	"github.com/clerk/clerk-sdk-go/v2"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func TestGetUserIDFromRequest(t *testing.T) {
@@ -167,4 +170,15 @@ func clerkRedirectURL(t *testing.T, signInURL string) string {
 	parsed, err := url.Parse(signInURL)
 	require.NoError(t, err)
 	return parsed.Query().Get("redirect_url")
+}
+
+func TestWithAuthHTTPRecordsAuthenticatedUserOnSpan(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	ctx, span := provider.Tracer("test").Start(t.Context(), "request")
+	ctx = clerk.ContextWithSessionClaims(ctx, &clerk.SessionClaims{Subject: "user-123"})
+	handler := (&clerkClient{}).WithAuthHTTP(http.NotFoundHandler())
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil))
+	span.End()
+	require.Contains(t, recorder.Ended()[0].Attributes(), attribute.String("enduser.id", "user-123"))
 }

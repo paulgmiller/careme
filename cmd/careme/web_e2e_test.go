@@ -454,7 +454,7 @@ func newTestWebMux(t *testing.T, cfg *config.Config, cacheStore cache.ListCache,
 
 	rootMux := http.NewServeMux()
 	appRoutes := routing.Wrap(rootMux, func(h http.Handler) http.Handler {
-		return mockAuth.WithAuthHTTP(&sessionIDHandler{h})
+		return mockAuth.WithAuthHTTP(&sessionCookieHandler{h})
 	})
 	infraRoutes := rootMux
 	static.Register(infraRoutes)
