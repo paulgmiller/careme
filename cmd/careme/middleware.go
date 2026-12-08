@@ -50,10 +50,6 @@ func (l *logger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		log = slog.DebugContext
 	}
 	user, _ := logsetup.UserIDFromContext(r.Context())
-	if r.Pattern == "" {
-		log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "user", user, "response", lrw.statusCode, "user_agent", r.UserAgent(), "duration", time.Since(start))
-		return
-	}
 	log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "query", r.URL.Query(), "user", user, "response", lrw.statusCode, "user_agent", r.UserAgent(), "duration", time.Since(start))
 }
 

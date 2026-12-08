@@ -312,7 +312,7 @@ func TestLogMuxMiss(t *testing.T) {
 	mux.HandleFunc("GET /known", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	handler := rootMiddleware(auth.DefaultMock(), mux)
 	const sessionID = "8d31449a-1f55-4e8b-8812-9d9a3c0f45d7"
-	req := httptest.NewRequest(http.MethodGet, "/missing", nil)
+	req := httptest.NewRequest(http.MethodGet, "/missing?page=2", nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionID})
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -324,6 +324,8 @@ func TestLogMuxMiss(t *testing.T) {
 		t.Fatal("expected one trace with the existing session")
 	}
 	require.Contains(t, logs.String(), "user=mock-clerk-user-id")
+	require.Contains(t, logs.String(), "query=map[page:[2]]")
+	require.Equal(t, 1, strings.Count(logs.String(), "msg=request"))
 	require.Equal(t, "mock-clerk-user-id", spanAttributes(spans[0])["enduser.id"].AsString())
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/known", nil))
