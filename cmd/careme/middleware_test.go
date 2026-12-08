@@ -96,7 +96,7 @@ func TestSessionIDHandlerIssuesCookieWhenMissing(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	withSessionID(handler).ServeHTTP(rec, req)
 
 	cookie := rec.Result().Cookies()
 	if len(cookie) != 1 {
@@ -138,7 +138,7 @@ func TestSessionIDHandlerReusesValidCookie(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "https://careme.cooking/about", nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionID})
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	withSessionID(handler).ServeHTTP(rec, req)
 
 	cookie := findCookie(t, rec.Result().Cookies(), sessionCookieName)
 	if cookie.Value != sessionID {
@@ -162,7 +162,7 @@ func TestSessionIDHandlerReplacesInvalidCookie(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "not-a-uuid"})
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	withSessionID(handler).ServeHTTP(rec, req)
 
 	cookie := findCookie(t, rec.Result().Cookies(), sessionCookieName)
 	if cookie.Value == "not-a-uuid" {
@@ -262,7 +262,7 @@ func TestRouteScopedMiddlewareSkipsSessionCookieForStaticRoutes(t *testing.T) {
 
 	staticReq := httptest.NewRequest(http.MethodGet, "http://careme.cooking/static/app.js", nil)
 	staticRec := httptest.NewRecorder()
-	rootMux.ServeHTTP(staticRec, staticReq)
+	rootMiddleware(rootMux).ServeHTTP(staticRec, staticReq)
 
 	if got := staticRec.Header().Values("Set-Cookie"); len(got) != 0 {
 		t.Fatalf("expected no Set-Cookie on static route, got %v", got)
@@ -273,7 +273,7 @@ func TestRouteScopedMiddlewareSkipsSessionCookieForStaticRoutes(t *testing.T) {
 
 	appReq := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	appRec := httptest.NewRecorder()
-	rootMux.ServeHTTP(appRec, appReq)
+	rootMiddleware(rootMux).ServeHTTP(appRec, appReq)
 
 	if findCookie(t, appRec.Result().Cookies(), sessionCookieName).Value == "" {
 		t.Fatal("expected session cookie on app route")

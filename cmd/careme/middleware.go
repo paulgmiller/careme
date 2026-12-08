@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -46,11 +45,6 @@ func (l *logger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Pattern == "/ready" {
 		return
 	}
-	r = requestForLog(r)
-	user := ""
-	if claims, ok := clerk.SessionClaimsFromContext(r.Context()); ok {
-		user = claims.Subject
-	}
 
 	log := slog.InfoContext
 	if lrw.statusCode != http.StatusNotFound && isRecipePollRequest(r) {
@@ -60,17 +54,7 @@ func (l *logger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "response", lrw.statusCode, "user_agent", r.UserAgent(), "duration", time.Since(start))
 		return
 	}
-	log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "query", r.URL.Query(), "response", lrw.statusCode, "user", user, "user_agent", r.UserAgent(), "form", r.Form, "duration", time.Since(start))
-}
-
-// Clerk and session middleware pass a request copy containing the app identity.
-type appRequestKey struct{}
-
-func requestForLog(r *http.Request) *http.Request {
-	if app, ok := r.Context().Value(appRequestKey{}).(**http.Request); ok && *app != nil {
-		return *app
-	}
-	return r
+	log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "query", r.URL.Query(), "response", lrw.statusCode, "user_agent", r.UserAgent(), "duration", time.Since(start))
 }
 
 func isRecipePollRequest(r *http.Request) bool {
@@ -95,12 +79,6 @@ func (t *telemetryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// will propogate if this is a service to service call
 	ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
 
-	if cookie, err := r.Cookie(sessionCookieName); err == nil && uuid.Validate(cookie.Value) == nil {
-		ctx = logsetup.WithSessionID(ctx, cookie.Value)
-	}
-	var appRequest *http.Request
-	ctx = context.WithValue(ctx, appRequestKey{}, &appRequest)
-
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
@@ -117,12 +95,8 @@ func (t *telemetryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(ctx)
 	lrw := &loggingResponseWriter{w, http.StatusOK}
 	t.Handler.ServeHTTP(lrw, r)
-	ctx = requestForLog(r).Context()
 	if sessionID, ok := logsetup.SessionIDFromContext(ctx); ok {
 		span.SetAttributes(attribute.String("session.id", sessionID))
-	}
-	if claims, ok := clerk.SessionClaimsFromContext(ctx); ok && claims != nil && claims.Subject != "" {
-		span.SetAttributes(attribute.String("enduser.id", claims.Subject))
 	}
 
 	span.SetAttributes(attribute.Int("http.status_code", lrw.statusCode))
@@ -155,14 +129,20 @@ type sessionIDHandler struct {
 }
 
 func (h *sessionIDHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	sessionID := readOrCreateSessionID(r)
-	ctx := logsetup.WithSessionID(r.Context(), sessionID)
+	ctx := r.Context()
+	sessionID, _ := logsetup.SessionIDFromContext(ctx)
 	http.SetCookie(w, sessionCookie(r, sessionID))
-	r = r.WithContext(ctx)
-	if app, ok := ctx.Value(appRequestKey{}).(**http.Request); ok {
-		*app = r
+	if claims, ok := clerk.SessionClaimsFromContext(ctx); ok && claims != nil && claims.Subject != "" {
+		oteltrace.SpanFromContext(ctx).SetAttributes(attribute.String("enduser.id", claims.Subject))
 	}
 	h.Handler.ServeHTTP(w, r)
+}
+
+func withSessionID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := logsetup.WithSessionID(r.Context(), readOrCreateSessionID(r))
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 func readOrCreateSessionID(r *http.Request) string {
@@ -189,5 +169,5 @@ func sessionCookie(r *http.Request, sessionID string) *http.Cookie {
 }
 
 func rootMiddleware(h http.Handler) http.Handler {
-	return newTelemetryHandler(&logger{&recoverer{h}})
+	return withSessionID(newTelemetryHandler(&logger{&recoverer{h}}))
 }

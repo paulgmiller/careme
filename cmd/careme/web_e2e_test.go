@@ -315,9 +315,10 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 				});`, tc.signedIn, tc.cookieDelayMS, recipe.ComputeHash())
 				assert.NoError(t, err)
 			})
+			handler := rootMiddleware(mux)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/recipes" {
-					mux.ServeHTTP(w, r)
+					handler.ServeHTTP(w, r)
 					return
 				}
 				if httpx.IsHTMX(r) {
@@ -330,7 +331,7 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 						err := recipeStore.SaveShoppingList(r.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, hash)
 						assert.NoError(t, err)
 					}
-					mux.ServeHTTP(w, r)
+					handler.ServeHTTP(w, r)
 					return
 				}
 				pages.Add(1)
