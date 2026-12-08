@@ -68,15 +68,13 @@ func spin(ctx context.Context, w http.ResponseWriter, r *http.Request, status st
 
 	if httpx.IsHTMX(r) {
 		if err := templates.Spin.ExecuteTemplate(w, "spin_progress", data); err != nil {
-			slog.ErrorContext(ctx, "spin progress template execute error", "error", err)
-			http.Error(w, "template error", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "template error", "step", "spin progress template execute error")
 		}
 		return
 	}
 
 	if err := templates.Spin.Execute(w, data); err != nil {
-		slog.ErrorContext(ctx, "home template execute error", "error", err)
-		http.Error(w, "template error", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "template error", "step", "home template execute error")
 	}
 }
 
@@ -93,14 +91,12 @@ func renderGenerationRetry(ctx context.Context, w http.ResponseWriter, r *http.R
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	if httpx.IsHTMX(r) {
 		if err := templates.Spin.ExecuteTemplate(w, "generation_retry", data); err != nil {
-			slog.ErrorContext(ctx, "generation retry template execute error", "error", err)
-			http.Error(w, "template error", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "template error", "step", "generation retry template execute error")
 		}
 		return
 	}
 	if err := templates.Spin.Execute(w, data); err != nil {
-		slog.ErrorContext(ctx, "generation retry page execute error", "error", err)
-		http.Error(w, "template error", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "template error", "step", "generation retry page execute error")
 	}
 }
 

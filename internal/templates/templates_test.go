@@ -123,6 +123,12 @@ func TestGuestGenerationCopyMatchesFreeBuildBehavior(t *testing.T) {
 	if !strings.Contains(string(homeBody), "Build two recipe lists free") {
 		t.Fatal("home page should explain the two free recipe builds")
 	}
+
+	aboutBody, err := htmlFiles.ReadFile("about.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Contains(t, string(aboutBody), "build two recipe lists without an account")
 }
 
 func TestFullPageTemplatesIncludeSeasonalBackground(t *testing.T) {

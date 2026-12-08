@@ -17,6 +17,7 @@ import (
 	"careme/internal/campaigns"
 	"careme/internal/config"
 	"careme/internal/farmersmarket"
+	"careme/internal/httpx"
 	"careme/internal/ingredients"
 	ingredientgrading "careme/internal/ingredients/grading"
 	"careme/internal/locations"
@@ -181,24 +182,21 @@ func runServer(cfg *config.Config, addr string) error {
 		ctx := r.Context()
 		data := templates.NewAboutPageData(ctx, seasons.GetCurrentStyle())
 		if err := templates.About.Execute(w, data); err != nil {
-			slog.ErrorContext(ctx, "about template execute error", "error", err)
-			http.Error(w, "template error", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "template error", "step", "about template execute error")
 		}
 	})
 	appRoutes.HandleFunc("/privacy", func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		data := templates.NewPrivacyPageData(seasons.GetCurrentStyle())
 		if err := templates.Privacy.Execute(w, data); err != nil {
-			slog.ErrorContext(ctx, "privacy template execute error", "error", err)
-			http.Error(w, "template error", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "template error", "step", "privacy template execute error")
 		}
 	})
 	appRoutes.HandleFunc("GET /temperature-guide", func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		data := templates.NewTemperatureGuidePageData(seasons.GetCurrentStyle())
 		if err := templates.TemperatureGuide.Execute(w, data); err != nil {
-			slog.ErrorContext(ctx, "temperature guide template execute error", "error", err)
-			http.Error(w, "template error", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "template error", "step", "temperature guide template execute error")
 		}
 	})
 	campaigns.Register(appRoutes, userStorage, authClient)

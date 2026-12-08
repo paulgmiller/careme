@@ -64,8 +64,7 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 		currentUser, err := l.userStorage.FromRequest(ctx, r, authClient)
 		if err != nil {
 			if !errors.Is(err, auth.ErrNoSession) {
-				http.Error(w, "unable to load account", http.StatusInternalServerError)
-				slog.ErrorContext(ctx, "failed to get user from request", "error", err)
+				httpx.InternalError(ctx, w, err, "unable to load account", "operation", "location search")
 				return
 			}
 		}
@@ -92,8 +91,7 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 			favoriteStore = currentUser.FavoriteStore
 		}
 		if err := l.renderLocationsPage(w, ctx, coordinates, favoriteStore, currentUser != nil, r.URL.Query().Get("instructions")); err != nil {
-			slog.ErrorContext(ctx, "failed to render locations page", "lat", coordinates.Lat, "lon", coordinates.Lon, "error", err)
-			http.Error(w, "Failed to render locations page. ", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "Failed to render locations page. ", "lat", coordinates.Lat, "lon", coordinates.Lon)
 		}
 	})
 
@@ -125,13 +123,12 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 		}
 
 		if err := l.storage.RequestStore(ctx, storeID); err != nil {
-			http.Error(w, "failed to submit request", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "failed to submit request")
 			return
 		}
 
 		if err := templates.Location.ExecuteTemplate(w, "location_request_store_success", nil); err != nil {
-			slog.ErrorContext(ctx, "failed to render request-store success fragment", "store_id", storeID, "error", err)
-			http.Error(w, "failed to submit request", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "failed to submit request", "step", "render request-store success fragment", "store_id", storeID)
 			return
 		}
 	})

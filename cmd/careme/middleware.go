@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"careme/internal/auth"
+	"careme/internal/httpx"
 	"careme/internal/logsetup"
 
 	"github.com/google/uuid"
@@ -107,7 +108,7 @@ func (t *telemetryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		span.SetName(r.Pattern)
 		span.SetAttributes(attribute.String("http.route", r.Pattern))
 	}
-	if lrw.statusCode >= http.StatusBadRequest {
+	if lrw.statusCode >= http.StatusBadRequest && lrw.statusCode != httpx.StatusClientClosedRequest {
 		span.SetStatus(codes.Error, http.StatusText(lrw.statusCode))
 	}
 	span.End()

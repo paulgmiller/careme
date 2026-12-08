@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"careme/internal/config"
+	"careme/internal/httpx"
 	"careme/internal/logsetup"
 	"careme/internal/routing"
 	"careme/internal/seasons"
@@ -122,7 +122,8 @@ func withRequestUser(client AuthClient, next http.Handler) http.Handler {
 	})
 }
 
-// WithAuthHTTP lets each handler enforce its normal signed-out behavior.
+// WithAuthHTTP wraps handler with Clerk authentication and adds the verified
+// user ID to the request context for logging and tracing.
 func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 	useSessionCookie := clerkhttp.AuthorizationJWTExtractor(func(r *http.Request) string {
 		if c, err := r.Cookie("__session"); err == nil {
@@ -132,8 +133,12 @@ func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 	})
 
 	return clerkhttp.WithHeaderAuthorization(
+		// On verification failure, serve this request as signed out. ClerkJS may
+		// already have refreshed the browser's cookie while the request was in flight.
 		clerkhttp.AuthorizationFailureHandler(handler),
+		// Browser requests carry the JWT in the __session cookie.
 		useSessionCookie,
+		// Fetch Clerk's public signing keys through the configured client.
 		clerkhttp.JWKSClient(c.jwksClient),
 	)(withRequestUser(c, handler))
 }
@@ -208,8 +213,7 @@ func (c *clerkClient) Register(mux routing.Registrar) {
 			Style:           seasons.GetCurrentStyle(),
 		}
 		if err := templates.AccountRequired.Execute(w, data); err != nil {
-			slog.ErrorContext(r.Context(), "account required template execute error", "error", err)
-			http.Error(w, "template error", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "template error", "step", "account required template execute error")
 		}
 	})
 	mux.HandleFunc("/sign-in", func(w http.ResponseWriter, r *http.Request) {
@@ -236,8 +240,7 @@ func (c *clerkClient) Register(mux routing.Registrar) {
 			ReturnTo:        returnToFromRequest(r),
 		}
 		if err := templates.AuthEstablish.Execute(w, data); err != nil {
-			slog.ErrorContext(r.Context(), "auth establish template execute error", "error", err)
-			http.Error(w, "template error", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "template error", "step", "auth establish template execute error")
 		}
 	})
 }
