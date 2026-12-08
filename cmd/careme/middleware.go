@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -38,13 +39,18 @@ func (lrw *loggingResponseWriter) WriteHeader(code int) {
 
 func (l *logger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+
+	lrw := &loggingResponseWriter{w, http.StatusOK}
+	l.Handler.ServeHTTP(lrw, r)
+
+	if r.Pattern == "/ready" {
+		return
+	}
+	r = requestForLog(r)
 	user := ""
 	if claims, ok := clerk.SessionClaimsFromContext(r.Context()); ok {
 		user = claims.Subject
 	}
-
-	lrw := &loggingResponseWriter{w, http.StatusOK}
-	l.Handler.ServeHTTP(lrw, r)
 
 	log := slog.InfoContext
 	if lrw.statusCode != http.StatusNotFound && isRecipePollRequest(r) {
@@ -57,19 +63,14 @@ func (l *logger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "query", r.URL.Query(), "response", lrw.statusCode, "user", user, "user_agent", r.UserAgent(), "form", r.Form, "duration", time.Since(start))
 }
 
-// ServeMux generates its own responses when no registered pattern matches.
-func logMuxMisses(mux *http.ServeMux) http.Handler {
-	unmatched := newTelemetryHandler(baseMiddleware(mux))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, pattern := mux.Handler(r); pattern != "" {
-			mux.ServeHTTP(w, r)
-			return
-		}
-		if cookie, err := r.Cookie(sessionCookieName); err == nil && uuid.Validate(cookie.Value) == nil {
-			r = r.WithContext(logsetup.WithSessionID(r.Context(), cookie.Value))
-		}
-		unmatched.ServeHTTP(w, r)
-	})
+// Clerk and session middleware pass a request copy containing the app identity.
+type appRequestKey struct{}
+
+func requestForLog(r *http.Request) *http.Request {
+	if app, ok := r.Context().Value(appRequestKey{}).(**http.Request); ok && *app != nil {
+		return *app
+	}
+	return r
 }
 
 func isRecipePollRequest(r *http.Request) bool {
@@ -94,17 +95,18 @@ func (t *telemetryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// will propogate if this is a service to service call
 	ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
 
-	spanName := r.URL.Path
-	if r.Pattern != "" {
-		spanName = r.Pattern
+	if cookie, err := r.Cookie(sessionCookieName); err == nil && uuid.Validate(cookie.Value) == nil {
+		ctx = logsetup.WithSessionID(ctx, cookie.Value)
 	}
+	var appRequest *http.Request
+	ctx = context.WithValue(ctx, appRequestKey{}, &appRequest)
 
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
 	}
 
-	ctx, span := t.tracer.Start(ctx, spanName, oteltrace.WithSpanKind(oteltrace.SpanKindServer))
+	ctx, span := t.tracer.Start(ctx, r.URL.Path, oteltrace.WithSpanKind(oteltrace.SpanKindServer))
 	span.SetAttributes(
 		attribute.String("http.method", r.Method),
 		attribute.String("http.scheme", scheme),
@@ -112,6 +114,10 @@ func (t *telemetryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		attribute.String("http.target", r.URL.RequestURI()),
 		attribute.String("user_agent.original", r.UserAgent()),
 	)
+	r = r.WithContext(ctx)
+	lrw := &loggingResponseWriter{w, http.StatusOK}
+	t.Handler.ServeHTTP(lrw, r)
+	ctx = requestForLog(r).Context()
 	if sessionID, ok := logsetup.SessionIDFromContext(ctx); ok {
 		span.SetAttributes(attribute.String("session.id", sessionID))
 	}
@@ -119,11 +125,9 @@ func (t *telemetryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		span.SetAttributes(attribute.String("enduser.id", claims.Subject))
 	}
 
-	lrw := &loggingResponseWriter{w, http.StatusOK}
-	t.Handler.ServeHTTP(lrw, r.WithContext(ctx))
-
 	span.SetAttributes(attribute.Int("http.status_code", lrw.statusCode))
 	if r.Pattern != "" {
+		span.SetName(r.Pattern)
 		span.SetAttributes(attribute.String("http.route", r.Pattern))
 	}
 	if lrw.statusCode >= http.StatusBadRequest {
@@ -154,7 +158,11 @@ func (h *sessionIDHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sessionID := readOrCreateSessionID(r)
 	ctx := logsetup.WithSessionID(r.Context(), sessionID)
 	http.SetCookie(w, sessionCookie(r, sessionID))
-	h.Handler.ServeHTTP(w, r.WithContext(ctx))
+	r = r.WithContext(ctx)
+	if app, ok := ctx.Value(appRequestKey{}).(**http.Request); ok {
+		*app = r
+	}
+	h.Handler.ServeHTTP(w, r)
 }
 
 func readOrCreateSessionID(r *http.Request) string {
@@ -180,13 +188,6 @@ func sessionCookie(r *http.Request, sessionID string) *http.Cookie {
 	}
 }
 
-func baseMiddleware(h http.Handler) http.Handler {
-	h = &recoverer{h}
-	return &logger{h}
-}
-
-func appMiddleware(h http.Handler) http.Handler {
-	h = baseMiddleware(h)
-	h = newTelemetryHandler(h)
-	return &sessionIDHandler{h}
+func rootMiddleware(h http.Handler) http.Handler {
+	return newTelemetryHandler(&logger{&recoverer{h}})
 }

@@ -175,11 +175,11 @@ func TestWithMiddlewareProvidesTraceAndSessionContext(t *testing.T) {
 
 	var sessionID string
 	var traceID string
-	handler := appMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := rootMiddleware(&sessionIDHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sessionID, _ = logsetup.SessionIDFromContext(r.Context())
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
-	}))
+	})})
 
 	req := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	req = req.WithContext(clerk.ContextWithSessionClaims(req.Context(), &clerk.SessionClaims{
@@ -215,10 +215,10 @@ func TestWithMiddlewarePreservesIncomingTraceContext(t *testing.T) {
 	installTestTracerProvider(t)
 
 	var traceID string
-	handler := appMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := rootMiddleware(&sessionIDHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
-	}))
+	})})
 
 	req := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	req = req.WithContext(oteltrace.ContextWithSpanContext(req.Context(), oteltrace.NewSpanContext(oteltrace.SpanContextConfig{
@@ -257,8 +257,8 @@ func TestRouteScopedMiddlewareSkipsSessionCookieForStaticRoutes(t *testing.T) {
 	appMux.HandleFunc("/about", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	rootMux.Handle("/static/", baseMiddleware(infraMux))
-	rootMux.Handle("/", appMiddleware(appMux))
+	rootMux.Handle("/static/", infraMux)
+	rootMux.Handle("/", &sessionIDHandler{appMux})
 
 	staticReq := httptest.NewRequest(http.MethodGet, "http://careme.cooking/static/app.js", nil)
 	staticRec := httptest.NewRecorder()
@@ -312,7 +312,7 @@ func TestLogMuxMiss(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /known", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	handler := logMuxMisses(mux)
+	handler := rootMiddleware(mux)
 	const sessionID = "8d31449a-1f55-4e8b-8812-9d9a3c0f45d7"
 	req := httptest.NewRequest(http.MethodGet, "/missing", nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionID})
