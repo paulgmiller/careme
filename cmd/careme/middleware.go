@@ -9,6 +9,7 @@ import (
 	"careme/internal/logsetup"
 
 	"github.com/clerk/clerk-sdk-go/v2"
+	"github.com/felixge/httpsnoop"
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -47,10 +48,20 @@ func (l *logger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	l.Handler.ServeHTTP(lrw, r)
 
 	log := slog.InfoContext
-	if isRecipePollRequest(r) {
+	if lrw.statusCode != http.StatusNotFound && isRecipePollRequest(r) {
 		log = slog.DebugContext
 	}
 	log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "query", r.URL.Query(), "response", lrw.statusCode, "user", user, "user_agent", r.UserAgent(), "form", r.Form, "duration", time.Since(start))
+}
+
+func logMuxMisses(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		metrics := httpsnoop.CaptureMetrics(mux, w, r)
+		// Matched routes already have request logging.
+		if r.Pattern == "" && metrics.Code == http.StatusNotFound {
+			slog.InfoContext(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "response", metrics.Code, "user_agent", r.UserAgent(), "duration", metrics.Duration)
+		}
+	})
 }
 
 func isRecipePollRequest(r *http.Request) bool {

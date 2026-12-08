@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"careme/internal/logsetup"
@@ -298,4 +301,56 @@ func spanAttributes(span sdktrace.ReadOnlySpan) map[string]attribute.Value {
 		attrs[string(attr.Key)] = attr.Value
 	}
 	return attrs
+}
+
+func TestLogMuxMisses(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /found", baseMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	mux.Handle("GET /recipes", baseMiddleware(http.HandlerFunc(http.NotFound)))
+	handler := logMuxMisses(mux)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		status int
+		logged bool
+	}{
+		{http.MethodGet, "/missing", http.StatusNotFound, true},
+		{http.MethodHead, "/missing", http.StatusNotFound, true},
+		{http.MethodGet, "/recipes", http.StatusNotFound, true},
+		{http.MethodGet, "/found", http.StatusNoContent, true},
+		{http.MethodPost, "/found", http.StatusMethodNotAllowed, false},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			logs.Reset()
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			req.Header.Set("HX-Request", "true")
+			req.Header.Set("HX-Target", "shopping-content")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.status)
+			}
+			if !tc.logged {
+				if logs.Len() != 0 {
+					t.Fatalf("unexpected log: %s", &logs)
+				}
+				return
+			}
+			entry := logs.String()
+			if strings.Count(entry, "\n") != 1 ||
+				!strings.Contains(entry, "method="+tc.method+" ") ||
+				!strings.Contains(entry, "url="+tc.path+" ") ||
+				(tc.status == http.StatusNotFound && !strings.Contains(entry, "response=404 ")) {
+				t.Fatalf("expected one request log for %s %s, got %q", tc.method, tc.path, entry)
+			}
+		})
+	}
 }

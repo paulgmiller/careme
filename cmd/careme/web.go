@@ -207,7 +207,7 @@ func runServer(cfg *config.Config, addr string) error {
 	// no logging for readyiness too noisy.
 	rootMux.Handle("/ready", &recoverer{ro})
 
-	return serve(addr, rootMux, waiters)
+	return serve(addr, logMuxMisses(rootMux), waiters)
 }
 
 func serve(addr string, handler http.Handler, waiters []waiter) error {
