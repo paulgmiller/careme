@@ -25,6 +25,7 @@ tasks:
       - fmt
       - vet
       - test
+      - e2e
       - lint
       - crap
       - js-lint
@@ -40,10 +41,11 @@ tasks:
       - task: lint
 
   verify-ui:
-    desc: Regenerate Tailwind CSS and run tests; inspect the UI afterward
+    desc: Regenerate Tailwind CSS and run Go and Playwright tests
     cmds:
       - task: css
       - task: test
+      - task: e2e
 
   fmt:
     desc: Format Go code with gofumpt
@@ -113,6 +115,12 @@ tasks:
     desc: Run tests with the caller's environment
     cmds:
       - go test ./... {{.CLI_ARGS}}
+
+  e2e:
+    desc: Run Playwright browser tests (pass filters after --)
+    dir: e2e
+    cmds:
+      - npm test -- {{.CLI_ARGS}}
 
   evals:
     desc: List Promptfoo evaluations; run one with EVAL=recipe-critique or all with EVAL=all

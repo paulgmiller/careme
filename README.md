@@ -137,6 +137,21 @@ Secrets remain separate; the check reads manifests without accessing credentials
 or Kubernetes. It also runs in `k8s-lint`, which gates publishing and deployment
 in CI. It checks secret references, not the keys or values stored in the cluster.
 
+## Browser tests
+
+The Playwright suite covers home and campaign entry points, farmers-market photo
+uploads, profile settings, the shopping journey, and session recovery during HTMX
+polling. Each case gets its own local Go server with
+in-memory storage and mock providers. Run the suite with Go and Node.js 22.
+
+```sh
+(cd e2e && npm ci && npx playwright install --with-deps --only-shell chromium)
+./task.sh e2e
+```
+
+Run a single spec with `./task.sh e2e -- shopping-session.spec.js`. The
+Playwright CI job uploads traces and fixture logs from failed tests.
+
 ## Export checks and statement diffs
 
 `./task.sh lint` includes `./task.sh unexport`, which rejects types, functions,

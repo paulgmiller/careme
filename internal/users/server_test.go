@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"careme/internal/cache"
+	"careme/internal/config"
 	"careme/internal/locations"
 	"careme/internal/recipes/feedback"
 	"careme/internal/routing"
@@ -22,6 +24,16 @@ import (
 
 	utypes "careme/internal/users/types"
 )
+
+func TestMain(m *testing.M) {
+	cfg := &config.Config{}
+	cfg.Clerk.PublishableKey = "pk_test_123"
+	cfg.Clerk.Domain = "bold-salmon-53.clerk.accounts.dev"
+	if err := templates.Init(cfg); err != nil {
+		panic(err)
+	}
+	os.Exit(m.Run())
+}
 
 type testAuthClient struct{}
 
