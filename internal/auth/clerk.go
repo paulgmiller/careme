@@ -23,8 +23,6 @@ import (
 	"github.com/clerk/clerk-sdk-go/v2/session"
 	"github.com/clerk/clerk-sdk-go/v2/user"
 	"github.com/samber/lo"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
 )
 
 var ErrNoSession = errors.New("no valid session found")
@@ -114,18 +112,8 @@ func (c *clerkClient) GetUserIDFromRequest(r *http.Request) (string, bool) {
 	return sessionClaims.Subject, true
 }
 
-// WithClerkHTTP wraps the http.Handler with Clerk's authentication middleware
+// WithAuthHTTP lets each handler enforce its normal signed-out behavior.
 func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
-	purgeAndRedirect := clerkhttp.AuthorizationFailureHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		slog.Info("authorization failure, purging cookies and redirecting")
-		// Clear any existing Clerk cookies by setting them to expired
-		clearCookie(w, "__session")
-		clearCookie(w, "__clerk_db_jwt") // common in dev flows
-		clearCookie(w, "__client")       // if present in your setup
-		// Retry with the cookies cleared, preserving the method and body for form handlers.
-		http.Redirect(w, r, r.RequestURI, http.StatusTemporaryRedirect)
-	}))
-
 	useSessionCookie := clerkhttp.AuthorizationJWTExtractor(func(r *http.Request) string {
 		if c, err := r.Cookie("__session"); err == nil {
 			return c.Value
@@ -134,15 +122,10 @@ func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 	})
 
 	return clerkhttp.WithHeaderAuthorization(
-		purgeAndRedirect,
+		clerkhttp.AuthorizationFailureHandler(handler),
 		useSessionCookie,
 		clerkhttp.JWKSClient(c.jwksClient),
-	)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if id, ok := c.GetUserIDFromRequest(r); ok && id != "" {
-			trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("enduser.id", id))
-		}
-		handler.ServeHTTP(w, r)
-	}))
+	)(handler)
 }
 
 func (c *clerkClient) logout(w http.ResponseWriter, r *http.Request) {

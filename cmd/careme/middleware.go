@@ -6,6 +6,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"careme/internal/auth"
 	"careme/internal/logsetup"
 
 	"github.com/google/uuid"
@@ -40,7 +41,6 @@ func (l *logger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	lrw := &loggingResponseWriter{w, http.StatusOK}
 	l.Handler.ServeHTTP(lrw, r)
-
 	if r.Pattern == "/ready" {
 		return
 	}
@@ -49,11 +49,12 @@ func (l *logger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if lrw.statusCode != http.StatusNotFound && isRecipePollRequest(r) {
 		log = slog.DebugContext
 	}
+	user, _ := logsetup.UserIDFromContext(r.Context())
 	if r.Pattern == "" {
-		log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "response", lrw.statusCode, "user_agent", r.UserAgent(), "duration", time.Since(start))
+		log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "user", user, "response", lrw.statusCode, "user_agent", r.UserAgent(), "duration", time.Since(start))
 		return
 	}
-	log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "query", r.URL.Query(), "response", lrw.statusCode, "user_agent", r.UserAgent(), "duration", time.Since(start))
+	log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "query", r.URL.Query(), "user", user, "response", lrw.statusCode, "user_agent", r.UserAgent(), "duration", time.Since(start))
 }
 
 func isRecipePollRequest(r *http.Request) bool {
@@ -75,6 +76,10 @@ func newTelemetryHandler(next http.Handler) http.Handler {
 }
 
 func (t *telemetryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/ready" {
+		t.Handler.ServeHTTP(w, r)
+		return
+	}
 	// will propogate if this is a service to service call
 	ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
 
@@ -91,6 +96,9 @@ func (t *telemetryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		attribute.String("http.target", r.URL.RequestURI()),
 		attribute.String("user_agent.original", r.UserAgent()),
 	)
+	if id, ok := logsetup.UserIDFromContext(ctx); ok {
+		span.SetAttributes(attribute.String("enduser.id", id))
+	}
 	r = r.WithContext(ctx)
 	lrw := &loggingResponseWriter{w, http.StatusOK}
 	t.Handler.ServeHTTP(lrw, r)
@@ -166,6 +174,12 @@ func sessionCookie(r *http.Request, sessionID string) *http.Cookie {
 	}
 }
 
-func rootMiddleware(h http.Handler) http.Handler {
-	return withSessionID(newTelemetryHandler(&logger{&recoverer{h}}))
+func rootMiddleware(authClient auth.AuthClient, mux http.Handler) http.Handler {
+	observed := newTelemetryHandler(&logger{&recoverer{mux}})
+	return withSessionID(authClient.WithAuthHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, ok := authClient.GetUserIDFromRequest(r); ok {
+			r = r.WithContext(logsetup.WithUserID(r.Context(), user))
+		}
+		observed.ServeHTTP(w, r)
+	})))
 }

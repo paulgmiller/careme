@@ -288,7 +288,8 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 			params := recipes.DefaultParams(&locations.Location{ID: "70000123", Name: "Test Store"}, time.Now())
 			var pages, polls atomic.Int32
 			store := cache.NewInMemoryCache()
-			mux := newTestWebMux(t, cfg, store, shoppingSessionAuth{AuthClient: auth.Mock(cfg), signedIn: tc.signedIn})
+			mockAuth := shoppingSessionAuth{AuthClient: auth.Mock(cfg), signedIn: tc.signedIn}
+			mux := newTestWebMux(t, cfg, store, mockAuth)
 			recipeStore := recipes.IO(store)
 			hash := params.Hash()
 			recipe := ai.Recipe{Title: "Braised beans", Instructions: []string{"Simmer the beans."}, OriginHash: hash}
@@ -315,7 +316,7 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 				});`, tc.signedIn, tc.cookieDelayMS, recipe.ComputeHash())
 				assert.NoError(t, err)
 			})
-			handler := rootMiddleware(mux)
+			handler := rootMiddleware(mockAuth, mux)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/recipes" {
 					handler.ServeHTTP(w, r)
@@ -426,7 +427,8 @@ func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 
 	cfg := &config.Config{Mocks: config.MockConfig{Enable: true}}
-	return httptest.NewServer(rootMiddleware(newTestWebMux(t, cfg, cache.NewInMemoryCache(), auth.Mock(cfg))))
+	mockAuth := auth.Mock(cfg)
+	return httptest.NewServer(rootMiddleware(mockAuth, newTestWebMux(t, cfg, cache.NewInMemoryCache(), mockAuth)))
 }
 
 func newTestWebMux(t *testing.T, cfg *config.Config, cacheStore cache.ListCache, mockAuth auth.AuthClient) *http.ServeMux {
@@ -454,7 +456,7 @@ func newTestWebMux(t *testing.T, cfg *config.Config, cacheStore cache.ListCache,
 
 	rootMux := http.NewServeMux()
 	appRoutes := routing.Wrap(rootMux, func(h http.Handler) http.Handler {
-		return mockAuth.WithAuthHTTP(&sessionCookieHandler{h})
+		return &sessionCookieHandler{h}
 	})
 	infraRoutes := rootMux
 	static.Register(infraRoutes)

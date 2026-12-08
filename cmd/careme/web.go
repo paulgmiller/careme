@@ -60,7 +60,7 @@ func runServer(cfg *config.Config, addr string) error {
 
 	rootMux := http.NewServeMux()
 	appRoutes := routing.Wrap(rootMux, func(h http.Handler) http.Handler {
-		return authClient.WithAuthHTTP(&sessionCookieHandler{h})
+		return &sessionCookieHandler{h}
 	})
 	infraRoutes := rootMux
 
@@ -207,7 +207,7 @@ func runServer(cfg *config.Config, addr string) error {
 	// no logging for readyiness too noisy.
 	rootMux.Handle("/ready", ro)
 
-	return serve(addr, rootMiddleware(rootMux), waiters)
+	return serve(addr, rootMiddleware(authClient, rootMux), waiters)
 }
 
 func serve(addr string, handler http.Handler, waiters []waiter) error {

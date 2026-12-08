@@ -9,7 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"careme/internal/auth"
+	"careme/internal/config"
 	"careme/internal/logsetup"
+
+	"github.com/clerk/clerk-sdk-go/v2"
+	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -174,7 +179,7 @@ func TestWithMiddlewareProvidesTraceAndSessionContext(t *testing.T) {
 
 	var sessionID string
 	var traceID string
-	handler := rootMiddleware(&sessionCookieHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := rootMiddleware(auth.DefaultMock(), &sessionCookieHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sessionID, _ = logsetup.SessionIDFromContext(r.Context())
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
@@ -208,7 +213,7 @@ func TestWithMiddlewarePreservesIncomingTraceContext(t *testing.T) {
 	installTestTracerProvider(t)
 
 	var traceID string
-	handler := rootMiddleware(&sessionCookieHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := rootMiddleware(auth.DefaultMock(), &sessionCookieHandler{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
 	})})
@@ -255,7 +260,7 @@ func TestRouteScopedMiddlewareSkipsSessionCookieForStaticRoutes(t *testing.T) {
 
 	staticReq := httptest.NewRequest(http.MethodGet, "http://careme.cooking/static/app.js", nil)
 	staticRec := httptest.NewRecorder()
-	rootMiddleware(rootMux).ServeHTTP(staticRec, staticReq)
+	rootMiddleware(auth.DefaultMock(), rootMux).ServeHTTP(staticRec, staticReq)
 
 	if got := staticRec.Header().Values("Set-Cookie"); len(got) != 0 {
 		t.Fatalf("expected no Set-Cookie on static route, got %v", got)
@@ -266,7 +271,7 @@ func TestRouteScopedMiddlewareSkipsSessionCookieForStaticRoutes(t *testing.T) {
 
 	appReq := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	appRec := httptest.NewRecorder()
-	rootMiddleware(rootMux).ServeHTTP(appRec, appReq)
+	rootMiddleware(auth.DefaultMock(), rootMux).ServeHTTP(appRec, appReq)
 
 	if findCookie(t, appRec.Result().Cookies(), sessionCookieName).Value == "" {
 		t.Fatal("expected session cookie on app route")
@@ -305,22 +310,57 @@ func TestLogMuxMiss(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /known", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	handler := rootMiddleware(mux)
+	handler := rootMiddleware(auth.DefaultMock(), mux)
 	const sessionID = "8d31449a-1f55-4e8b-8812-9d9a3c0f45d7"
 	req := httptest.NewRequest(http.MethodGet, "/missing", nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionID})
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound || !strings.Contains(logs.String(), "url=/missing response=404") || rec.Header().Get("Set-Cookie") != "" {
+	if rec.Code != http.StatusNotFound || !strings.Contains(logs.String(), "response=404") || rec.Header().Get("Set-Cookie") != "" {
 		t.Fatalf("unexpected miss response %d, headers %v, log %q", rec.Code, rec.Header(), logs.String())
 	}
 	spans := traces.Ended()
 	if len(spans) != 1 || spanAttributes(spans[0])["session.id"].AsString() != sessionID {
 		t.Fatal("expected one trace with the existing session")
 	}
+	require.Contains(t, logs.String(), "user=mock-clerk-user-id")
+	require.Equal(t, "mock-clerk-user-id", spanAttributes(spans[0])["enduser.id"].AsString())
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/known", nil))
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") == "" {
 		t.Fatalf("unexpected method mismatch response %d, headers %v", rec.Code, rec.Header())
 	}
+}
+
+func TestRequestLogIncludesAuthenticatedUser(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	cfg := &config.Config{}
+	cfg.Clerk.SecretKey = "test"
+	client, err := auth.NewFromConfig(cfg)
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	mux.Handle("/account", http.NotFoundHandler())
+	req := httptest.NewRequest(http.MethodGet, "/account", nil)
+	req = req.WithContext(clerk.ContextWithSessionClaims(req.Context(), &clerk.SessionClaims{Subject: "user-123"}))
+	rootMiddleware(client, mux).ServeHTTP(httptest.NewRecorder(), req)
+	require.Contains(t, logs.String(), "user=user-123")
+}
+
+func TestReadySkipsTelemetryAndLogging(t *testing.T) {
+	traces := installTestTracerProvider(t)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	rec := httptest.NewRecorder()
+	rootMiddleware(auth.DefaultMock(), mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Empty(t, traces.Ended())
+	require.Empty(t, logs.String())
 }
