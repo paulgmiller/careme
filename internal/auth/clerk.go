@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"careme/internal/config"
+	"careme/internal/logsetup"
 	"careme/internal/routing"
 	"careme/internal/seasons"
 	"careme/internal/templates"
@@ -112,6 +113,15 @@ func (c *clerkClient) GetUserIDFromRequest(r *http.Request) (string, bool) {
 	return sessionClaims.Subject, true
 }
 
+func withRequestUser(client AuthClient, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, ok := client.GetUserIDFromRequest(r); ok {
+			r = r.WithContext(logsetup.WithUserID(r.Context(), user))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // WithAuthHTTP lets each handler enforce its normal signed-out behavior.
 func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 	useSessionCookie := clerkhttp.AuthorizationJWTExtractor(func(r *http.Request) string {
@@ -125,7 +135,7 @@ func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 		clerkhttp.AuthorizationFailureHandler(handler),
 		useSessionCookie,
 		clerkhttp.JWKSClient(c.jwksClient),
-	)(handler)
+	)(withRequestUser(c, handler))
 }
 
 func (c *clerkClient) logout(w http.ResponseWriter, r *http.Request) {

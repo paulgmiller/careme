@@ -27,6 +27,7 @@ import (
 	"careme/internal/farmersmarket"
 	"careme/internal/httpx"
 	"careme/internal/locations"
+	"careme/internal/logsetup"
 	ordertypes "careme/internal/orders/types"
 	"careme/internal/providerregistry"
 	"careme/internal/recipes"
@@ -259,6 +260,15 @@ func (a shoppingSessionAuth) GetUserIDFromRequest(r *http.Request) (string, bool
 		}
 	}
 	return a.AuthClient.GetUserIDFromRequest(r)
+}
+
+func (a shoppingSessionAuth) WithAuthHTTP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, ok := a.GetUserIDFromRequest(r); ok {
+			r = r.WithContext(logsetup.WithUserID(r.Context(), user))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func TestShoppingPollRecoversSession(t *testing.T) {

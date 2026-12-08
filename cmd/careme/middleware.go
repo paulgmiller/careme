@@ -41,7 +41,7 @@ func (l *logger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	lrw := &loggingResponseWriter{w, http.StatusOK}
 	l.Handler.ServeHTTP(lrw, r)
-	if r.Pattern == "/ready" {
+	if r.URL.Path == "/ready" {
 		return
 	}
 
@@ -176,10 +176,5 @@ func sessionCookie(r *http.Request, sessionID string) *http.Cookie {
 
 func rootMiddleware(authClient auth.AuthClient, mux http.Handler) http.Handler {
 	observed := newTelemetryHandler(&logger{&recoverer{mux}})
-	return withSessionID(authClient.WithAuthHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if user, ok := authClient.GetUserIDFromRequest(r); ok {
-			r = r.WithContext(logsetup.WithUserID(r.Context(), user))
-		}
-		observed.ServeHTTP(w, r)
-	})))
+	return withSessionID(authClient.WithAuthHTTP(observed))
 }
