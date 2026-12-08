@@ -213,6 +213,12 @@ func (c *client) CreateMenuPlan(ctx context.Context, location *locationtypes.Loc
 		return nil, fmt.Errorf("menu plan count must be greater than zero")
 	}
 
+	if !slices.ContainsFunc(saleIngredients, func(ingredient InputIngredient) bool {
+		return strings.TrimSpace(ingredient.Description) != ""
+	}) {
+		return nil, fmt.Errorf("cannot plan meals for %s: none of %d ingredients have a description", location.ID, len(saleIngredients))
+	}
+
 	promptMessages, err := c.buildMenuPlanMessages(location, saleIngredients, instructions, date, lastRecipes, count)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build menu plan messages: %w", err)
@@ -275,8 +281,12 @@ func (c *client) RegenerateMenuPlan(ctx context.Context, instructions []string, 
 }
 
 func responseToMenuPlan(ctx context.Context, category, model string, resp *responses.Response, cacheKey string) (*MenuPlan, error) {
+	answer, err := structuredOutputText(resp)
+	if err != nil {
+		return nil, err
+	}
 	var plan MenuPlan
-	if err := json.Unmarshal([]byte(resp.OutputText()), &plan); err != nil {
+	if err := json.Unmarshal([]byte(answer), &plan); err != nil {
 		return nil, fmt.Errorf("failed to parse variety plan: %w", err)
 	}
 	if strings.TrimSpace(resp.ID) == "" {
@@ -285,6 +295,9 @@ func responseToMenuPlan(ctx context.Context, category, model string, resp *respo
 	plan.ResponseID = resp.ID
 	plan.PromptCacheKey = cacheKey
 	slog.InfoContext(ctx, "API usage", "ai_category", category, "model", model, "plan", lo.Must(json.Marshal(plan)), responseUsageLogAttr(model, resp.Usage, string(resp.ServiceTier)))
+	if len(plan.Plans) == 0 {
+		return nil, fmt.Errorf("menu planner returned no recipe plans (response %s)", resp.ID)
+	}
 	return &plan, nil
 }
 

@@ -268,8 +268,6 @@ func TestDecodeCategoryPagePayloadExtractsProducts(t *testing.T) {
 							"id": "1895013",
 							"storeId": 92,
 							"shoppingContext": null,
-							"displayName": "H-E-B Low Moisture Part-Skim Mozzarella Cheese Sticks, 24 ct",
-							"decodedDisplayName": "H-E-B Low Moisture Part-Skim Mozzarella Cheese Sticks, 24 ct",
 							"fullDisplayName": "H-E-B Low Moisture Part-Skim Mozzarella Cheese Sticks, 24 ct",
 							"fullCategoryHierarchy": "Dairy & eggs/Cheese",
 							"minimumOrderQuantity": 1,
@@ -327,9 +325,8 @@ func TestDecodeCategoryPagePayloadExtractsProducts(t *testing.T) {
 	if product.StoreID != 92 {
 		t.Fatalf("unexpected store id: %d", product.StoreID)
 	}
-	if product.DisplayName != "H-E-B Low Moisture Part-Skim Mozzarella Cheese Sticks, 24 ct" {
-		t.Fatalf("unexpected display name: %q", product.DisplayName)
-	}
+	ingredient := productToIngredient(product, stapleCategory{Name: "cheese"})
+	assert.Equal(t, "H-E-B Low Moisture Part-Skim Mozzarella Cheese Sticks, 24 ct", ingredient.Description)
 	if product.ProductLocation == nil || product.ProductLocation.Location != "In Meat Market on the Back Wall" {
 		t.Fatalf("unexpected location: %+v", product.ProductLocation)
 	}

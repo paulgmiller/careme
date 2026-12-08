@@ -193,7 +193,7 @@
                     hx-swap="innerHTML"
                     hx-on::before-request="document.getElementById('feedback-status').innerHTML=document.getElementById('feedback-saving').innerHTML;"
                     hx-on::before-swap="if (event.detail.requestConfig.parameters.feedback !== document.getElementById('feedback').value || event.detail.requestConfig.parameters.stars !== document.getElementById('stars-input').value) event.detail.shouldSwap=false;"
-                    hx-on::after-request="if (!event.detail.successful) document.getElementById('feedback-status').textContent='Could not save. Try again, chef.';"
+                    hx-on::error="document.getElementById('feedback-status').textContent='Could not save. Try again, chef.';"
                     class="space-y-3">
                 <input type="hidden" name="cooked" value="true" />
                 <div class="space-y-1">

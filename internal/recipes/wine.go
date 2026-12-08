@@ -117,7 +117,7 @@ func NewRecipeWineGenerator(c cache.Cache, client aiClient, staples staplesServi
 }
 
 func (w *recipeWineGenerator) RecipeReady(ctx context.Context, recipe ai.Recipe, locationID string, date time.Time) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	hash := recipe.ComputeHash()
 	exists, err := w.wineExists(ctx, hash)

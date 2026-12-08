@@ -22,7 +22,7 @@ type IngredientEmbedding []float64
 
 type ingredientEmbedder struct{ oai openai.Client }
 
-func NewIngredientEmbedder(apiKey string, httpClient *http.Client) *ingredientEmbedder {
+func newIngredientEmbedder(apiKey string, httpClient *http.Client) *ingredientEmbedder {
 	opts := []option.RequestOption{option.WithAPIKey(apiKey)}
 	if httpClient != nil {
 		opts = append(opts, option.WithHTTPClient(httpClient))
@@ -69,18 +69,18 @@ func (g *ingredientEmbedder) EmbedIngredients(ctx context.Context, descriptions 
 	return result, nil
 }
 
-type IngredientNeighbor struct {
+type ingredientNeighbor struct {
 	Ingredient InputIngredient `json:"ingredient"`
 	Similarity float64         `json:"similarity"`
 }
 
-// NearestIngredients returns the highest similarities in descending order.
+// nearestIngredients returns the highest similarities in descending order.
 // Selection uses a bounded heap, taking O(n log limit) time.
-func NearestIngredients(query IngredientEmbedding, ingredients []InputIngredient, limit int) ([]IngredientNeighbor, error) {
+func nearestIngredients(query IngredientEmbedding, ingredients []InputIngredient, limit int) ([]ingredientNeighbor, error) {
 	if limit < 1 {
 		return nil, fmt.Errorf("neighbor limit must be positive")
 	}
-	neighbors := make([]IngredientNeighbor, 0, len(ingredients))
+	neighbors := make([]ingredientNeighbor, 0, len(ingredients))
 	for _, ingredient := range ingredients {
 		if ingredient.Embedding == nil {
 			return nil, fmt.Errorf("ingredient %q has no embedding", ingredient.ProductID)
@@ -92,13 +92,13 @@ func NearestIngredients(query IngredientEmbedding, ingredients []InputIngredient
 		}
 		// Keep the CLI result readable without copying vectors into its output.
 		ingredient.Embedding = nil
-		neighbors = append(neighbors, IngredientNeighbor{Ingredient: ingredient, Similarity: similarity})
+		neighbors = append(neighbors, ingredientNeighbor{Ingredient: ingredient, Similarity: similarity})
 	}
 	return collections.Top(neighbors, limit, worseNeighbor), nil
 }
 
 // Lower similarity ranks worse. Equal similarities are equivalent.
-func worseNeighbor(a, b IngredientNeighbor) bool {
+func worseNeighbor(a, b ingredientNeighbor) bool {
 	return a.Similarity < b.Similarity
 }
 

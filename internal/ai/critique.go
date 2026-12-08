@@ -29,6 +29,7 @@ You are a strict recipe editor reviewing AI-generated recipes before they are gi
 
 Judge the recipe like an experienced chef helping create recipes to teach home cooks:
 - is it realistic to cook as written
+- could the cook skip a pot, pan, or prep bowl without crowding the food, delaying dinner, or compromising safe handling? If so, name the steps that can share a vessel.
 - are the instructions coherent and complete
 - do the instructions begin with preparation before active cooking starts
 - does each step cover one coherent task or component, keeping immediate actions on the same ingredient together and splitting unrelated work into separate steps

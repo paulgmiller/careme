@@ -85,7 +85,7 @@ Implement `recipes.StaplesBackend`: `IsID`, `Signature`, `FetchStaples`, and
 they do not add products to a cart. Return `ai.InputIngredient` entries with
 stable product IDs, descriptions, and available size, price, and aisle details.
 Wine lookup is part of the current interface; providers without it should return
-an explicit unsupported error. `FetchPantry` is an optional additional interface.
+an explicit unsupported error.
 
 Register the backend in `providerregistry.Factory.NewStaplesBackends` in
 `internal/providerregistry/staples.go`, and its identity in
@@ -291,7 +291,7 @@ assembled. Failed API pages fail the import without partial results.
 With grading disabled,
 the displayed 10/10 scores are placeholders, not quality assessments. Enable
 grading with `INGREDIENT_GRADING_ENABLE=true` and configure `AI_API_KEY` to use
-the existing grading and nearest-ingredient lookup. Wine candidates include every
+ingredient grading. Wine candidates include every
 page of the Wine & Wine Alternatives category (BigCommerce category 178), using
 the same stock and pricing rules. Requested wine styles do not restrict this list.
 
@@ -359,7 +359,7 @@ on the next uncached weekly ingredient fetch. Ingredient and recipe hashes use
 Monday's date, switching weeks at 9 AM local time on Monday. No Smith Brothers
 Farms account credentials are required. Wine lookup is unsupported.
 
-### Ingredient embedding lookup
+### Ingredient grading
 
 Ingredient grading and wine pairing default to `gpt-6-luna` with reasoning
 disabled. Set `INGREDIENT_GRADING_MODEL=decisions` to use the OpenAI Decisions API
@@ -368,24 +368,6 @@ rubric, rounding its zero-based score and adding one for a 1–10 ingredient gra
 and requires `AI_API_KEY`. Each uncached ingredient gets its own Decisions
 request, with up to 64 concurrent requests per grader instance. Explicit model names select the
 Responses grader; recipe generation uses `gpt-6.1-sol` and meal planning uses `gpt-6.1-sol`.
-
-With `AI_API_KEY` configured and `INGREDIENT_GRADING_ENABLE=1`, grading stores an
-OpenAI `text-embedding-3-small` embedding of each ingredient description alongside
-its grade, using a separate embedding cache keyed by model, dimensions, and
-description. Existing grades are reused when missing embeddings are filled in;
-changing the grader does not invalidate embeddings.
-
-Find the nearest ingredient in a store's current staple catalog:
-
-```sh
-INGREDIENT_GRADING_ENABLE=1 go run ./cmd/ingredients -location 70100023 -ingredient "broccoli"
-```
-
-Add `-limit 10` for more neighbors. Results are JSON with ingredient metadata,
-grade, and cosine similarity, ordered from closest to furthest. The first lookup
-may fetch and grade the store catalog; subsequent lookups reuse cached product
-grades and embeddings. Store provider credentials are the same as for the
-existing ingredients command. Recipe generation context is unchanged.
 
 See [Kroger staples diagnostics and query study](docs/kroger-staples-study.md) for catalog inspection and query optimization.
 

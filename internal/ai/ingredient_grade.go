@@ -215,7 +215,11 @@ func (g *ingredientGrader) GradeIngredients(ctx context.Context, ingredients []I
 	}
 	slog.InfoContext(ctx, "Ingredient grading usage", "ai_category", aiCategoryIngredientGrading, "model", g.model, responseUsageLogAttr(g.model, resp.Usage, string(resp.ServiceTier)))
 
-	return parseIngredientGrades(ctx, resp.OutputText(), items)
+	answer, err := structuredOutputText(resp)
+	if err != nil {
+		return nil, err
+	}
+	return parseIngredientGrades(ctx, answer, items)
 }
 
 func buildIngredientGradePrompt(items []InputIngredient) (string, error) {

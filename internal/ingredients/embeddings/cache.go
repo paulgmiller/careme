@@ -22,13 +22,13 @@ type embedder interface {
 	CacheVersion() string
 }
 
-type Service struct {
+type service struct {
 	cache    cache.Cache
 	embedder embedder
 }
 
-func New(c cache.Cache, embedder embedder) *Service {
-	return &Service{cache: c, embedder: embedder}
+func newService(c cache.Cache, embedder embedder) *service {
+	return &service{cache: c, embedder: embedder}
 }
 
 func cacheKey(version, description string) string {
@@ -36,9 +36,9 @@ func cacheKey(version, description string) string {
 	return "ingredient_embeddings/" + version + "/" + hex.EncodeToString(hash[:])
 }
 
-// EmbedIngredients resolves vectors from the configured embedding cache even when
+// embedIngredients resolves vectors from the configured embedding cache even when
 // the input carries vectors: ingredient snapshots do not identify their model.
-func (s *Service) EmbedIngredients(ctx context.Context, ingredients []ai.InputIngredient) ([]ai.InputIngredient, error) {
+func (s *service) embedIngredients(ctx context.Context, ingredients []ai.InputIngredient) ([]ai.InputIngredient, error) {
 	result := append([]ai.InputIngredient(nil), ingredients...)
 	byDescription := make(map[string][]int)
 	descriptions := make([]string, 0, len(result))

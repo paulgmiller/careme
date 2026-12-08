@@ -366,6 +366,25 @@ func TestFetchStaples_GradesCachedIngredientsBeforeReturning(t *testing.T) {
 	}
 }
 
+func TestStaplesWatchdogReportsMissingDescriptions(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		ingredients []ai.InputIngredient
+		want        string
+	}{
+		{"empty catalog", nil, "heb_540: empty staple catalog"},
+		{"partially named catalog", []ai.InputIngredient{{Description: "Apple"}, {ProductID: "374707", Description: "  "}}, `heb_540: staple product "374707" has no description`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			watchdog := NewStaplesWatchdog(&stubWatchdogLocationLookup{}, fixedStaplesService{ingredients: tc.ingredients})
+			err := watchdog.Watchdog(t.Context())
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected watchdog error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
 func TestWatchdogUsesStoreLocalDateForCacheKey(t *testing.T) {
 	// Keep sequential: this test changes process-wide state.
 	cacheStore := cache.NewInMemoryCache()
