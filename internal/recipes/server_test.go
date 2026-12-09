@@ -788,37 +788,33 @@ func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.
 		}}),
 	)
 
-	for _, notes := range []string{"", "Skip peanuts & sesame.\nUse <basil> + crème."} {
-		form := url.Values{"location": {"70001001"}, "date": {"2026-12-08"}, "instructions": {notes}}
-		req := httptest.NewRequest(http.MethodPost, "/recipes?help=Pick+dinner", strings.NewReader(form.Encode()))
+	const notes = "Skip peanuts & sesame.\nUse <basil> + crème."
+	for _, tc := range []struct{ referrer, notes, path, search string }{
+		{"http://example.com/locations?zip=94105", "", "/locations", "zip=94105"},
+		{"http://example.com/locations?lat=37.8&lon=-122.4&instructions=seasonal", notes, "/locations", "lat=37.8&lon=-122.4&instructions=seasonal"},
+		{"http://example.com/", notes, "/", "zip=94105"},
+		{"", notes, "/locations", "zip=94105"},
+		{"https://other.example/locations?zip=10001", notes, "/locations", "zip=94105"},
+	} {
+		form := url.Values{"location": {"70001001"}, "instructions": {tc.notes}}
+		req := httptest.NewRequest(http.MethodPost, "/recipes", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Referer", "http://example.com/locations?zip=94105")
+		req.Header.Set("Referer", tc.referrer)
 		req.AddCookie(&http.Cookie{Name: guest.ShoppingListCookieName, Value: "2"})
 		rr := httptest.NewRecorder()
 		s.handleGenerate(rr, req)
 
 		require.Equal(t, http.StatusSeeOther, rr.Code)
-		if notes == "" {
-			require.Equal(t, auth.AccountRequiredPath(auth.AccountRequiredGenerationLimit, "/locations?zip=94105"), rr.Header().Get("Location"))
-			continue
+		query, err := url.ParseQuery(tc.search)
+		require.NoError(t, err)
+		target := url.URL{Path: tc.path}
+		if tc.notes != "" {
+			query.Set("chef_notes", notes)
+			query.Set("location", "70001001")
+			target.Fragment = "chef-notes-70001001"
 		}
-		bridge, err := rr.Result().Location()
-		require.NoError(t, err)
-		require.Equal(t, "/account-required", bridge.Path)
-		require.Equal(t, string(auth.AccountRequiredGenerationLimit), bridge.Query().Get("reason"))
-		returnTo, err := base64.RawURLEncoding.DecodeString(bridge.Query().Get("return_to_b64"))
-		require.NoError(t, err)
-		page := httptest.NewRecorder()
-		signedIn := newTestServer(t, withTestLocationServer(s.locServer))
-		signedIn.handleRecipes(page, httptest.NewRequest(http.MethodGet, string(returnTo), nil))
-		require.Equal(t, http.StatusOK, page.Code)
-		body := page.Body.String()
-		assert.Contains(t, body, "Test Store on December 8")
-		assert.Contains(t, body, "Skip peanuts &amp; sesame.\nUse &lt;basil&gt; &#43; crème.</textarea>")
-		assert.Contains(t, body, `name="location" value="70001001"`)
-		assert.Contains(t, body, `name="date" value="2026-12-08"`)
-		assert.Contains(t, body, `action="/recipes?help=Pick%20dinner"`)
-		assert.Empty(t, page.Result().Cookies())
+		target.RawQuery = query.Encode()
+		require.Equal(t, auth.AccountRequiredPath(auth.AccountRequiredGenerationLimit, target.String()), rr.Header().Get("Location"))
 	}
 }
 

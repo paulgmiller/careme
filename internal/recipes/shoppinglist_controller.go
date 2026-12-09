@@ -343,17 +343,13 @@ func (s *server) handleRecipes(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("invalid query parameters: %v", err), http.StatusBadRequest)
 			return
 		}
-		if r.URL.Query().Get("review") == "chef-notes" {
-			renderShoppingListPrompt(ctx, w, p, r.URL.Query().Get(QueryArgHelp), currentUser != nil, true)
-			return
-		}
 		if currentUser != nil {
 			// need directive to get to right hash
 			AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
 		}
 		if _, err := s.ParamsFromCache(ctx, p.Hash()); err != nil {
 			if errors.Is(err, cache.ErrNotFound) {
-				renderShoppingListPrompt(ctx, w, p, r.URL.Query().Get(QueryArgHelp), currentUser != nil, false)
+				renderMissingShoppingList(ctx, w, p, r.URL.Query().Get(QueryArgHelp), currentUser != nil)
 				return
 			}
 			httpx.InternalError(ctx, w, err, "failed to load recipe parameters", "step", "check recipe parameters")
@@ -484,6 +480,28 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 	return view, err
 }
 
+// Restore a submitted note in the store form that can submit it again.
+func generationReturnTo(r *http.Request, p *generatorParams) string {
+	if p.Instructions == "" {
+		return httpx.LocalReferrerPath(r)
+	}
+	target := url.URL{Path: "/locations"}
+	query := url.Values{"zip": {p.Location.ZipCode}}
+	if from, err := url.Parse(r.Referer()); err == nil && from.Host == r.Host {
+		switch from.Path {
+		case "/locations":
+			query = from.Query()
+		case "/", "/index.htm", "/index.html":
+			target.Path = "/"
+		}
+	}
+	query.Set("location", p.Location.ID)
+	query.Set("chef_notes", p.Instructions)
+	target.RawQuery = query.Encode()
+	target.Fragment = "chef-notes-" + p.Location.ID
+	return target.String()
+}
+
 func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if err := r.ParseForm(); err != nil {
@@ -511,17 +529,12 @@ func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		}
 		if !guest.UseShoppingList(w, r) {
 			slog.InfoContext(ctx, "blocking guest recipe generation", "user_agent", r.UserAgent())
-			returnTo := httpx.LocalReferrerPath(r)
-			if p.Instructions != "" {
-				returnTo = shoppingListArgs(map[string]string{
-					"review":             "chef-notes",
-					"location":           p.Location.ID,
-					"date":               p.Date.Format(time.DateOnly),
-					queryArgInstructions: p.Instructions,
-					QueryArgHelp:         r.URL.Query().Get(QueryArgHelp),
-				})
-			}
-			redirectToAccountRequired(w, r, auth.AccountRequiredGenerationLimit, returnTo)
+			redirectToAccountRequired(
+				w,
+				r,
+				auth.AccountRequiredGenerationLimit,
+				generationReturnTo(r, p),
+			)
 			return
 		}
 		// be careful. Formalize this more?

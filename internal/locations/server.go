@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -90,7 +91,7 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 		if currentUser != nil {
 			favoriteStore = currentUser.FavoriteStore
 		}
-		if err := l.renderLocationsPage(w, ctx, coordinates, favoriteStore, currentUser != nil, r.URL.Query().Get("instructions")); err != nil {
+		if err := l.renderLocationsPage(w, ctx, coordinates, favoriteStore, currentUser != nil, r.URL.Query()); err != nil {
 			httpx.InternalError(ctx, w, err, "Failed to render locations page. ", "lat", coordinates.Lat, "lon", coordinates.Lon)
 		}
 	})
@@ -161,7 +162,7 @@ func (l *locationServer) searchCoordinates(r *http.Request) (geo.Coordinate, err
 	return coordinates, nil
 }
 
-func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.Context, coordinates geo.Coordinate, favoriteStore string, serverSignedIn bool, instructions string) error {
+func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.Context, coordinates geo.Coordinate, favoriteStore string, serverSignedIn bool, query url.Values) error {
 	// zero locations is valid here.
 	locs, err := l.storage.GetLocationsByCoordinates(ctx, coordinates)
 	if err != nil {
@@ -171,6 +172,7 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 	type locationRow struct {
 		Location
 		SupportsStaples bool
+		ChefNotes       string
 		ProduceScore    *int
 	}
 
@@ -182,6 +184,9 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 		row := &locationRow{
 			Location:        loc,
 			SupportsStaples: supportsStaples,
+		}
+		if loc.ID == query.Get("location") {
+			row.ChefNotes = query.Get("chef_notes")
 		}
 		// only do the first 10 rest is a waste.
 		if l.produceScores != nil && supportsStaples && scored < 10 {
@@ -204,7 +209,7 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 		Style           seasons.Style
 		ServerSignedIn  bool
 	}{
-		Instructions:    instructions,
+		Instructions:    query.Get("instructions"),
 		Locations:       lo.FromSlicePtr(rows),
 		FavoriteStore:   favoriteStore,
 		ClarityScript:   templates.ClarityScript(ctx),

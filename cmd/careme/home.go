@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/url"
 
 	"careme/internal/auth"
 	"careme/internal/httpx"
@@ -44,6 +45,15 @@ func (h home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// just have two different templates?
 	}
 
+	query := r.URL.Query()
+	notes := query.Get("chef_notes")
+	if notes != "" && (currentUser == nil || currentUser.FavoriteStore != query.Get("location")) {
+		// A different account can finish sign-in. Reopen the original store's notes.
+		target := url.URL{Path: "/locations", RawQuery: query.Encode(), Fragment: "chef-notes-" + query.Get("location")}
+		http.Redirect(w, r, target.String(), http.StatusSeeOther)
+		return
+	}
+
 	var favoriteStoreName string
 	if currentUser != nil && currentUser.FavoriteStore != "" {
 		loc, locErr := h.locationStorage.GetLocationByID(ctx, currentUser.FavoriteStore)
@@ -58,6 +68,7 @@ func (h home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		GoogleTagScript   template.HTML
 		User              *utypes.User
 		FavoriteStoreName string
+		ChefNotes         string
 		Style             seasons.Style
 		ServerSignedIn    bool
 	}{
@@ -65,6 +76,7 @@ func (h home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		GoogleTagScript:   templates.GoogleTagScript(),
 		User:              currentUser,
 		FavoriteStoreName: favoriteStoreName,
+		ChefNotes:         notes,
 		Style:             seasons.GetCurrentStyle(),
 		ServerSignedIn:    currentUser != nil,
 	}

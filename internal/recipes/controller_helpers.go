@@ -104,14 +104,13 @@ func renderGenerationRetry(ctx context.Context, w http.ResponseWriter, r *http.R
 	}
 }
 
-func renderShoppingListPrompt(ctx context.Context, w http.ResponseWriter, p *generatorParams, help string, signedIn, reviewChefNotes bool) {
+func renderMissingShoppingList(ctx context.Context, w http.ResponseWriter, p *generatorParams, help string, signedIn bool) {
 	data := struct {
 		templates.Page
-		Params          *generatorParams
-		Help            string
-		ServerSignedIn  bool
-		ReviewChefNotes bool
-	}{templates.NewPage(ctx), p, help, signedIn, reviewChefNotes}
+		Params         *generatorParams
+		Help           string
+		ServerSignedIn bool
+	}{templates.NewPage(ctx), p, help, signedIn}
 	data.Title = "Let's get cooking"
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
