@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -139,7 +140,11 @@ func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 		// sign-in redirect, but an HTMX poll can replace signed-in controls with
 		// guest controls. A 401 keeps the poll from swapping the view; full-page
 		// requests and order submissions would need a way to recover.
-		clerkhttp.AuthorizationFailureHandler(handler),
+		clerkhttp.AuthorizationFailureHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			slog.InfoContext(r.Context(), "Clerk session verification failed",
+				"method", r.Method, "url", r.URL.Path, "htmx", httpx.IsHTMX(r))
+			handler.ServeHTTP(w, r)
+		})),
 		// Browser requests carry the JWT in the __session cookie.
 		useSessionCookie,
 		// Fetch Clerk's public signing keys through the configured client.
