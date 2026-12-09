@@ -422,8 +422,10 @@ func TestChefNotesReturnToStoreForm(t *testing.T) {
 	mustPostFormBody(t, client, srv.URL+"/user", url.Values{"favorite_store": {"70500874"}})
 	resp := mustGet(t, client, srv.URL+"/?"+draft.Encode())
 	defer func() { assert.NoError(t, resp.Body.Close()) }()
-	require.Equal(t, "/locations", resp.Request.URL.Path)
-	assert.Contains(t, readAll(t, resp.Body), "Use beans &amp; rice.</textarea>")
+	require.Equal(t, "/", resp.Request.URL.Path)
+	body := readAll(t, resp.Body)
+	assert.Contains(t, body, `id="chef-notes-70500874"`)
+	assert.Contains(t, body, "Use beans &amp; rice.</textarea>")
 }
 
 func TestHomeRoutesAreExplicit(t *testing.T) {

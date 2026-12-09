@@ -493,6 +493,7 @@ func generationReturnTo(r *http.Request, p *generatorParams) string {
 			query = from.Query()
 		case "/", "/index.htm", "/index.html":
 			target.Path = "/"
+			query = url.Values{}
 		}
 	}
 	query.Set("location", p.Location.ID)
