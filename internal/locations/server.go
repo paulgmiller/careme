@@ -172,9 +172,14 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 	type locationRow struct {
 		Location
 		SupportsStaples bool
-		ChefNotes       string
+		Instructions    string
+		OpenChefNotes   bool
 		ProduceScore    *int
 	}
+
+	sharedInstructions := query.Get("instructions")
+	selectedStore := query.Get("location")
+	draft := query.Get("chef_notes")
 
 	var wg sync.WaitGroup
 	rows := make([]*locationRow, 0, len(locs))
@@ -184,9 +189,11 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 		row := &locationRow{
 			Location:        loc,
 			SupportsStaples: supportsStaples,
+			Instructions:    sharedInstructions,
 		}
-		if loc.ID == query.Get("location") {
-			row.ChefNotes = query.Get("chef_notes")
+		if loc.ID == selectedStore && draft != "" {
+			row.Instructions = draft
+			row.OpenChefNotes = true
 		}
 		// only do the first 10 rest is a waste.
 		if l.produceScores != nil && supportsStaples && scored < 10 {
@@ -201,7 +208,6 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 	wg.Wait()
 
 	data := struct {
-		Instructions    string
 		Locations       []locationRow
 		FavoriteStore   string
 		ClarityScript   template.HTML
@@ -209,7 +215,6 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 		Style           seasons.Style
 		ServerSignedIn  bool
 	}{
-		Instructions:    query.Get("instructions"),
 		Locations:       lo.FromSlicePtr(rows),
 		FavoriteStore:   favoriteStore,
 		ClarityScript:   templates.ClarityScript(ctx),
