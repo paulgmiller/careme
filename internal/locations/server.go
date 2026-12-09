@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -133,6 +134,15 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 			return
 		}
 	})
+}
+
+// SetStoreCoordinates centers a new search on the store itself. A ZIP search
+// uses the center of the ZIP, and some delivery stores have no ZIP at all.
+func SetStoreCoordinates(query url.Values, store *Location) {
+	coord := store.Coordinate()
+	query.Del("zip")
+	query.Set("lat", strconv.FormatFloat(coord.Lat, 'f', -1, 64))
+	query.Set("lon", strconv.FormatFloat(coord.Lon, 'f', -1, 64))
 }
 
 func (l *locationServer) searchCoordinates(r *http.Request) (geo.Coordinate, error) {

@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -471,12 +470,9 @@ func generationReturnTo(p *generatorParams, target url.URL) string {
 		return target.String()
 	}
 	if !slices.Contains([]string{"/", "/index.html", "/index.htm", "/locations"}, target.Path) {
-		coordinates := p.Location.Coordinate()
 		target = url.URL{Path: "/locations"}
-		query = url.Values{
-			"lat": {strconv.FormatFloat(coordinates.Lat, 'f', -1, 64)},
-			"lon": {strconv.FormatFloat(coordinates.Lon, 'f', -1, 64)},
-		}
+		query = url.Values{}
+		locations.SetStoreCoordinates(query, p.Location)
 	}
 	query.Set("location", p.Location.ID)
 	if p.Instructions != "" {

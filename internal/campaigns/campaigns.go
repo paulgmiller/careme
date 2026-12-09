@@ -5,13 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strconv"
 	"time"
 
 	"careme/internal/ai"
 	"careme/internal/auth"
 	"careme/internal/cache"
 	"careme/internal/httpx"
+	"careme/internal/locations"
 	"careme/internal/recipes"
 	"careme/internal/routing"
 )
@@ -75,9 +75,7 @@ func (h storeCampaignHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		query.Set("h", hash)
 	case errors.Is(err, cache.ErrNotFound):
 		target.Path = "/locations"
-		coord := p.Location.Coordinate()
-		query.Set("lat", strconv.FormatFloat(coord.Lat, 'f', -1, 64))
-		query.Set("lon", strconv.FormatFloat(coord.Lon, 'f', -1, 64))
+		locations.SetStoreCoordinates(query, p.Location)
 		query.Set("location", p.Location.ID)
 	default:
 		httpx.InternalError(ctx, w, err, "unable to read campaign shopping list", "hash", hash)
