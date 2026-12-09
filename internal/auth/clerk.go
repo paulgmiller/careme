@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -125,6 +126,16 @@ func withRequestUser(client AuthClient, next http.Handler) http.Handler {
 // WithAuthHTTP wraps handler with Clerk authentication and adds the verified
 // user ID to the request context for logging and tracing.
 func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
+	purgeAndRedirect := clerkhttp.AuthorizationFailureHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slog.Info("authorization failure, purging cookies and redirecting")
+		// Clear any existing Clerk cookies by setting them to expired
+		clearCookie(w, "__session")
+		clearCookie(w, "__clerk_db_jwt") // common in dev flows
+		clearCookie(w, "__client")       // if present in your setup
+		// Retry with the cookies cleared, preserving the method and body for form handlers.
+		http.Redirect(w, r, r.RequestURI, http.StatusTemporaryRedirect)
+	}))
+
 	useSessionCookie := clerkhttp.AuthorizationJWTExtractor(func(r *http.Request) string {
 		if c, err := r.Cookie("__session"); err == nil {
 			return c.Value
@@ -133,9 +144,7 @@ func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 	})
 
 	return clerkhttp.WithHeaderAuthorization(
-		// On verification failure, serve this request as signed out. ClerkJS may
-		// already have refreshed the browser's cookie while the request was in flight.
-		clerkhttp.AuthorizationFailureHandler(handler),
+		purgeAndRedirect,
 		// Browser requests carry the JWT in the __session cookie.
 		useSessionCookie,
 		// Fetch Clerk's public signing keys through the configured client.

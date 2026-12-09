@@ -262,10 +262,7 @@ func TestRejectedSessionReachesOrderSignIn(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, "/sign-in", resp.Request.URL.Path)
 	assert.Equal(t, base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)), resp.Request.URL.Query().Get("return_to_b64"))
-	cookies := client.Jar.Cookies(origin)
-	require.Len(t, cookies, 1)
-	assert.Equal(t, "__session", cookies[0].Name)
-	assert.Equal(t, header+".e30.AA", cookies[0].Value)
+	assert.Empty(t, client.Jar.Cookies(origin))
 }
 
 func TestSignInAndCrossOrigin(t *testing.T) {
