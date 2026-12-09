@@ -1206,9 +1206,13 @@ func TestHandleQuestion_RejectsNonHTMXRequest(t *testing.T) {
 func TestHandleRegenerateSingleRecipe_NoSession(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t, withTestClerk(noSessionAuth{}))
-	for _, tc := range []struct{ hxRequest, redirect string }{
-		{"", ""},
-		{"true", signInPath("/recipe/hash")},
+	for _, tc := range []struct {
+		hxRequest string
+		status    int
+		location  string
+	}{
+		{"", http.StatusSeeOther, signInPath("/recipe/hash")},
+		{"true", http.StatusBadRequest, ""},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/recipe/hash/regenerate", nil)
 		req.Header.Set("HX-Request", tc.hxRequest)
@@ -1217,8 +1221,9 @@ func TestHandleRegenerateSingleRecipe_NoSession(t *testing.T) {
 
 		s.handleRegenerateSingleRecipe(rr, req)
 
-		require.Equal(t, http.StatusUnauthorized, rr.Code)
-		require.Equal(t, tc.redirect, rr.Header().Get("HX-Redirect"))
+		require.Equal(t, tc.status, rr.Code)
+		require.Equal(t, tc.location, rr.Header().Get("Location"))
+		require.Empty(t, rr.Header().Get("HX-Redirect"))
 	}
 }
 

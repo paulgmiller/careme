@@ -140,13 +140,7 @@ func redirectToRecipe(w http.ResponseWriter, r *http.Request, hash string) {
 }
 
 func redirectToRecipeRegeneration(w http.ResponseWriter, r *http.Request, hash, jobID string) {
-	u := url.URL{Path: "/recipe/" + url.PathEscape(hash) + "/regen/" + url.PathEscape(jobID)}
-	if httpx.IsHTMX(r) {
-		w.Header().Set("HX-Redirect", u.String())
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	http.Redirect(w, r, u.String(), http.StatusSeeOther)
+	http.Redirect(w, r, "/recipe/"+url.PathEscape(hash)+"/regen/"+url.PathEscape(jobID), http.StatusSeeOther)
 }
 
 func redirectToHashWithConversion(w http.ResponseWriter, r *http.Request, hash string, event templates.ConversionEvent) {
