@@ -791,6 +791,8 @@ func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.
 	const notes = "Skip peanuts & sesame.\nUse <basil> + crème."
 	for _, tc := range []struct{ referrer, notes, path, search string }{
 		{"http://example.com/locations?zip=94105", "", "/locations", "zip=94105"},
+		{"http://example.com/locations?zip=94105&location=old&chef_notes=old", "", "/locations", "zip=94105"},
+		{"", "", "/", ""},
 		{"http://example.com/locations?lat=37.8&lon=-122.4&instructions=seasonal", notes, "/locations", "lat=37.8&lon=-122.4&instructions=seasonal"},
 		{"http://example.com/?campaign=abc", notes, "/", "campaign=abc"},
 		{"http://example.com/index.html?campaign=abc", notes, "/index.html", "campaign=abc"},
@@ -809,9 +811,9 @@ func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.
 		query, err := url.ParseQuery(tc.search)
 		require.NoError(t, err)
 		target := url.URL{Path: tc.path}
+		query.Set("location", "70001001")
 		if tc.notes != "" {
 			query.Set("chef_notes", notes)
-			query.Set("location", "70001001")
 			target.Fragment = "chef-notes-70001001"
 		}
 		target.RawQuery = query.Encode()

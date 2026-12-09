@@ -480,7 +480,7 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 	return view, err
 }
 
-// Restore a submitted note in the store form that can submit it again.
+// Keep the selected store and any submitted chef notes across sign-in.
 func generationReturnTo(r *http.Request, p *generatorParams) string {
 	// A dated build comes from the confirmation form. Its GET renders the same
 	// store, date and instructions as hidden inputs for the next submission.
@@ -492,16 +492,20 @@ func generationReturnTo(r *http.Request, p *generatorParams) string {
 			QueryArgHelp:         r.FormValue(QueryArgHelp),
 		})
 	}
-	if p.Instructions == "" {
-		return httpx.LocalReferrer(r, &url.URL{Path: "/"}).String()
+	fallback := &url.URL{Path: "/"}
+	if p.Instructions != "" {
+		fallback = &url.URL{Path: "/locations", RawQuery: url.Values{"zip": {p.Location.ZipCode}}.Encode()}
 	}
-
-	target := httpx.LocalReferrer(r, &url.URL{Path: "/locations", RawQuery: url.Values{"zip": {p.Location.ZipCode}}.Encode()})
+	target := httpx.LocalReferrer(r, fallback)
 	query := target.Query()
 	query.Set("location", p.Location.ID)
-	query.Set("chef_notes", p.Instructions)
+	if p.Instructions == "" {
+		query.Del("chef_notes")
+	} else {
+		query.Set("chef_notes", p.Instructions)
+		target.Fragment = "chef-notes-" + p.Location.ID
+	}
 	target.RawQuery = query.Encode()
-	target.Fragment = "chef-notes-" + p.Location.ID
 	return target.String()
 }
 
