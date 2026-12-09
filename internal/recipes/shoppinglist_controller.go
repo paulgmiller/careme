@@ -343,13 +343,17 @@ func (s *server) handleRecipes(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("invalid query parameters: %v", err), http.StatusBadRequest)
 			return
 		}
+		if r.URL.Query().Get("review") == "chef-notes" {
+			renderShoppingListPrompt(ctx, w, p, r.URL.Query().Get(QueryArgHelp), currentUser != nil, true)
+			return
+		}
 		if currentUser != nil {
 			// need directive to get to right hash
 			AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
 		}
 		if _, err := s.ParamsFromCache(ctx, p.Hash()); err != nil {
 			if errors.Is(err, cache.ErrNotFound) {
-				renderMissingShoppingList(ctx, w, p, r.URL.Query().Get(QueryArgHelp), currentUser != nil)
+				renderShoppingListPrompt(ctx, w, p, r.URL.Query().Get(QueryArgHelp), currentUser != nil, false)
 				return
 			}
 			httpx.InternalError(ctx, w, err, "failed to load recipe parameters", "step", "check recipe parameters")
@@ -507,12 +511,17 @@ func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		}
 		if !guest.UseShoppingList(w, r) {
 			slog.InfoContext(ctx, "blocking guest recipe generation", "user_agent", r.UserAgent())
-			redirectToAccountRequired(
-				w,
-				r,
-				auth.AccountRequiredGenerationLimit,
-				httpx.LocalReferrerPath(r),
-			)
+			returnTo := httpx.LocalReferrerPath(r)
+			if p.Instructions != "" {
+				returnTo = shoppingListArgs(map[string]string{
+					"review":             "chef-notes",
+					"location":           p.Location.ID,
+					"date":               p.Date.Format(time.DateOnly),
+					queryArgInstructions: p.Instructions,
+					QueryArgHelp:         r.URL.Query().Get(QueryArgHelp),
+				})
+			}
+			redirectToAccountRequired(w, r, auth.AccountRequiredGenerationLimit, returnTo)
 			return
 		}
 		// be careful. Formalize this more?

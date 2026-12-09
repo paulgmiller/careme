@@ -14,13 +14,23 @@
   <main class="relative z-10 grid min-h-screen place-items-center px-4 py-10">
     <section class="friendly-card w-full max-w-md border border-brand-100 bg-white/90 p-10 text-center shadow-xl">
       <h1 class="text-2xl font-semibold text-brand-700">{{.Title}}</h1>
+      {{if .ReviewChefNotes}}
+      <p class="mt-4 text-ink-600">Review your chef notes for {{.Params.Location.Name}} on {{.Params.Date.Format "January 2"}}.</p>
+      {{else}}
       <p class="mt-4 text-ink-600">We don't have a shopping list for {{.Params.Location.Name}} on {{.Params.Date.Format "January 2"}} yet. Want to generate one?</p>
       <p class="mt-2 text-sm text-ink-500">We'll create recipes using ingredients from your store and build your shopping list.</p>
+      {{end}}
       <form method="POST" action="/recipes{{if .Help}}?help={{.Help}}{{end}}" class="mt-6"
         onsubmit="const button=this.querySelector('button[type=submit]'); button.textContent='Getting started...'; button.disabled=true;">
         <input type="hidden" name="location" value="{{.Params.Location.ID}}" />
         <input type="hidden" name="date" value="{{.Params.Date.Format "2006-01-02"}}" />
+        {{if .ReviewChefNotes}}
+        <label for="chef-notes" class="block text-left text-sm font-semibold text-ink-700">Chef notes</label>
+        <textarea id="chef-notes" name="instructions" rows="3"
+          class="mb-4 mt-1 w-full rounded-lg border border-brand-200 bg-white px-3 py-2 text-left text-ink-700">{{.Params.Instructions}}</textarea>
+        {{else}}
         <input type="hidden" name="instructions" value="{{.Params.Instructions}}" />
+        {{end}}
         <button type="submit" class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-brand-400">Generate my shopping list</button>
       </form>
     </section>

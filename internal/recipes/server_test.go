@@ -788,17 +788,37 @@ func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.
 		}}),
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/recipes?location=70001001&instructions=make+it+vegetarian", nil)
-	req.AddCookie(&http.Cookie{Name: guest.ShoppingListCookieName, Value: "2"})
-	rr := httptest.NewRecorder()
+	for _, notes := range []string{"", "Skip peanuts & sesame.\nUse <basil> + crème."} {
+		form := url.Values{"location": {"70001001"}, "date": {"2026-12-08"}, "instructions": {notes}}
+		req := httptest.NewRequest(http.MethodPost, "/recipes?help=Pick+dinner", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Referer", "http://example.com/locations?zip=94105")
+		req.AddCookie(&http.Cookie{Name: guest.ShoppingListCookieName, Value: "2"})
+		rr := httptest.NewRecorder()
+		s.handleGenerate(rr, req)
 
-	s.handleGenerate(rr, req)
-
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("expected status %d, got %d", http.StatusSeeOther, rr.Code)
-	}
-	if got, want := rr.Header().Get("Location"), auth.AccountRequiredPath(auth.AccountRequiredGenerationLimit, "/"); got != want {
-		t.Fatalf("expected redirect location %q, got %q", want, got)
+		require.Equal(t, http.StatusSeeOther, rr.Code)
+		if notes == "" {
+			require.Equal(t, auth.AccountRequiredPath(auth.AccountRequiredGenerationLimit, "/locations?zip=94105"), rr.Header().Get("Location"))
+			continue
+		}
+		bridge, err := rr.Result().Location()
+		require.NoError(t, err)
+		require.Equal(t, "/account-required", bridge.Path)
+		require.Equal(t, string(auth.AccountRequiredGenerationLimit), bridge.Query().Get("reason"))
+		returnTo, err := base64.RawURLEncoding.DecodeString(bridge.Query().Get("return_to_b64"))
+		require.NoError(t, err)
+		page := httptest.NewRecorder()
+		signedIn := newTestServer(t, withTestLocationServer(s.locServer))
+		signedIn.handleRecipes(page, httptest.NewRequest(http.MethodGet, string(returnTo), nil))
+		require.Equal(t, http.StatusOK, page.Code)
+		body := page.Body.String()
+		assert.Contains(t, body, "Test Store on December 8")
+		assert.Contains(t, body, "Skip peanuts &amp; sesame.\nUse &lt;basil&gt; &#43; crème.</textarea>")
+		assert.Contains(t, body, `name="location" value="70001001"`)
+		assert.Contains(t, body, `name="date" value="2026-12-08"`)
+		assert.Contains(t, body, `action="/recipes?help=Pick%20dinner"`)
+		assert.Empty(t, page.Result().Cookies())
 	}
 }
 
@@ -1743,7 +1763,7 @@ func TestHandleQuestion_NoSessionHTMXSetsRedirectHeader(t *testing.T) {
 
 	form := url.Values{
 		"response_id": {"resp-test"},
-		"question":    {"Can I swap the protein?"},
+		"question":    {"Swap tofu & crème?\nWhat about <beans> + rice?"},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/recipe/hash/question", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1756,7 +1776,7 @@ func TestHandleQuestion_NoSessionHTMXSetsRedirectHeader(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("expected status %d, got %d", http.StatusUnauthorized, rr.Code)
 	}
-	if got, want := rr.Header().Get("HX-Redirect"), signInPath("/recipe/hash"); got != want {
+	if got, want := rr.Header().Get("HX-Redirect"), signInPath("/recipe/hash?question="+url.QueryEscape(form.Get("question"))+"#question"); got != want {
 		t.Fatalf("expected HX-Redirect %q, got %q", want, got)
 	}
 }

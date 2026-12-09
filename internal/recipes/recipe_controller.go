@@ -253,17 +253,21 @@ func (s *server) handleQuestion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing recipe hash", http.StatusBadRequest)
 		return
 	}
-	_, ok := s.clerk.GetUserIDFromRequest(r)
-	if !ok {
-		redirectHTMXToSignIn(w, r, "/recipe/"+url.PathEscape(hash))
-		return
-	}
-
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
-	question := strings.TrimSpace(r.FormValue("question"))
+	draft := r.FormValue("question")
+	if _, ok := s.clerk.GetUserIDFromRequest(r); !ok {
+		returnTo := "/recipe/" + url.PathEscape(hash)
+		if draft != "" {
+			returnTo += "?question=" + url.QueryEscape(draft) + "#question"
+		}
+		redirectHTMXToSignIn(w, r, returnTo)
+		return
+	}
+
+	question := strings.TrimSpace(draft)
 	if question == "" {
 		http.Error(w, "missing question", http.StatusBadRequest)
 		return
