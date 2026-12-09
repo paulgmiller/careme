@@ -42,7 +42,7 @@
               <p class="mt-1 text-base text-ink-700">{{if .FavoriteStoreName}}{{.FavoriteStoreName}}{{else}}{{.User.FavoriteStore}}{{end}}</p>
               <input id="favorite-store-chef-notes" type="checkbox" class="peer/favorite-store-notes hidden" {{if .ChefNotes}}checked{{end}} />
               <div class="mt-3 grid grid-cols-2 gap-3">
-                <form method="POST" action="{{or .BuildAction "/recipes"}}" class="grid">
+                <form method="POST" action="/recipes" class="grid">
                   <input type="hidden" name="location" value="{{.User.FavoriteStore}}" />
                   <button type="submit"
                     class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
@@ -55,7 +55,7 @@
                 </label>
               </div>
               <div class="mt-3 hidden peer-checked/favorite-store-notes:block">
-                <form method="POST" action="{{or .BuildAction "/recipes"}}" class="flex flex-col gap-3">
+                <form method="POST" action="/recipes" class="flex flex-col gap-3">
                   <input type="hidden" name="location" value="{{.User.FavoriteStore}}" />
                   <textarea id="chef-notes-{{.User.FavoriteStore}}" name="instructions" rows="1" aria-label="Recipe instructions" placeholder="Example: No seafood, focus on quick weeknight meals."
                     style="field-sizing: content; min-height: 2.625rem; max-height: 12rem; overflow-y: auto;"

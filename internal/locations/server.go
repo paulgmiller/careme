@@ -173,7 +173,6 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 		Location
 		SupportsStaples bool
 		Instructions    string
-		BuildAction     string
 		OpenChefNotes   bool
 		ProduceScore    *int
 	}
@@ -192,12 +191,9 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 			SupportsStaples: supportsStaples,
 			Instructions:    sharedInstructions,
 		}
-		if loc.ID == selectedStore {
-			row.BuildAction = templates.RecipeBuildAction(query)
-			if draft != "" {
-				row.Instructions = draft
-				row.OpenChefNotes = true
-			}
+		if loc.ID == selectedStore && draft != "" {
+			row.Instructions = draft
+			row.OpenChefNotes = true
 		}
 		// only do the first 10 rest is a waste.
 		if l.produceScores != nil && supportsStaples && scored < 10 {

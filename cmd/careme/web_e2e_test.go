@@ -412,16 +412,14 @@ func TestChefNotesReturnToStoreForm(t *testing.T) {
 	search := "/locations?zip=90005"
 	store := extractLocationID(t, mustGetBody(t, client, srv.URL+search))
 	mustPostFormBody(t, client, srv.URL+"/user", url.Values{"favorite_store": {store}})
-	draft := url.Values{"location": {store}, "date": {"2025-03-12"}, "chef_notes": {"Use beans & rice."}, "zip": {"90005"}, "instructions": {"Cook for two."}}
+	draft := url.Values{"location": {store}, "chef_notes": {"Use beans & rice."}, "zip": {"90005"}, "instructions": {"Cook for two."}}
 	for _, path := range []string{"/", "/locations"} {
 		body := mustGetBody(t, client, srv.URL+path+"?"+draft.Encode())
 		require.Contains(t, body, `id="chef-notes-`+store+`"`)
 		assert.Equal(t, 1, strings.Count(body, "Use beans &amp; rice.</textarea>"))
 		assert.Regexp(t, `type="checkbox"[^>]* checked`, body)
-		if path == "/" {
-			assert.Equal(t, 2, strings.Count(body, `action="/recipes?date=2025-03-12"`))
-		} else {
-			assert.Equal(t, 3, strings.Count(body, `action="/recipes?date=2025-03-12"`))
+		assert.Contains(t, body, `method="POST" action="/recipes"`)
+		if path == "/locations" {
 			// Each store has two quick-build forms and an editable Chef notes form.
 			assert.Equal(t, 2, strings.Count(body, `name="instructions" value="Use beans &amp; rice."`))
 			assert.Equal(t, 2, strings.Count(body, `name="instructions" value="Cook for two."`))
@@ -516,7 +514,7 @@ func newTestWebMux(t *testing.T, cfg *config.Config, cacheStore cache.ListCache,
 	farmersMarketStore := farmersmarket.NewStore(cacheStore)
 	farmersMarketUploader := farmersmarket.NewUploader(farmersMarketStore)
 	farmersmarket.NewHandler(farmersMarketUploader, cacheStore, mockAuth, farmersmarket.MockExtractor{}).Register(appRoutes)
-	campaigns.Register(appRoutes, userStorage, mockAuth)
+	campaigns.Register(appRoutes, userStorage, mockAuth, locationStorage, recipes.IO(cacheStore))
 	home{userStorage, locationStorage, mockAuth}.register(appRoutes)
 
 	ro := &readyOnce{}

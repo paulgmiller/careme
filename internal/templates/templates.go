@@ -43,7 +43,6 @@ var Home,
 	AccountRequired,
 	User,
 	ShoppingList,
-	MissingShoppingList,
 	Recipe,
 	Critique,
 	About,
@@ -88,7 +87,6 @@ func Init(config *config.Config) error {
 	AccountRequired = ensure(tmpls, "account_required.html")
 	User = ensure(tmpls, "user.html")
 	ShoppingList = ensure(tmpls, "shoppinglist.html")
-	MissingShoppingList = ensure(tmpls, "shoppinglist_missing.html")
 	Recipe = ensure(tmpls, "recipe.html")
 	Critique = ensure(tmpls, "critique.html")
 	About = ensure(tmpls, "about.html")
@@ -162,18 +160,6 @@ func ensure(templates *template.Template, name string) *template.Template {
 		panic("template " + name + " not found")
 	}
 	return tmpl
-}
-
-// RecipeBuildAction keeps the restored store day and campaign help on resubmission.
-func RecipeBuildAction(query url.Values) string {
-	args := url.Values{}
-	for _, key := range []string{"date", "help"} {
-		if value := query.Get(key); value != "" {
-			args.Set(key, value)
-		}
-	}
-	target := url.URL{Path: "/recipes", RawQuery: args.Encode()}
-	return target.String()
 }
 
 func signInPath(returnTo string) string {
