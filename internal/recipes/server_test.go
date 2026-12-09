@@ -1203,6 +1203,25 @@ func TestHandleQuestion_RejectsNonHTMXRequest(t *testing.T) {
 	}
 }
 
+func TestHandleRegenerateSingleRecipe_NoSession(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t, withTestClerk(noSessionAuth{}))
+	for _, tc := range []struct{ hxRequest, redirect string }{
+		{"", ""},
+		{"true", signInPath("/recipe/hash")},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/recipe/hash/regenerate", nil)
+		req.Header.Set("HX-Request", tc.hxRequest)
+		req.SetPathValue("hash", "hash")
+		rr := httptest.NewRecorder()
+
+		s.handleRegenerateSingleRecipe(rr, req)
+
+		require.Equal(t, http.StatusUnauthorized, rr.Code)
+		require.Equal(t, tc.redirect, rr.Header().Get("HX-Redirect"))
+	}
+}
+
 func TestHandleRegenerateSingleRecipe_ReplacesSavedRecipeWithoutChangingShoppingList(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))

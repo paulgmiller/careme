@@ -126,7 +126,7 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 			if !isSingleRecipeAction(r) {
 				returnTo = shoppingListArgs(map[string]string{queryArgHash: selectionHash})
 			}
-			redirectToSignIn(w, r, returnTo)
+			redirectHTMXToSignIn(w, r, returnTo)
 			return
 		}
 		httpx.InternalError(ctx, w, err, "unable to load account", "operation", "dismiss recipe")

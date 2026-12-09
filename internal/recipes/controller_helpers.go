@@ -24,15 +24,16 @@ func signInPath(returnTo string) string {
 	return "/sign-in?return_to_b64=" + url.QueryEscape(base64.RawURLEncoding.EncodeToString([]byte(returnTo)))
 }
 
-func redirectToSignIn(w http.ResponseWriter, r *http.Request, returnTo string) {
-	htmx := httpx.IsHTMX(r)
+func redirectHTMXToSignIn(w http.ResponseWriter, r *http.Request, returnTo string) {
+	logSignInRequired(r)
+	w.Header().Set("HX-Redirect", signInPath(returnTo))
+	http.Error(w, "must be logged in", http.StatusUnauthorized)
+}
+
+func logSignInRequired(r *http.Request) {
 	cookie, err := r.Cookie("__session")
 	slog.InfoContext(r.Context(), "Recipe action requires sign-in", "route", r.Pattern,
-		"htmx", htmx, "session_cookie_present", err == nil && cookie.Value != "")
-	if htmx {
-		w.Header().Set("HX-Redirect", signInPath(returnTo))
-	}
-	http.Error(w, "must be logged in", http.StatusUnauthorized)
+		"htmx", httpx.IsHTMX(r), "session_cookie_present", err == nil && cookie.Value != "")
 }
 
 func redirectToAccountRequired(w http.ResponseWriter, r *http.Request, reason auth.AccountRequiredReason, returnTo string) {

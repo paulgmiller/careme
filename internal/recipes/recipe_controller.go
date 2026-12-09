@@ -255,7 +255,7 @@ func (s *server) handleQuestion(w http.ResponseWriter, r *http.Request) {
 	}
 	_, ok := s.clerk.GetUserIDFromRequest(r)
 	if !ok {
-		redirectToSignIn(w, r, "/recipe/"+url.PathEscape(hash))
+		redirectHTMXToSignIn(w, r, "/recipe/"+url.PathEscape(hash))
 		return
 	}
 
@@ -358,7 +358,12 @@ func (s *server) handleRegenerateSingleRecipe(w http.ResponseWriter, r *http.Req
 
 	if userErr != nil {
 		if errors.Is(userErr, auth.ErrNoSession) {
-			redirectToSignIn(w, r, httpx.RequestPath(r))
+			if httpx.IsHTMX(r) {
+				redirectHTMXToSignIn(w, r, "/recipe/"+url.PathEscape(hash))
+			} else {
+				logSignInRequired(r)
+				http.Error(w, "must be logged in", http.StatusUnauthorized)
+			}
 			return
 		}
 		httpx.InternalError(ctx, w, userErr, "unable to load account", "step", "load user for recipe regeneration", "hash", hash)
@@ -475,7 +480,7 @@ func (s *server) handleFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := s.clerk.GetUserIDFromRequest(r); !ok {
-		redirectToSignIn(w, r, httpx.RequestPath(r))
+		redirectHTMXToSignIn(w, r, httpx.RequestPath(r))
 		return
 	}
 	if err := r.ParseForm(); err != nil {
