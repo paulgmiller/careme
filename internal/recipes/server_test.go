@@ -2316,16 +2316,21 @@ func TestHandleDismissRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	require.NotContains(t, rr.Body.String(), `/dismiss"`)
 }
 
-func TestHandleDismissRecipe_NoSessionHTMXSetsRedirectHeader(t *testing.T) {
+func TestHandleDismissRecipe_NoSession(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t, withTestCache(cacheStore), withTestClerk(noSessionAuth{}))
 
-	for _, tc := range []struct{ source, want string }{
-		{"recipe", "/recipe/hash"},
-		{"", "/recipes?h=list%2Bhash"},
+	for _, tc := range []struct {
+		source, listHash string
+		status           int
+		redirect         string
+	}{
+		{"recipe", "list+hash", http.StatusUnauthorized, signInPath("/recipe/hash")},
+		{"", "list+hash", http.StatusUnauthorized, signInPath("/recipes?h=list%2Bhash")},
+		{"", "", http.StatusBadRequest, ""},
 	} {
-		form := url.Values{"source": {tc.source}, "h": {"list+hash"}}
+		form := url.Values{"source": {tc.source}, "h": {tc.listHash}}
 		req := httptest.NewRequest(http.MethodPost, "/recipe/hash/dismiss", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("HX-Request", "true")
@@ -2334,8 +2339,8 @@ func TestHandleDismissRecipe_NoSessionHTMXSetsRedirectHeader(t *testing.T) {
 
 		s.handleDismissRecipe(rr, req)
 
-		require.Equal(t, http.StatusUnauthorized, rr.Code)
-		require.Equal(t, signInPath(tc.want), rr.Header().Get("HX-Redirect"))
+		require.Equal(t, tc.status, rr.Code)
+		require.Equal(t, tc.redirect, rr.Header().Get("HX-Redirect"))
 	}
 }
 
