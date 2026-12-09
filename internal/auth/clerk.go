@@ -126,16 +126,6 @@ func withRequestUser(client AuthClient, next http.Handler) http.Handler {
 // WithAuthHTTP wraps handler with Clerk authentication and adds the verified
 // user ID to the request context for logging and tracing.
 func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
-	purgeAndRedirect := clerkhttp.AuthorizationFailureHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		slog.Info("authorization failure, purging cookies and redirecting")
-		// Clear any existing Clerk cookies by setting them to expired
-		clearCookie(w, "__session")
-		clearCookie(w, "__clerk_db_jwt") // common in dev flows
-		clearCookie(w, "__client")       // if present in your setup
-		// Retry with the cookies cleared, preserving the method and body for form handlers.
-		http.Redirect(w, r, r.RequestURI, http.StatusTemporaryRedirect)
-	}))
-
 	useSessionCookie := clerkhttp.AuthorizationJWTExtractor(func(r *http.Request) string {
 		if c, err := r.Cookie("__session"); err == nil {
 			return c.Value
@@ -144,7 +134,17 @@ func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 	})
 
 	return clerkhttp.WithHeaderAuthorization(
-		purgeAndRedirect,
+		// Leave cookies alone: a late response could erase a token Clerk just renewed.
+		// TODO: Decide whether verification failures should fall through as guests
+		// or use Clerk's default 401. Fallthrough lets an order POST reach its
+		// sign-in redirect, but an HTMX poll can replace signed-in controls with
+		// guest controls. A 401 keeps the poll from swapping the view; full-page
+		// requests and order submissions would need a way to recover.
+		clerkhttp.AuthorizationFailureHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			slog.InfoContext(r.Context(), "Clerk session verification failed",
+				"method", r.Method, "url", r.URL.Path, "htmx", httpx.IsHTMX(r))
+			handler.ServeHTTP(w, r)
+		})),
 		// Browser requests carry the JWT in the __session cookie.
 		useSessionCookie,
 		// Fetch Clerk's public signing keys through the configured client.
