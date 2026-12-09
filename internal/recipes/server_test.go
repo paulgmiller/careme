@@ -2321,17 +2321,36 @@ func TestHandleDismissRecipe_NoSessionHTMXSetsRedirectHeader(t *testing.T) {
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t, withTestCache(cacheStore), withTestClerk(noSessionAuth{}))
 
-	req := httptest.NewRequest(http.MethodPost, "/recipe/hash/dismiss", nil)
+	for _, tc := range []struct{ source, want string }{
+		{"recipe", "/recipe/hash"},
+		{"", "/recipes?h=list%2Bhash"},
+	} {
+		form := url.Values{"source": {tc.source}, "h": {"list+hash"}}
+		req := httptest.NewRequest(http.MethodPost, "/recipe/hash/dismiss", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("HX-Request", "true")
+		req.SetPathValue("hash", "hash")
+		rr := httptest.NewRecorder()
+
+		s.handleDismissRecipe(rr, req)
+
+		require.Equal(t, http.StatusUnauthorized, rr.Code)
+		require.Equal(t, signInPath(tc.want), rr.Header().Get("HX-Redirect"))
+	}
+}
+
+func TestHandleFinalize_NoSessionReturnsToShoppingListControls(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t, withTestClerk(noSessionAuth{}))
+	req := httptest.NewRequest(http.MethodPost, "/recipes/list+hash/finalize", nil)
 	req.Header.Set("HX-Request", "true")
-	req.SetPathValue("hash", "hash")
+	req.SetPathValue("hash", "list+hash")
 	rr := httptest.NewRecorder()
 
-	s.handleDismissRecipe(rr, req)
+	s.handleFinalize(rr, req)
 
 	require.Equal(t, http.StatusUnauthorized, rr.Code)
-	if got, want := rr.Header().Get("HX-Redirect"), signInPath("/recipe/hash/dismiss"); got != want {
-		t.Fatalf("expected HX-Redirect %q, got %q", want, got)
-	}
+	require.Equal(t, signInPath("/recipes?h=list%2Bhash#shopping-finalize-controls"), rr.Header().Get("HX-Redirect"))
 }
 
 func TestHandleDismissRecipe_UsesRequestHashForSelectionKey(t *testing.T) {

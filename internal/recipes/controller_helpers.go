@@ -24,12 +24,11 @@ func signInPath(returnTo string) string {
 	return "/sign-in?return_to_b64=" + url.QueryEscape(base64.RawURLEncoding.EncodeToString([]byte(returnTo)))
 }
 
-func redirectToSignIn(w http.ResponseWriter, r *http.Request, status int) {
-	target := signInPath(httpx.RequestPath(r))
+func redirectToSignIn(w http.ResponseWriter, r *http.Request, returnTo string) {
 	if httpx.IsHTMX(r) {
-		w.Header().Set("HX-Redirect", target)
+		w.Header().Set("HX-Redirect", signInPath(returnTo))
 	}
-	http.Error(w, "must be logged in", status)
+	http.Error(w, "must be logged in", http.StatusUnauthorized)
 }
 
 func redirectToAccountRequired(w http.ResponseWriter, r *http.Request, reason auth.AccountRequiredReason, returnTo string) {

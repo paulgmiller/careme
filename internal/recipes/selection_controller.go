@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -110,7 +111,11 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil {
 		if errors.Is(err, auth.ErrNoSession) {
-			redirectToSignIn(w, r, http.StatusUnauthorized)
+			returnTo := "/recipe/" + url.PathEscape(recipeHash)
+			if listHash := r.FormValue(queryArgHash); listHash != "" && !isSingleRecipeAction(r) {
+				returnTo = shoppingListArgs(map[string]string{queryArgHash: listHash})
+			}
+			redirectToSignIn(w, r, returnTo)
 			return
 		}
 		httpx.InternalError(ctx, w, err, "unable to load account", "operation", "dismiss recipe")
