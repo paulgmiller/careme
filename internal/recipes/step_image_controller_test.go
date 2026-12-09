@@ -90,7 +90,10 @@ func TestStepImageRejectsInvalidStepAndAnonymousGeneration(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rr.Code)
 	s.clerk = noStepImageSession{AuthClient: auth.DefaultMock()}
 	rr = httptest.NewRecorder()
-	s.handleGenerateStepImage(rr, stepImageRequest(http.MethodPost, hash, "1"))
+	req := stepImageRequest(http.MethodPost, hash, "1")
+	req.Header.Set("HX-Request", "true")
+	s.handleGenerateStepImage(rr, req)
+	assert.Equal(t, "sign-in", rr.Header().Get("Careme-Session"))
 	assert.Equal(t, http.StatusUnauthorized, rr.Code)
 	assert.Zero(t, g.calls)
 }

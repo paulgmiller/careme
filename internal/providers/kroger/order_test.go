@@ -330,8 +330,8 @@ func TestKrogerOrderConcurrentSubmission(t *testing.T) {
 	go func() { completed <- postOrder(mux, orderForm()) }()
 	<-entered
 	second := postOrder(mux, orderForm())
-	close(release)
 	assert.Equal(t, ordertypes.TransferPending, transferResponse(t, a, second).Status)
+	close(release)
 	assert.Equal(t, ordertypes.TransferApplied, transferResponse(t, a, <-completed).Status)
 	assert.Equal(t, int32(1), calls.Load())
 }

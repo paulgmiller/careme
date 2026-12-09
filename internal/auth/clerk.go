@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -113,33 +112,51 @@ func (c *clerkClient) GetUserIDFromRequest(r *http.Request) (string, bool) {
 	return sessionClaims.Subject, true
 }
 
-// WithClerkHTTP wraps the http.Handler with Clerk's authentication middleware
+// WithAuthHTTP attaches verified Clerk claims when available. An invalid token
+// is local to this request. A concurrent request may already have renewed it.
 func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
-	purgeAndRedirect := clerkhttp.AuthorizationFailureHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		slog.Info("authorization failure, purging cookies and redirecting")
-		// Clear any existing Clerk cookies by setting them to expired
-		clearCookie(w, "__session")
-		clearCookie(w, "__clerk_db_jwt") // common in dev flows
-		clearCookie(w, "__client")       // if present in your setup
-		// Retry with the cookies cleared, preserving the method and body for form handlers.
-		http.Redirect(w, r, r.RequestURI, http.StatusTemporaryRedirect)
-	}))
-
-	useSessionCookie := clerkhttp.AuthorizationJWTExtractor(func(r *http.Request) string {
-		if c, err := r.Cookie("__session"); err == nil {
-			return c.Value
+	guard := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Careme-Session") == "required" {
+			if _, ok := c.GetUserIDFromRequest(r); !ok {
+				sessionUnauthorized(w)
+				return
+			}
 		}
-		return ""
+		handler.ServeHTTP(w, r)
 	})
-
-	wrapped := clerkhttp.WithHeaderAuthorization(
-		purgeAndRedirect,
-		useSessionCookie,
+	return clerkhttp.WithHeaderAuthorization(
+		clerkhttp.AuthorizationFailureHandler(guard),
+		clerkhttp.AuthorizationJWTExtractor(func(r *http.Request) string {
+			if cookie, err := r.Cookie("__session"); err == nil {
+				return cookie.Value
+			}
+			return ""
+		}),
 		clerkhttp.JWKSClient(c.jwksClient),
-	)(handler)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		wrapped.ServeHTTP(w, r)
-	})
+	)(guard)
+}
+
+func sessionUnauthorized(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Careme-Session", "sign-in")
+	http.Error(w, "Sign in to continue.", http.StatusUnauthorized)
+}
+
+// SignInRequired prompts in place on HTMX pages. Browser navigation returns
+// through a GET so that signing in cannot replay a form submission.
+func SignInRequired(w http.ResponseWriter, r *http.Request) {
+	if httpx.IsHTMX(r) {
+		sessionUnauthorized(w)
+		return
+	}
+	target := httpx.RequestPath(r)
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		target = httpx.LocalReferrerPath(r)
+	}
+	if target = sanitizeReturnTo(target); target == "" {
+		target = "/"
+	}
+	http.Redirect(w, r, authPath("/sign-in", target), http.StatusSeeOther)
 }
 
 func (c *clerkClient) logout(w http.ResponseWriter, r *http.Request) {
@@ -357,7 +374,7 @@ func sanitizeReturnTo(raw string) string {
 	if raw == "" || !strings.HasPrefix(raw, "/") {
 		return ""
 	}
-	if strings.HasPrefix(raw, "//") {
+	if strings.HasPrefix(raw, "//") || strings.ContainsAny(raw, "\\\r\n\t") {
 		return ""
 	}
 	return raw

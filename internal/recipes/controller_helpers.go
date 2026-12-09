@@ -2,35 +2,15 @@ package recipes
 
 import (
 	"context"
-	"encoding/base64"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 
 	"careme/internal/auth"
 	"careme/internal/httpx"
 	"careme/internal/templates"
 )
-
-func signInPath(returnTo string) string {
-	returnTo = strings.TrimSpace(returnTo)
-	if returnTo == "" {
-		return "/sign-in"
-	}
-	// We base64-url encode the full relative target so nested query strings survive
-	// Clerk's redirect_url handoff without splitting into separate top-level params.
-	return "/sign-in?return_to_b64=" + url.QueryEscape(base64.RawURLEncoding.EncodeToString([]byte(returnTo)))
-}
-
-func redirectToSignIn(w http.ResponseWriter, r *http.Request, status int) {
-	target := signInPath(httpx.RequestPath(r))
-	if httpx.IsHTMX(r) {
-		w.Header().Set("HX-Redirect", target)
-	}
-	http.Error(w, "must be logged in", status)
-}
 
 func redirectToAccountRequired(w http.ResponseWriter, r *http.Request, reason auth.AccountRequiredReason, returnTo string) {
 	target := auth.AccountRequiredPath(reason, returnTo)
@@ -51,17 +31,18 @@ type spinnerData struct {
 	GenerationError string
 }
 
-func newSpinnerData(ctx context.Context) spinnerData {
+func (s *server) newSpinnerData(ctx context.Context, r *http.Request) spinnerData {
+	_, signedIn := s.clerk.GetUserIDFromRequest(r)
 	return spinnerData{
 		Page:           templates.NewPage(ctx),
-		ServerSignedIn: true, // clerk refresh doesn't need to reload because spin will just do it anyways
+		ServerSignedIn: signedIn,
 	}
 }
 
-func spin(ctx context.Context, w http.ResponseWriter, r *http.Request, status string) {
+func (s *server) spin(ctx context.Context, w http.ResponseWriter, r *http.Request, status string) {
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 
-	data := newSpinnerData(ctx)
+	data := s.newSpinnerData(ctx, r)
 	data.RefreshInterval = "10" // seconds
 	data.StatusMessage = status
 	data.CurrentPath = r.URL.RequestURI()
@@ -80,11 +61,11 @@ func spin(ctx context.Context, w http.ResponseWriter, r *http.Request, status st
 
 func (s *server) renderRecipeRegenerationRetry(ctx context.Context, w http.ResponseWriter, r *http.Request, hash string) {
 	retryURL := url.URL{Path: "/recipe/" + url.PathEscape(hash) + "/regenerate"}
-	renderGenerationRetry(ctx, w, r, retryURL.String(), "")
+	s.renderGenerationRetry(ctx, w, r, retryURL.String(), "")
 }
 
-func renderGenerationRetry(ctx context.Context, w http.ResponseWriter, r *http.Request, retryPath, generationError string) {
-	data := newSpinnerData(ctx)
+func (s *server) renderGenerationRetry(ctx context.Context, w http.ResponseWriter, r *http.Request, retryPath, generationError string) {
+	data := s.newSpinnerData(ctx, r)
 	data.RetryPath = retryPath
 	data.GenerationError = generationError
 

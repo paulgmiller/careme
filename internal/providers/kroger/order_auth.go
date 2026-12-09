@@ -23,7 +23,10 @@ import (
 	"careme/internal/routing"
 )
 
-const orderingTokenPrefix = "kroger_cart_tokens/"
+const (
+	orderingTokenPrefix = "kroger_cart_tokens/"
+	restartOrderPath    = "/kroger/callback/restart"
+)
 
 type OrderOptions struct {
 	Cache    cache.Cache
@@ -169,7 +172,7 @@ func (a *OrderHandler) startAuthorization(w http.ResponseWriter, r *http.Request
 func (a *OrderHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	userID, ok := a.cartUser(w, r, r.URL.RequestURI())
+	userID, ok := a.cartUser(w, r, restartOrderPath)
 	if !ok {
 		return
 	}
@@ -178,7 +181,7 @@ func (a *OrderHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Kroger connection expired", http.StatusBadRequest)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "careme_kroger_state", Path: "/kroger/callback", MaxAge: -1, HttpOnly: true})
+	clearOrderState(w)
 	state := cookie.Value
 	if len(state) != 43 || strings.ContainsAny(state, "/\\") || subtle.ConstantTimeCompare([]byte(state), []byte(r.URL.Query().Get("state"))) != 1 {
 		http.Error(w, "Invalid Kroger connection.", http.StatusBadRequest)
@@ -220,6 +223,35 @@ func (a *OrderHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
 	a.createTransfer(w, r, userID, continuation.IdempotencyKey, continuation.Request)
 }
 
+// After Careme sign-in, recover only the shopping list. A new transfer requires
+// a new click. The OAuth code and state never travel through the sign-in URL.
+func (a *OrderHandler) restartOrder(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	userID, ok := a.cartUser(w, r, restartOrderPath)
+	if !ok {
+		return
+	}
+	destination := "/user"
+	cookie, err := r.Cookie("careme_kroger_state")
+	if err == nil && len(cookie.Value) == 43 && !strings.ContainsAny(cookie.Value, "/\\") {
+		var continuation oauthContinuation
+		err := a.loadJSON(r.Context(), oauthContinuationKey(userID, cookie.Value), &continuation)
+		switch {
+		case err == nil:
+			destination = continuation.Request.ReturnURL
+		case !errors.Is(err, cache.ErrNotFound):
+			httpx.InternalError(r.Context(), w, err, "Unable to recover shopping list.")
+			return
+		}
+	}
+	clearOrderState(w)
+	http.Redirect(w, r, destination, http.StatusSeeOther)
+}
+
+func clearOrderState(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: "careme_kroger_state", Path: "/kroger/callback", MaxAge: -1, HttpOnly: true})
+}
+
 // cartUser returns the session user or redirects to sign in.
 func (a *OrderHandler) cartUser(w http.ResponseWriter, r *http.Request, returnURL string) (string, bool) {
 	userID, ok := a.auth.GetUserIDFromRequest(r)
@@ -233,4 +265,5 @@ func (a *OrderHandler) cartUser(w http.ResponseWriter, r *http.Request, returnUR
 func (a *OrderHandler) Register(routes routing.Registrar) {
 	routes.Handle("POST /kroger/order-transfers", http.NewCrossOriginProtection().Handler(http.HandlerFunc(a.handleOrder)))
 	routes.HandleFunc("GET /kroger/callback", a.handleCallback)
+	routes.HandleFunc("GET "+restartOrderPath, a.restartOrder)
 }

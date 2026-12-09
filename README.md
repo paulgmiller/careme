@@ -23,6 +23,7 @@ bash tailwind/generate.sh
 ```
 if you change input css or any *.html
 
+See [Clerk authentication and session recovery](docs/authentication.md) for sign-in configuration, guest access, and how protected pages and HTMX requests handle an expired token.
 
 ## Configuration
 

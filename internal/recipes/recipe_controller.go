@@ -254,7 +254,7 @@ func (s *server) handleQuestion(w http.ResponseWriter, r *http.Request) {
 	}
 	_, ok := s.clerk.GetUserIDFromRequest(r)
 	if !ok {
-		redirectToSignIn(w, r, http.StatusUnauthorized)
+		auth.SignInRequired(w, r)
 		return
 	}
 
@@ -357,7 +357,7 @@ func (s *server) handleRegenerateSingleRecipe(w http.ResponseWriter, r *http.Req
 
 	if userErr != nil {
 		if errors.Is(userErr, auth.ErrNoSession) {
-			redirectToSignIn(w, r, http.StatusUnauthorized)
+			auth.SignInRequired(w, r)
 			return
 		}
 		httpx.InternalError(ctx, w, userErr, "unable to load account", "step", "load user for recipe regeneration", "hash", hash)
@@ -459,7 +459,7 @@ func (s *server) handleSingleRecipeRegeneration(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	spin(ctx, w, r, payload.Message)
+	s.spin(ctx, w, r, payload.Message)
 }
 
 func (s *server) handleFeedback(w http.ResponseWriter, r *http.Request) {
@@ -474,7 +474,7 @@ func (s *server) handleFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := s.clerk.GetUserIDFromRequest(r); !ok {
-		redirectToSignIn(w, r, http.StatusUnauthorized)
+		auth.SignInRequired(w, r)
 		return
 	}
 	if err := r.ParseForm(); err != nil {

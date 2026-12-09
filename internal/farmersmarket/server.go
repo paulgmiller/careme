@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"careme/internal/ai"
+	"careme/internal/auth"
 	"careme/internal/cache"
 	"careme/internal/httpx"
 	"careme/internal/locations/geo"
@@ -90,7 +91,7 @@ func (h *handler) Wait() {
 func (h *handler) handleGet(w http.ResponseWriter, r *http.Request) {
 	_, ok := h.auth.GetUserIDFromRequest(r)
 	if !ok {
-		redirectToSignIn(w, r)
+		auth.SignInRequired(w, r)
 		return
 	}
 
@@ -120,7 +121,7 @@ func (h *handler) handlePost(w http.ResponseWriter, r *http.Request) {
 
 	userID, ok := h.auth.GetUserIDFromRequest(r)
 	if !ok {
-		redirectToSignIn(w, r)
+		auth.SignInRequired(w, r)
 		return
 	}
 
@@ -230,7 +231,7 @@ func (h *handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	_, ok := h.auth.GetUserIDFromRequest(r)
 	if !ok {
-		redirectToSignIn(w, r)
+		auth.SignInRequired(w, r)
 		return
 	}
 
@@ -371,16 +372,6 @@ func farmersMarketDate(now time.Time, coordinates geo.Coordinate) (time.Time, er
 		localNow = localNow.AddDate(0, 0, -1)
 	}
 	return time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, storeLoc), nil
-}
-
-func redirectToSignIn(w http.ResponseWriter, r *http.Request) {
-	target := "/sign-in?return_to_b64=" + url.QueryEscape(base64.RawURLEncoding.EncodeToString([]byte(r.URL.RequestURI())))
-	if httpx.IsHTMX(r) {
-		w.Header().Set("HX-Redirect", target)
-		http.Error(w, "must be logged in", http.StatusUnauthorized)
-		return
-	}
-	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func renderError(ctx context.Context, w http.ResponseWriter, message string) {

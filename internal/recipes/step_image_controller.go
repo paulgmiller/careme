@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"careme/internal/auth"
 	"careme/internal/cache"
 	"careme/internal/httpx"
 	"careme/internal/templates"
@@ -40,7 +41,7 @@ func (s *server) handleStepImage(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleGenerateStepImage(w http.ResponseWriter, r *http.Request) {
 	_, ok := s.clerk.GetUserIDFromRequest(r)
 	if !ok {
-		http.Error(w, "sign in to generate an illustration", http.StatusUnauthorized)
+		auth.SignInRequired(w, r)
 		return
 	}
 	hash, step := s.recipeStepFromRequest(r)

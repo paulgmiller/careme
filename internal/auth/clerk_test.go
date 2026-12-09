@@ -2,18 +2,98 @@ package auth
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"careme/internal/config"
 	"careme/internal/templates"
 
 	"github.com/clerk/clerk-sdk-go/v2"
+	"github.com/clerk/clerk-sdk-go/v2/clerktest"
+	"github.com/clerk/clerk-sdk-go/v2/jwks"
+	"github.com/go-jose/go-jose/v4"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
+
+func TestWithAuthHTTP(t *testing.T) {
+	tokenFor := func(t *testing.T, expires time.Time) (string, *clerkClient) {
+		t.Helper()
+		kid := uuid.NewString() // The SDK caches verification keys by ID.
+		token, key := clerktest.GenerateJWT(t, map[string]any{
+			"iss": "https://clerk.example.test", "sub": "user_123", "sid": "sess_123", "exp": expires.Unix(),
+		}, kid)
+		keys, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: key, KeyID: kid, Algorithm: "RS256", Use: "sig"}}})
+		require.NoError(t, err)
+		api := &http.Client{Transport: &clerktest.RoundTripper{T: t, Method: http.MethodGet, Path: "/v1/jwks", Out: keys}}
+		return token, &clerkClient{jwksClient: jwks.NewClient(&clerk.ClientConfig{BackendConfig: clerk.BackendConfig{HTTPClient: api, Key: new("sk_test")}})}
+	}
+	for _, tc := range []struct {
+		name     string
+		method   string
+		tokenAge time.Duration
+		required bool
+		userID   string
+		wantCode int
+	}{
+		{"expired public page", "GET", -time.Hour, false, "", 204},
+		{"missing guest action", "POST", 0, false, "", 204},
+		{"expired signed-in action", "POST", -time.Hour, true, "", 401},
+		{"missing signed-in poll", "GET", 0, true, "", 401},
+		{"valid signed-in action", "POST", time.Hour, true, "user_123", 204},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, "/recipe/beans", nil)
+			client := &clerkClient{}
+			if tc.tokenAge != 0 {
+				var token string
+				token, client = tokenFor(t, time.Now().Add(tc.tokenAge))
+				r.AddCookie(&http.Cookie{Name: "__session", Value: token})
+			}
+			if tc.required {
+				r.Header.Set("HX-Request", "true")
+				r.Header.Set("Careme-Session", "required")
+			}
+
+			handled := false
+			w := httptest.NewRecorder()
+			client.WithAuthHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				handled = true
+				id, ok := client.GetUserIDFromRequest(r)
+				require.Equal(t, tc.userID, id)
+				require.Equal(t, tc.userID != "", ok)
+				w.WriteHeader(http.StatusNoContent)
+			})).ServeHTTP(w, r)
+			require.Equal(t, tc.wantCode, w.Code)
+			require.Equal(t, tc.wantCode != http.StatusUnauthorized, handled)
+			require.Empty(t, w.Header().Values("Set-Cookie"))
+			require.Empty(t, w.Header().Get("Location"))
+			if tc.wantCode == http.StatusUnauthorized {
+				require.Equal(t, "sign-in", w.Header().Get("Careme-Session"))
+			}
+		})
+	}
+}
+
+func TestSignInRequiredReturnPage(t *testing.T) {
+	for _, tc := range []struct{ method, path, referrer, want string }{
+		{"GET", "/user?tab=past", "", "/user?tab=past"},
+		{"POST", "/recipe/beans/question", "https://example.org/recipe/beans", "/recipe/beans"},
+		{"POST", "/recipe/beans/question", "https://elsewhere.org/", "/"},
+	} {
+		req := httptest.NewRequest(tc.method, "https://example.org"+tc.path, nil)
+		req.Header.Set("Referer", tc.referrer)
+		w := httptest.NewRecorder()
+		SignInRequired(w, req)
+		require.Equal(t, http.StatusSeeOther, w.Code)
+		require.Equal(t, authPath("/sign-in", tc.want), w.Header().Get("Location"))
+	}
+}
 
 func TestGetUserIDFromRequest(t *testing.T) {
 	t.Parallel()

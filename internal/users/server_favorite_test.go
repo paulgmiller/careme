@@ -107,7 +107,7 @@ func TestHandleFavoriteNoSessionHTMXSetsRedirectHeader(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("expected status %d, got %d", http.StatusUnauthorized, rr.Code)
 	}
-	if got := rr.Header().Get("HX-Redirect"); got != "/" {
-		t.Fatalf("expected HX-Redirect to /, got %q", got)
+	if got := rr.Header().Get("Careme-Session"); got != "sign-in" {
+		t.Fatalf("expected sign-in prompt, got %q", got)
 	}
 }

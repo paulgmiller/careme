@@ -131,7 +131,7 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 
 	userid, ok := s.clerk.GetUserIDFromRequest(r)
 	if !ok {
-		redirectToSignIn(w, r, http.StatusUnauthorized)
+		auth.SignInRequired(w, r)
 		return
 	}
 
@@ -279,7 +279,7 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 			return
 		}
 		retryURL := url.URL{Path: "/recipes/" + url.PathEscape(hash) + "/retry"}
-		renderGenerationRetry(ctx, w, r, retryURL.String(), progress.Failed)
+		s.renderGenerationRetry(ctx, w, r, retryURL.String(), progress.Failed)
 		return
 	}
 	list := ai.ShoppingList{Recipes: p.Saved}

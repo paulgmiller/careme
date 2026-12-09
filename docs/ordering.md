@@ -113,13 +113,20 @@ in `internal/providers/kroger/products/openapi.json` and
 1. The POST checks the shopper’s encrypted per-user token and refreshes it when needed.
 2. If a Kroger connection is needed, the browser opens Kroger OAuth. The shopper does not have to click a separate connect button.
 3. OAuth continuation data preserves the request separately from order transfers.
-   `/kroger/callback` validates the state cookie, ownership, and ten-minute age. It exchanges the authorization code, saves the
+   With a verified Careme session, `/kroger/callback` validates the state cookie, ownership, and ten-minute age. It exchanges the authorization code, saves the
    encrypted token, and resumes the saved request.
 4. After authorization, the callback redirects to the cart on success or to the Careme list on failure.
    Expired access tokens are refreshed internally.
 
-No products are added on shopping-list page load. There are no transfer-status
-or separate connection GET routes. Reloading the shopping list reads the saved
+If Careme sign-in expires while the shopper is at Kroger, the callback sends them
+through sign-in with `/kroger/callback/restart` as the return destination. The
+Kroger authorization code and state stay out of the Clerk URL. The restart handler
+uses the callback cookie and the signed-in shopper’s saved continuation to find
+the original list. If the cookie has expired or the shopper has no matching
+continuation, it opens `/user`. The shopper starts a new transfer with another
+click. See [Careme session recovery](authentication.md).
+
+No products are added on shopping-list page load. Reloading the shopping list reads the saved
 handoff to choose the form, cart link, or failure label. Reposting consults the
 saved transfer without resubmitting products.
 

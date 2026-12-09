@@ -110,7 +110,7 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil {
 		if errors.Is(err, auth.ErrNoSession) {
-			redirectToSignIn(w, r, http.StatusUnauthorized)
+			auth.SignInRequired(w, r)
 			return
 		}
 		httpx.InternalError(ctx, w, err, "unable to load account", "operation", "dismiss recipe")

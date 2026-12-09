@@ -3,7 +3,9 @@ package kroger
 import (
 	"encoding/base64"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,4 +68,48 @@ func TestCartTransferNativePostRedirectsToCart(t *testing.T) {
 	assert.Equal(t, http.StatusSeeOther, response.Code)
 	assert.Equal(t, "https://www.qfc.com/cart", response.Header().Get("Location"))
 	assert.Empty(t, response.Header().Get("HX-Redirect"))
+}
+
+func TestExpiredCaremeSessionRestartsKrogerOrder(t *testing.T) {
+	a := orderFixture(t, func(*http.Request) (*http.Response, error) {
+		t.Fatal("recovery must not write to the cart")
+		return nil, nil
+	})
+	mux := orderMux(a)
+	cookie := connectOrder(t, mux, orderForm()).Result().Cookies()[0]
+	a.auth = orderNoSession{AuthClient: auth.DefaultMock()}
+	callback := httptest.NewRequest(http.MethodGet, "/kroger/callback?code=retailer-code&state="+cookie.Value, nil)
+	callback.AddCookie(cookie)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, callback)
+	require.Equal(t, http.StatusSeeOther, response.Code)
+	signIn, err := url.Parse(response.Header().Get("Location"))
+	require.NoError(t, err)
+	require.Equal(t, "/sign-in", signIn.Path)
+	returnURL, err := base64.RawURLEncoding.DecodeString(signIn.Query().Get("return_to_b64"))
+	require.NoError(t, err)
+	require.Equal(t, restartOrderPath, string(returnURL))
+
+	a.auth = auth.DefaultMock()
+	for _, tc := range []struct {
+		name   string
+		cookie *http.Cookie
+		want   string
+	}{
+		{"original shopper", cookie, mustOrderRequest(t).ReturnURL},
+		{"expired browser state", nil, "/user"},
+		{"unknown state", &http.Cookie{Name: cookie.Name, Value: strings.Repeat("a", 43)}, "/user"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restart := httptest.NewRequest(http.MethodGet, string(returnURL), nil)
+			if tc.cookie != nil {
+				restart.AddCookie(tc.cookie)
+			}
+			result := httptest.NewRecorder()
+			mux.ServeHTTP(result, restart)
+			require.Equal(t, http.StatusSeeOther, result.Code)
+			require.Equal(t, tc.want, result.Header().Get("Location"))
+			require.Equal(t, -1, result.Result().Cookies()[0].MaxAge)
+		})
+	}
 }

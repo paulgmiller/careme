@@ -503,7 +503,7 @@ func TestHandleStatusRejectsAnonymousUser(t *testing.T) {
 	handler.handleStatus(rr, req)
 
 	require.Equal(t, http.StatusUnauthorized, rr.Code)
-	assert.Contains(t, rr.Header().Get("HX-Redirect"), "/sign-in")
+	assert.Equal(t, "sign-in", rr.Header().Get("Careme-Session"))
 }
 
 func TestHandleGetRendersClerkRefreshData(t *testing.T) {
