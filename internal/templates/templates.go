@@ -164,6 +164,18 @@ func ensure(templates *template.Template, name string) *template.Template {
 	return tmpl
 }
 
+// RecipeBuildAction keeps the restored store day and campaign help on resubmission.
+func RecipeBuildAction(query url.Values) string {
+	args := url.Values{}
+	for _, key := range []string{"date", "help"} {
+		if value := query.Get(key); value != "" {
+			args.Set(key, value)
+		}
+	}
+	target := url.URL{Path: "/recipes", RawQuery: args.Encode()}
+	return target.String()
+}
+
 func signInPath(returnTo string) string {
 	returnTo = strings.TrimSpace(returnTo)
 	if returnTo == "" {

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -480,30 +481,32 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 	return view, err
 }
 
-// Keep the selected store and any submitted chef notes across sign-in.
-func generationReturnTo(r *http.Request, p *generatorParams) string {
-	// A dated build comes from the confirmation form. Its GET renders the same
-	// store, date and instructions as hidden inputs for the next submission.
-	if r.FormValue("date") != "" {
-		return shoppingListArgs(map[string]string{
-			"location":           p.Location.ID,
-			"date":               p.Date.Format(time.DateOnly),
-			queryArgInstructions: p.Instructions,
-			QueryArgHelp:         r.FormValue(QueryArgHelp),
-		})
-	}
-	fallback := &url.URL{Path: "/"}
-	if p.Instructions != "" {
-		fallback = &url.URL{Path: "/locations", RawQuery: url.Values{"zip": {p.Location.ZipCode}}.Encode()}
-	}
-	target := httpx.LocalReferrer(r, fallback)
+// The referring page determines which form to reopen. The submitted build
+// parameters supply its values, including the store day if sign-in takes time.
+func generationReturnTo(p *generatorParams, target url.URL) string {
 	query := target.Query()
+	if !slices.Contains([]string{"/", "/index.html", "/index.htm", "/locations"}, target.Path) {
+		// Campaign links can open /recipes directly, so the shopper may have no
+		// previous store search. Use the submitted store's coordinates to reopen
+		// its Chef notes form after sign-in, even for stores without a ZIP code.
+		coordinates := p.Location.Coordinate()
+		target = url.URL{Path: "/locations"}
+		search := url.Values{
+			"lat": {strconv.FormatFloat(coordinates.Lat, 'f', -1, 64)},
+			"lon": {strconv.FormatFloat(coordinates.Lon, 'f', -1, 64)},
+		}
+		if help := query.Get(QueryArgHelp); help != "" {
+			search.Set(QueryArgHelp, help)
+		}
+		query = search
+	}
 	query.Set("location", p.Location.ID)
-	if p.Instructions == "" {
-		query.Del("chef_notes")
-	} else {
+	query.Set("date", cachekey.StoreDay(p.Date).Format(time.DateOnly))
+	if p.Instructions != "" {
 		query.Set("chef_notes", p.Instructions)
 		target.Fragment = "chef-notes-" + p.Location.ID
+	} else {
+		query.Del("chef_notes")
 	}
 	target.RawQuery = query.Encode()
 	return target.String()
@@ -536,12 +539,8 @@ func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		}
 		if !guest.UseShoppingList(w, r) {
 			slog.InfoContext(ctx, "blocking guest recipe generation", "user_agent", r.UserAgent())
-			redirectToAccountRequired(
-				w,
-				r,
-				auth.AccountRequiredGenerationLimit,
-				generationReturnTo(r, p),
-			)
+			from := httpx.LocalReferrer(r, &url.URL{RawQuery: r.URL.RawQuery})
+			redirectToAccountRequired(w, r, auth.AccountRequiredGenerationLimit, generationReturnTo(p, *from))
 			return
 		}
 		// be careful. Formalize this more?

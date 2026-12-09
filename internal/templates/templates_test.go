@@ -732,6 +732,7 @@ func TestHomeTemplateRendersFavoriteStoreChefNotes(t *testing.T) {
 		User              *utypes.User
 		FavoriteStoreName string
 		ChefNotes         string
+		BuildAction       string
 		Style             seasons.Style
 		ServerSignedIn    bool
 	}{
@@ -791,6 +792,7 @@ func TestHomeTemplateOmitsFavoriteStoreChefNotesWithoutFavoriteStore(t *testing.
 		User              *utypes.User
 		FavoriteStoreName string
 		ChefNotes         string
+		BuildAction       string
 		Style             seasons.Style
 		ServerSignedIn    bool
 	}{

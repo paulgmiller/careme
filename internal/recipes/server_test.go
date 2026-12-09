@@ -776,7 +776,8 @@ func TestHandleGenerate_GuestResetsAllowanceWhenCookieInvalid(t *testing.T) {
 }
 
 func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.T) {
-	t.Parallel()
+	// 8 AM in San Francisco still belongs to the previous shopping day.
+	withNow(t, time.Date(2026, time.December, 9, 16, 0, 0, 0, time.UTC))
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t,
 		withTestCache(cacheStore),
@@ -784,7 +785,7 @@ func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.
 		withTestLocationServer(staticLocationLookup{location: &locations.Location{
 			ID:      "70001001",
 			Name:    "Test Store",
-			ZipCode: "94105",
+			ZipCode: "94105", Lat: new(37.8), Lon: new(-122.4),
 		}}),
 	)
 
@@ -792,12 +793,12 @@ func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.
 	for _, tc := range []struct{ referrer, notes, path, search string }{
 		{"http://example.com/locations?zip=94105", "", "/locations", "zip=94105"},
 		{"http://example.com/locations?zip=94105&location=old&chef_notes=old", "", "/locations", "zip=94105"},
-		{"", "", "/", ""},
+		{"", "", "/locations", "lat=37.8&lon=-122.4"},
 		{"http://example.com/locations?lat=37.8&lon=-122.4&instructions=seasonal", notes, "/locations", "lat=37.8&lon=-122.4&instructions=seasonal"},
 		{"http://example.com/?campaign=abc", notes, "/", "campaign=abc"},
 		{"http://example.com/index.html?campaign=abc", notes, "/index.html", "campaign=abc"},
-		{"", notes, "/locations", "zip=94105"},
-		{"https://other.example/locations?zip=10001", notes, "/locations", "zip=94105"},
+		{"", notes, "/locations", "lat=37.8&lon=-122.4"},
+		{"https://other.example/locations?zip=10001", notes, "/locations", "lat=37.8&lon=-122.4"},
 	} {
 		form := url.Values{"location": {"70001001"}, "instructions": {tc.notes}}
 		req := httptest.NewRequest(http.MethodPost, "/recipes", strings.NewReader(form.Encode()))
@@ -812,6 +813,7 @@ func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.
 		require.NoError(t, err)
 		target := url.URL{Path: tc.path}
 		query.Set("location", "70001001")
+		query.Set("date", "2026-12-08")
 		if tc.notes != "" {
 			query.Set("chef_notes", notes)
 			target.Fragment = "chef-notes-70001001"

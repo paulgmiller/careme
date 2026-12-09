@@ -59,6 +59,7 @@ func (h home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		User              *utypes.User
 		FavoriteStoreName string
 		ChefNotes         string
+		BuildAction       string
 		Style             seasons.Style
 		ServerSignedIn    bool
 	}{
@@ -67,6 +68,7 @@ func (h home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		User:              currentUser,
 		FavoriteStoreName: favoriteStoreName,
 		ChefNotes:         r.URL.Query().Get("chef_notes"),
+		BuildAction:       templates.RecipeBuildAction(r.URL.Query()),
 		Style:             seasons.GetCurrentStyle(),
 		ServerSignedIn:    currentUser != nil,
 	}

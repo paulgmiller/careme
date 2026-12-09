@@ -28,7 +28,7 @@
             <input id="instructions-{{.ID}}" type="checkbox" class="peer/instructions hidden" {{if .OpenChefNotes}}checked{{end}} />
             <div class="flex flex-col {{if .SupportsStaples}}gap-4 sm:flex-row sm:items-center{{else}}gap-2 sm:flex-row sm:items-start{{end}} sm:justify-between">
               {{if .SupportsStaples}}
-              <form method="POST" action="/recipes" class="flex flex-1">
+              <form method="POST" action="{{or .BuildAction "/recipes"}}" class="flex flex-1">
                 <input type="hidden" name="location" value="{{.ID}}" />
                 {{if .Instructions}}<input type="hidden" name="instructions" value="{{.Instructions}}" />{{end}}
                 <button type="submit"
@@ -68,7 +68,7 @@
                   </button>
                 </form>
                 {{end}}
-                <form method="POST" action="/recipes">
+                <form method="POST" action="{{or .BuildAction "/recipes"}}">
                   <input type="hidden" name="location" value="{{.ID}}" />
                   {{if .Instructions}}<input type="hidden" name="instructions" value="{{.Instructions}}" />{{end}}
                   <button type="submit"
@@ -87,7 +87,7 @@
             </div>
             {{if .SupportsStaples}}
             <div class="mt-4 hidden rounded-xl border border-brand-100 bg-brand-50/40 p-4 peer-checked/instructions:block">
-              <form method="POST" action="/recipes" class="flex flex-col gap-3">
+              <form method="POST" action="{{or .BuildAction "/recipes"}}" class="flex flex-col gap-3">
                 <input type="hidden" name="location" value="{{.ID}}" />
                 <textarea id="chef-notes-{{.ID}}" name="instructions" rows="1" aria-label="Recipe instructions" placeholder="Example: No seafood, focus on quick weeknight meals."
                   style="field-sizing: content; min-height: 2.625rem; max-height: 12rem; overflow-y: auto;"

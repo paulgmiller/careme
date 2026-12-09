@@ -109,8 +109,6 @@ func TestDatedConfirmationSurvivesSignIn(t *testing.T) {
 	t.Parallel()
 	location := staticLocationLookup{location: &locations.Location{ID: "70001001", Name: "Test Store", ZipCode: "94105"}}
 	guestServer := newTestServer(t, withTestClerk(noSessionAuth{}), withTestLocationServer(location))
-	signedIn := newTestServer(t, withTestLocationServer(location), withTestGenerator(&captureKickgenerationGenerator{called: make(chan struct{}, 1)}))
-	t.Cleanup(signedIn.Wait)
 	query := url.Values{"location": {"70001001"}, "date": {"2025-03-12"}, "instructions": {"No nuts & extra greens"}, "help": {"Pick dinner"}}
 	source := "/recipes?" + query.Encode()
 	page := httptest.NewRecorder()
@@ -129,24 +127,16 @@ func TestDatedConfirmationSurvivesSignIn(t *testing.T) {
 	require.NoError(t, err)
 	returnTo, err := base64.RawURLEncoding.DecodeString(bridge.Query().Get("return_to_b64"))
 	require.NoError(t, err)
-	require.Equal(t, source, string(returnTo))
-
-	restored := httptest.NewRecorder()
-	signedIn.handleRecipes(restored, httptest.NewRequest(http.MethodGet, string(returnTo), nil))
-	require.Equal(t, http.StatusOK, restored.Code)
-	action, form = generationConfirmationForm(t, restored.Body.String())
-	require.Equal(t, query.Get("date"), form.Get("date"))
-	post = httptest.NewRequest(http.MethodPost, action, strings.NewReader(form.Encode()))
-	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	started := httptest.NewRecorder()
-	signedIn.handleGenerate(started, post)
-	require.Equal(t, http.StatusSeeOther, started.Code)
-	list, err := started.Result().Location()
+	target, err := url.Parse(string(returnTo))
 	require.NoError(t, err)
-	params, err := signedIn.ParamsFromCache(t.Context(), list.Query().Get(queryArgHash))
-	require.NoError(t, err)
-	assert.Equal(t, query.Get("date"), params.Date.Format(time.DateOnly))
-	assert.Equal(t, query.Get("instructions"), params.Instructions)
+	require.Equal(t, "/locations", target.Path)
+	assert.Equal(t, "chef-notes-70001001", target.Fragment)
+	assert.Equal(t, query.Get("location"), target.Query().Get("location"))
+	assert.Equal(t, query.Get("date"), target.Query().Get("date"))
+	assert.Equal(t, query.Get("instructions"), target.Query().Get("chef_notes"))
+	assert.Equal(t, query.Get("help"), target.Query().Get("help"))
+	assert.NotEmpty(t, target.Query().Get("lat"))
+	assert.NotEmpty(t, target.Query().Get("lon"))
 }
 
 func TestExpiredShoppingListReturnsNotFound(t *testing.T) {
