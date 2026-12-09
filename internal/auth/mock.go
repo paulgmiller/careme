@@ -42,7 +42,7 @@ func (c *mockClient) GetUserIDFromRequest(r *http.Request) (string, bool) {
 }
 
 func (c *mockClient) WithAuthHTTP(handler http.Handler) http.Handler {
-	return handler
+	return withRequestUser(c, handler)
 }
 
 func (c *mockClient) logout(w http.ResponseWriter, r *http.Request) {

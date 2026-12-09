@@ -13,6 +13,7 @@ import (
 
 	"careme/internal/config"
 	"careme/internal/httpx"
+	"careme/internal/logsetup"
 	"careme/internal/routing"
 	"careme/internal/seasons"
 	"careme/internal/templates"
@@ -112,8 +113,17 @@ func (c *clerkClient) GetUserIDFromRequest(r *http.Request) (string, bool) {
 	return sessionClaims.Subject, true
 }
 
-// WithAuthHTTP attaches verified Clerk claims when available. An invalid token
-// is local to this request. A concurrent request may already have renewed it.
+func withRequestUser(client AuthClient, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, ok := client.GetUserIDFromRequest(r); ok {
+			r = r.WithContext(logsetup.WithUserID(r.Context(), user))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// WithAuthHTTP wraps handler with Clerk authentication and adds the verified
+// user ID to the request context for logging and tracing.
 func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 	guard := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Careme-Session") == "required" {
@@ -133,7 +143,7 @@ func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 			return ""
 		}),
 		clerkhttp.JWKSClient(c.jwksClient),
-	)(guard)
+	)(withRequestUser(c, guard))
 }
 
 func sessionUnauthorized(w http.ResponseWriter) {

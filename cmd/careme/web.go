@@ -60,10 +60,10 @@ func runServer(cfg *config.Config, addr string) error {
 	}
 
 	rootMux := http.NewServeMux()
-	appRoutes := routing.Wrap(rootMux, func(h http.Handler) http.Handler {
-		return authClient.WithAuthHTTP(appMiddleware(h))
-	})
-	infraRoutes := routing.Wrap(rootMux, baseMiddleware)
+	// Only app routes refresh the session cookie so static assets stay cacheable
+	// and health probes do not extend browser sessions.
+	appRoutes := routing.Wrap(rootMux, updateSessionCookie)
+	infraRoutes := rootMux
 
 	authClient.Register(appRoutes)
 	static.Register(infraRoutes)
@@ -203,9 +203,9 @@ func runServer(cfg *config.Config, addr string) error {
 	home{userStorage, locationStorage, authClient}.register(appRoutes)
 
 	// no logging for readyiness too noisy.
-	rootMux.Handle("/ready", &recoverer{ro})
+	rootMux.Handle("/ready", ro)
 
-	return serve(addr, rootMux, waiters)
+	return serve(addr, rootMiddleware(authClient, rootMux), waiters)
 }
 
 func serve(addr string, handler http.Handler, waiters []waiter) error {
