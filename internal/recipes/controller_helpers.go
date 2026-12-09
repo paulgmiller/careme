@@ -24,12 +24,16 @@ func signInPath(returnTo string) string {
 	return "/sign-in?return_to_b64=" + url.QueryEscape(base64.RawURLEncoding.EncodeToString([]byte(returnTo)))
 }
 
-func redirectToSignIn(w http.ResponseWriter, r *http.Request, status int) {
-	target := signInPath(httpx.RequestPath(r))
-	if httpx.IsHTMX(r) {
-		w.Header().Set("HX-Redirect", target)
-	}
-	http.Error(w, "must be logged in", status)
+func redirectHTMXToSignIn(w http.ResponseWriter, r *http.Request, returnTo string) {
+	logSignInRequired(r)
+	w.Header().Set("HX-Redirect", signInPath(returnTo))
+	http.Error(w, "must be logged in", http.StatusUnauthorized)
+}
+
+func logSignInRequired(r *http.Request) {
+	cookie, err := r.Cookie("__session")
+	slog.InfoContext(r.Context(), "Recipe action requires sign-in", "route", r.Pattern,
+		"htmx", httpx.IsHTMX(r), "session_cookie_present", err == nil && cookie.Value != "")
 }
 
 func redirectToAccountRequired(w http.ResponseWriter, r *http.Request, reason auth.AccountRequiredReason, returnTo string) {
@@ -136,13 +140,7 @@ func redirectToRecipe(w http.ResponseWriter, r *http.Request, hash string) {
 }
 
 func redirectToRecipeRegeneration(w http.ResponseWriter, r *http.Request, hash, jobID string) {
-	u := url.URL{Path: "/recipe/" + url.PathEscape(hash) + "/regen/" + url.PathEscape(jobID)}
-	if httpx.IsHTMX(r) {
-		w.Header().Set("HX-Redirect", u.String())
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	http.Redirect(w, r, u.String(), http.StatusSeeOther)
+	http.Redirect(w, r, "/recipe/"+url.PathEscape(hash)+"/regen/"+url.PathEscape(jobID), http.StatusSeeOther)
 }
 
 func redirectToHashWithConversion(w http.ResponseWriter, r *http.Request, hash string, event templates.ConversionEvent) {

@@ -1203,6 +1203,30 @@ func TestHandleQuestion_RejectsNonHTMXRequest(t *testing.T) {
 	}
 }
 
+func TestHandleRegenerateSingleRecipe_NoSession(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t, withTestClerk(noSessionAuth{}))
+	for _, tc := range []struct {
+		hxRequest string
+		status    int
+		location  string
+	}{
+		{"", http.StatusSeeOther, signInPath("/recipe/hash")},
+		{"true", http.StatusBadRequest, ""},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/recipe/hash/regenerate", nil)
+		req.Header.Set("HX-Request", tc.hxRequest)
+		req.SetPathValue("hash", "hash")
+		rr := httptest.NewRecorder()
+
+		s.handleRegenerateSingleRecipe(rr, req)
+
+		require.Equal(t, tc.status, rr.Code)
+		require.Equal(t, tc.location, rr.Header().Get("Location"))
+		require.Empty(t, rr.Header().Get("HX-Redirect"))
+	}
+}
+
 func TestHandleRegenerateSingleRecipe_ReplacesSavedRecipeWithoutChangingShoppingList(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
@@ -1732,7 +1756,7 @@ func TestHandleQuestion_NoSessionHTMXSetsRedirectHeader(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("expected status %d, got %d", http.StatusUnauthorized, rr.Code)
 	}
-	if got, want := rr.Header().Get("HX-Redirect"), signInPath("/recipe/hash/question"); got != want {
+	if got, want := rr.Header().Get("HX-Redirect"), signInPath("/recipe/hash"); got != want {
 		t.Fatalf("expected HX-Redirect %q, got %q", want, got)
 	}
 }
@@ -2316,22 +2340,59 @@ func TestHandleDismissRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	require.NotContains(t, rr.Body.String(), `/dismiss"`)
 }
 
-func TestHandleDismissRecipe_NoSessionHTMXSetsRedirectHeader(t *testing.T) {
+func TestHandleDismissRecipe_NoSession(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t, withTestCache(cacheStore), withTestClerk(noSessionAuth{}))
 
-	req := httptest.NewRequest(http.MethodPost, "/recipe/hash/dismiss", nil)
-	req.Header.Set("HX-Request", "true")
-	req.SetPathValue("hash", "hash")
+	for _, tc := range []struct {
+		source, listHash string
+		status           int
+		redirect         string
+	}{
+		{"recipe", "list+hash", http.StatusUnauthorized, signInPath("/recipe/hash")},
+		{"", "list+hash", http.StatusUnauthorized, signInPath("/recipes?h=list%2Bhash")},
+		{"", "", http.StatusBadRequest, ""},
+	} {
+		form := url.Values{"source": {tc.source}, "h": {tc.listHash}}
+		req := httptest.NewRequest(http.MethodPost, "/recipe/hash/dismiss", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("HX-Request", "true")
+		req.SetPathValue("hash", "hash")
+		rr := httptest.NewRecorder()
+
+		s.handleDismissRecipe(rr, req)
+
+		require.Equal(t, tc.status, rr.Code)
+		require.Equal(t, tc.redirect, rr.Header().Get("HX-Redirect"))
+	}
+}
+
+func TestHandleFinalize_RejectsNativePost(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/recipes/list/finalize", nil)
+	req.SetPathValue("hash", "list")
 	rr := httptest.NewRecorder()
 
-	s.handleDismissRecipe(rr, req)
+	s.handleFinalize(rr, req)
+
+	require.Equal(t, http.StatusBadRequest, rr.Code)
+	require.Contains(t, rr.Body.String(), "htmx request required")
+}
+
+func TestHandleFinalize_NoSessionReturnsToShoppingListControls(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t, withTestClerk(noSessionAuth{}))
+	req := httptest.NewRequest(http.MethodPost, "/recipes/list+hash/finalize", nil)
+	req.Header.Set("HX-Request", "true")
+	req.SetPathValue("hash", "list+hash")
+	rr := httptest.NewRecorder()
+
+	s.handleFinalize(rr, req)
 
 	require.Equal(t, http.StatusUnauthorized, rr.Code)
-	if got, want := rr.Header().Get("HX-Redirect"), signInPath("/recipe/hash/dismiss"); got != want {
-		t.Fatalf("expected HX-Redirect %q, got %q", want, got)
-	}
+	require.Equal(t, signInPath("/recipes?h=list%2Bhash#shopping-finalize-controls"), rr.Header().Get("HX-Redirect"))
 }
 
 func TestHandleDismissRecipe_UsesRequestHashForSelectionKey(t *testing.T) {

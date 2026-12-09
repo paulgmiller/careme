@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -107,15 +108,6 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
-	if err != nil {
-		if errors.Is(err, auth.ErrNoSession) {
-			redirectToSignIn(w, r, http.StatusUnauthorized)
-			return
-		}
-		httpx.InternalError(ctx, w, err, "unable to load account", "operation", "dismiss recipe")
-		return
-	}
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
@@ -124,6 +116,20 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 	selectionHash := strings.TrimSpace(r.FormValue(queryArgHash))
 	if selectionHash == "" {
 		http.Error(w, "recipe list hash not found", http.StatusBadRequest)
+		return
+	}
+
+	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
+	if err != nil {
+		if errors.Is(err, auth.ErrNoSession) {
+			returnTo := "/recipe/" + url.PathEscape(recipeHash)
+			if !isSingleRecipeAction(r) {
+				returnTo = shoppingListArgs(map[string]string{queryArgHash: selectionHash})
+			}
+			redirectHTMXToSignIn(w, r, returnTo)
+			return
+		}
+		httpx.InternalError(ctx, w, err, "unable to load account", "operation", "dismiss recipe")
 		return
 	}
 	selection, err := s.loadRecipeSelection(ctx, currentUser.ID, selectionHash)

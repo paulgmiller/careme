@@ -122,6 +122,10 @@ func recipesNotSaved(recipes []ai.Recipe, saved []ai.Recipe) []ai.Recipe {
 }
 
 func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
+	if !httpx.IsHTMX(r) {
+		http.Error(w, "htmx request required", http.StatusBadRequest)
+		return
+	}
 	ctx := r.Context()
 	hash := strings.TrimSpace(r.PathValue("hash"))
 	if hash == "" {
@@ -131,7 +135,7 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 
 	userid, ok := s.clerk.GetUserIDFromRequest(r)
 	if !ok {
-		redirectToSignIn(w, r, http.StatusUnauthorized)
+		redirectHTMXToSignIn(w, r, shoppingListArgs(map[string]string{queryArgHash: hash})+"#shopping-finalize-controls")
 		return
 	}
 
