@@ -26,6 +26,9 @@ func signInPath(returnTo string) string {
 
 func redirectToSignIn(w http.ResponseWriter, r *http.Request, returnTo string) {
 	if httpx.IsHTMX(r) {
+		cookie, err := r.Cookie("__session")
+		slog.InfoContext(r.Context(), "HTMX sign-in redirect", "route", r.Pattern,
+			"session_cookie_present", err == nil && cookie.Value != "")
 		w.Header().Set("HX-Redirect", signInPath(returnTo))
 	}
 	http.Error(w, "must be logged in", http.StatusUnauthorized)
