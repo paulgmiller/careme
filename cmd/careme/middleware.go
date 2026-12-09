@@ -24,10 +24,6 @@ const (
 	sessionCookieMaxAge = 30 * 60
 )
 
-type logger struct {
-	http.Handler
-}
-
 type loggingResponseWriter struct {
 	http.ResponseWriter
 	statusCode int
@@ -38,21 +34,13 @@ func (lrw *loggingResponseWriter) WriteHeader(code int) {
 	lrw.ResponseWriter.WriteHeader(code)
 }
 
-func (l *logger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	start := time.Now()
-
-	lrw := &loggingResponseWriter{w, http.StatusOK}
-	l.Handler.ServeHTTP(lrw, r)
-	if r.URL.Path == "/ready" {
-		return
-	}
-
+func logRequest(r *http.Request, status int, duration time.Duration) {
 	log := slog.InfoContext
-	if lrw.statusCode != http.StatusNotFound && isRecipePollRequest(r) {
+	if isRecipePollRequest(r) {
 		log = slog.DebugContext
 	}
 	user, _ := logsetup.UserIDFromContext(r.Context())
-	log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "query", r.URL.Query(), "user", user, "response", lrw.statusCode, "user_agent", r.UserAgent(), "duration", time.Since(start))
+	log(r.Context(), "request", "method", r.Method, "url", r.URL.Path, "query", r.URL.Query(), "user", user, "response", status, "user_agent", r.UserAgent(), "duration", duration)
 }
 
 func isRecipePollRequest(r *http.Request) bool {
@@ -99,7 +87,9 @@ func (t *telemetryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	r = r.WithContext(ctx)
 	lrw := &loggingResponseWriter{w, http.StatusOK}
+	start := time.Now()
 	t.Handler.ServeHTTP(lrw, r)
+	logRequest(r, lrw.statusCode, time.Since(start))
 	if sessionID, ok := logsetup.SessionIDFromContext(ctx); ok {
 		span.SetAttributes(attribute.String("session.id", sessionID))
 	}
@@ -174,6 +164,6 @@ func sessionCookie(r *http.Request, sessionID string) *http.Cookie {
 }
 
 func rootMiddleware(authClient auth.AuthClient, mux http.Handler) http.Handler {
-	observed := newTelemetryHandler(&logger{&recoverer{mux}})
+	observed := newTelemetryHandler(&recoverer{mux})
 	return withSessionID(authClient.WithAuthHTTP(observed))
 }
