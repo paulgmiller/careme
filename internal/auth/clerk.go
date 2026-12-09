@@ -14,6 +14,7 @@ import (
 
 	"careme/internal/config"
 	"careme/internal/httpx"
+	"careme/internal/logsetup"
 	"careme/internal/routing"
 	"careme/internal/seasons"
 	"careme/internal/templates"
@@ -113,7 +114,17 @@ func (c *clerkClient) GetUserIDFromRequest(r *http.Request) (string, bool) {
 	return sessionClaims.Subject, true
 }
 
-// WithClerkHTTP wraps the http.Handler with Clerk's authentication middleware
+func withRequestUser(client AuthClient, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, ok := client.GetUserIDFromRequest(r); ok {
+			r = r.WithContext(logsetup.WithUserID(r.Context(), user))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// WithAuthHTTP wraps handler with Clerk authentication and adds the verified
+// user ID to the request context for logging and tracing.
 func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 	purgeAndRedirect := clerkhttp.AuthorizationFailureHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		slog.Info("authorization failure, purging cookies and redirecting")
@@ -132,14 +143,13 @@ func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 		return ""
 	})
 
-	wrapped := clerkhttp.WithHeaderAuthorization(
+	return clerkhttp.WithHeaderAuthorization(
 		purgeAndRedirect,
+		// Browser requests carry the JWT in the __session cookie.
 		useSessionCookie,
+		// Fetch Clerk's public signing keys through the configured client.
 		clerkhttp.JWKSClient(c.jwksClient),
-	)(handler)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		wrapped.ServeHTTP(w, r)
-	})
+	)(withRequestUser(c, handler))
 }
 
 func (c *clerkClient) logout(w http.ResponseWriter, r *http.Request) {
