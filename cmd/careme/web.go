@@ -27,7 +27,6 @@ import (
 	"careme/internal/recipes/producescore"
 	"careme/internal/recipes/prompts"
 	"careme/internal/recipes/status"
-	"careme/internal/routing"
 	"careme/internal/seasons"
 	"careme/internal/sitemap"
 	"careme/internal/static"
@@ -60,9 +59,7 @@ func runServer(cfg *config.Config, addr string) error {
 	}
 
 	rootMux := http.NewServeMux()
-	appRoutes := routing.Wrap(rootMux, func(h http.Handler) http.Handler {
-		return &sessionCookieHandler{h}
-	})
+	appRoutes := updateSessionCookie(rootMux)
 	infraRoutes := rootMux
 
 	authClient.Register(appRoutes)

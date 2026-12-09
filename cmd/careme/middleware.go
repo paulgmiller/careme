@@ -9,6 +9,7 @@ import (
 	"careme/internal/auth"
 	"careme/internal/httpx"
 	"careme/internal/logsetup"
+	"careme/internal/routing"
 
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
@@ -128,15 +129,16 @@ func (r *recoverer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	r.Handler.ServeHTTP(w, req)
 }
 
-// sessionCookieHandler persists the request session ID on app routes.
-type sessionCookieHandler struct {
-	http.Handler
-}
-
-func (h *sessionCookieHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	sessionID, _ := logsetup.SessionIDFromContext(r.Context())
-	http.SetCookie(w, sessionCookie(r, sessionID))
-	h.Handler.ServeHTTP(w, r)
+// Only app routes refresh the session cookie. This keeps static assets cacheable
+// and prevents health probes from creating or extending browser sessions.
+func updateSessionCookie(mux *http.ServeMux) routing.Registrar {
+	return routing.Wrap(mux, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sessionID, _ := logsetup.SessionIDFromContext(r.Context())
+			http.SetCookie(w, sessionCookie(r, sessionID))
+			next.ServeHTTP(w, r)
+		})
+	})
 }
 
 // withSessionID reuses or creates a session ID in the request context before
