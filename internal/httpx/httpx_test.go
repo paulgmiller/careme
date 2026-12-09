@@ -100,7 +100,7 @@ func TestRequestPath(t *testing.T) {
 	}
 }
 
-func TestLocalReferrerPath(t *testing.T) {
+func TestLocalReferrer(t *testing.T) {
 	tests := []struct {
 		name     string
 		referrer string
@@ -109,6 +109,7 @@ func TestLocalReferrerPath(t *testing.T) {
 	}{
 		{name: "missing", host: "careme.test", want: "/"},
 		{name: "local path", referrer: "/recipes?h=hash", host: "careme.test", want: "/recipes?h=hash"},
+		{name: "network path with another host", referrer: "//example.com/recipes", host: "careme.test", want: "/"},
 		{name: "same host absolute URL", referrer: "https://careme.test/recipes?h=hash", host: "careme.test", want: "/recipes?h=hash"},
 		{name: "other host", referrer: "https://example.com/recipes?h=hash", host: "careme.test", want: "/"},
 		{name: "malformed", referrer: "://bad", host: "careme.test", want: "/"},
@@ -119,7 +120,7 @@ func TestLocalReferrerPath(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, "https://"+tt.host+"/recipes", nil)
 			request.Header.Set("Referer", tt.referrer)
 
-			assert.Equal(t, tt.want, LocalReferrerPath(request))
+			assert.Equal(t, tt.want, LocalReferrer(request, &url.URL{Path: "/"}).String())
 		})
 	}
 }

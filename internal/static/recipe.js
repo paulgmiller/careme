@@ -152,18 +152,8 @@ function initializeIngredients() {
   });
 }
 
-function restoreQuestionDraft() {
-  const field = document.getElementById("question");
-  const url = new URL(window.location.href);
-  if (!field || !url.searchParams.has("question")) return;
-
-  field.value = url.searchParams.get("question");
-  url.searchParams.delete("question");
-  window.history.replaceState(window.history.state, "", url);
-}
 
 document.addEventListener("DOMContentLoaded", () => {
-  restoreQuestionDraft();
   initializeStarRating();
   initializeRecipeSteps();
   initializeIngredients();

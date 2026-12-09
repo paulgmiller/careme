@@ -48,21 +48,18 @@ func RequestPath(r *http.Request) string {
 	return "/"
 }
 
-// LocalReferrerPath returns a local referring path, or "/" when the referrer
-// is missing, malformed, or belongs to another host.
-func LocalReferrerPath(r *http.Request) string {
+// LocalReferrer returns the referring path and query, or fallback for a missing
+// or non-local referrer. The result is suitable for an app-local redirect.
+func LocalReferrer(r *http.Request, fallback *url.URL) *url.URL {
 	if r == nil {
-		return "/"
+		return fallback
 	}
-	referrer, err := url.Parse(strings.TrimSpace(r.Referer()))
-	if err != nil || referrer == nil {
-		return "/"
+	from, err := url.Parse(r.Referer())
+	if err != nil || (from.Host != "" && !strings.EqualFold(from.Host, r.Host)) {
+		return fallback
 	}
-	if referrer.IsAbs() && !strings.EqualFold(referrer.Host, r.Host) {
-		return "/"
+	if !strings.HasPrefix(from.Path, "/") || strings.HasPrefix(from.Path, "//") {
+		return fallback
 	}
-	if referrer.Path == "" || !strings.HasPrefix(referrer.Path, "/") {
-		return "/"
-	}
-	return referrer.RequestURI()
+	return &url.URL{Path: from.Path, RawPath: from.RawPath, RawQuery: from.RawQuery}
 }

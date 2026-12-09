@@ -792,7 +792,8 @@ func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.
 	for _, tc := range []struct{ referrer, notes, path, search string }{
 		{"http://example.com/locations?zip=94105", "", "/locations", "zip=94105"},
 		{"http://example.com/locations?lat=37.8&lon=-122.4&instructions=seasonal", notes, "/locations", "lat=37.8&lon=-122.4&instructions=seasonal"},
-		{"http://example.com/", notes, "/", ""},
+		{"http://example.com/?campaign=abc", notes, "/", "campaign=abc"},
+		{"http://example.com/index.html?campaign=abc", notes, "/index.html", "campaign=abc"},
 		{"", notes, "/locations", "zip=94105"},
 		{"https://other.example/locations?zip=10001", notes, "/locations", "zip=94105"},
 	} {
@@ -1757,24 +1758,30 @@ func TestHandleQuestion_NoSessionHTMXSetsRedirectHeader(t *testing.T) {
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t, withTestCache(cacheStore), withTestClerk(noSessionAuth{}))
 
+	signedIn := newTestServer(t, withTestCache(cacheStore))
+	hash := seedQuestionConversation(t, signedIn, "resp-test")
 	form := url.Values{
 		"response_id": {"resp-test"},
 		"question":    {"Swap tofu & crème?\nWhat about <beans> + rice?"},
 	}
-	req := httptest.NewRequest(http.MethodPost, "/recipe/hash/question", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/recipe/"+hash+"/question", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
-	req.SetPathValue("hash", "hash")
+	req.SetPathValue("hash", hash)
 	rr := httptest.NewRecorder()
 
 	s.handleQuestion(rr, req)
 
-	if rr.Code != http.StatusUnauthorized {
-		t.Fatalf("expected status %d, got %d", http.StatusUnauthorized, rr.Code)
-	}
-	if got, want := rr.Header().Get("HX-Redirect"), signInPath("/recipe/hash?question="+url.QueryEscape(form.Get("question"))+"#question"); got != want {
-		t.Fatalf("expected HX-Redirect %q, got %q", want, got)
-	}
+	require.Equal(t, http.StatusUnauthorized, rr.Code)
+	target := "/recipe/" + hash + "?question=" + url.QueryEscape(form.Get("question")) + "#question"
+	require.Equal(t, signInPath(target), rr.Header().Get("HX-Redirect"))
+
+	page := httptest.NewRecorder()
+	get := httptest.NewRequest(http.MethodGet, strings.TrimSuffix(target, "#question"), nil)
+	get.SetPathValue("hash", hash)
+	signedIn.handleSingle(page, get)
+	require.Equal(t, http.StatusOK, page.Code)
+	assert.Contains(t, page.Body.String(), "Swap tofu &amp; crème?\nWhat about &lt;beans&gt; &#43; rice?</textarea>")
 }
 
 func TestHandleQuestion_PrependsRecipeTitleForModelQuestion(t *testing.T) {

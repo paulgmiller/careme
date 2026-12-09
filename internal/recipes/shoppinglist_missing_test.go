@@ -1,6 +1,7 @@
 package recipes
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -49,29 +50,7 @@ func TestMissingCampaignShoppingListOffersGeneration(t *testing.T) {
 			}
 
 			// Submit the actual rendered form to verify its action and hidden fields.
-			doc, err := html.Parse(strings.NewReader(rr.Body.String()))
-			require.NoError(t, err)
-			form := url.Values{}
-			var action string
-			var walk func(*html.Node)
-			walk = func(n *html.Node) {
-				attrs := map[string]string{}
-				for _, a := range n.Attr {
-					attrs[a.Key] = a.Val
-				}
-				if n.Data == "form" {
-					action = attrs["action"]
-					assert.Equal(t, "POST", attrs["method"])
-				}
-				if n.Data == "input" {
-					form.Set(attrs["name"], attrs["value"])
-				}
-				for child := n.FirstChild; child != nil; child = child.NextSibling {
-					walk(child)
-				}
-			}
-			walk(doc)
-			require.NotEmpty(t, action)
+			action, form := generationConfirmationForm(t, rr.Body.String())
 			post := httptest.NewRequest(http.MethodPost, action, strings.NewReader(form.Encode()))
 			post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			generated := httptest.NewRecorder()
@@ -96,6 +75,78 @@ func TestMissingCampaignShoppingListOffersGeneration(t *testing.T) {
 			}
 		})
 	}
+}
+
+func generationConfirmationForm(t *testing.T, body string) (string, url.Values) {
+	t.Helper()
+	doc, err := html.Parse(strings.NewReader(body))
+	require.NoError(t, err)
+	form := url.Values{}
+	var action string
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		attrs := map[string]string{}
+		for _, a := range n.Attr {
+			attrs[a.Key] = a.Val
+		}
+		if n.Data == "form" {
+			action = attrs["action"]
+			assert.Equal(t, "POST", attrs["method"])
+		}
+		if n.Data == "input" {
+			form.Set(attrs["name"], attrs["value"])
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(doc)
+	require.NotEmpty(t, action)
+	return action, form
+}
+
+func TestDatedConfirmationSurvivesSignIn(t *testing.T) {
+	t.Parallel()
+	location := staticLocationLookup{location: &locations.Location{ID: "70001001", Name: "Test Store", ZipCode: "94105"}}
+	guestServer := newTestServer(t, withTestClerk(noSessionAuth{}), withTestLocationServer(location))
+	signedIn := newTestServer(t, withTestLocationServer(location), withTestGenerator(&captureKickgenerationGenerator{called: make(chan struct{}, 1)}))
+	t.Cleanup(signedIn.Wait)
+	query := url.Values{"location": {"70001001"}, "date": {"2025-03-12"}, "instructions": {"No nuts & extra greens"}, "help": {"Pick dinner"}}
+	source := "/recipes?" + query.Encode()
+	page := httptest.NewRecorder()
+	guestServer.handleRecipes(page, httptest.NewRequest(http.MethodGet, source, nil))
+	require.Equal(t, http.StatusOK, page.Code)
+	action, form := generationConfirmationForm(t, page.Body.String())
+
+	post := httptest.NewRequest(http.MethodPost, action, strings.NewReader(form.Encode()))
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	post.Header.Set("Referer", "http://example.com"+source)
+	post.AddCookie(&http.Cookie{Name: guest.ShoppingListCookieName, Value: "2"})
+	denied := httptest.NewRecorder()
+	guestServer.handleGenerate(denied, post)
+	require.Equal(t, http.StatusSeeOther, denied.Code)
+	bridge, err := denied.Result().Location()
+	require.NoError(t, err)
+	returnTo, err := base64.RawURLEncoding.DecodeString(bridge.Query().Get("return_to_b64"))
+	require.NoError(t, err)
+	require.Equal(t, source, string(returnTo))
+
+	restored := httptest.NewRecorder()
+	signedIn.handleRecipes(restored, httptest.NewRequest(http.MethodGet, string(returnTo), nil))
+	require.Equal(t, http.StatusOK, restored.Code)
+	action, form = generationConfirmationForm(t, restored.Body.String())
+	require.Equal(t, query.Get("date"), form.Get("date"))
+	post = httptest.NewRequest(http.MethodPost, action, strings.NewReader(form.Encode()))
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	started := httptest.NewRecorder()
+	signedIn.handleGenerate(started, post)
+	require.Equal(t, http.StatusSeeOther, started.Code)
+	list, err := started.Result().Location()
+	require.NoError(t, err)
+	params, err := signedIn.ParamsFromCache(t.Context(), list.Query().Get(queryArgHash))
+	require.NoError(t, err)
+	assert.Equal(t, query.Get("date"), params.Date.Format(time.DateOnly))
+	assert.Equal(t, query.Get("instructions"), params.Instructions)
 }
 
 func TestExpiredShoppingListReturnsNotFound(t *testing.T) {

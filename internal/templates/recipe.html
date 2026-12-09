@@ -135,11 +135,12 @@
             <form method="POST"
                   action="/recipe/{{.RecipeHash}}/question"
                   hx-post="/recipe/{{.RecipeHash}}/question"
+                  {{if .QuestionDraft}}hx-replace-url="/recipe/{{.RecipeHash}}#question" hx-disinherit="hx-replace-url"{{end}}
                   hx-target="#question-thread"
                   hx-swap="outerHTML"
                   hx-disabled-elt="#question,#ask-question-submit"
                   hx-on::before-request="document.getElementById('ask-question-submit').textContent='Asking...'; document.getElementById('question-error').classList.add('hidden');"
-                  hx-on::after-request="document.getElementById('ask-question-submit').textContent='Ask'; if(event.detail.successful){ this.reset(); }"
+                  hx-on::after-request="document.getElementById('ask-question-submit').textContent='Ask'; if(event.detail.successful && event.detail.elt === this){ this.elements.question.value = ''; }"
                   hx-on::response-error="document.getElementById('question-error').classList.remove('hidden');"
                   class="flex flex-col gap-3 sm:flex-row sm:items-center">
               <label for="question" class="text-sm font-medium text-gray-700 sm:w-40">Ask Careme</label>
@@ -148,7 +149,8 @@
                      name="question"
                      placeholder="e.g. Can I swap the protein?"
                      style="field-sizing: content; min-height: 2.625rem; max-height: 12rem; overflow-y: auto;"
-                     class="w-full flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400"></textarea>
+                     class="w-full flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400">
+{{.QuestionDraft}}</textarea>
               <input type="hidden" name="recipe_title" value="{{.Recipe.Title}}" />
               <input id="question-response-id" type="hidden" name="response_id" value="{{.ResponseID}}" />
               <input id="question-prompt-cache-key" type="hidden" name="prompt_cache_key" value="{{.PromptCacheKey}}" />

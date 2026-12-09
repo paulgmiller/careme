@@ -482,20 +482,22 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 
 // Restore a submitted note in the store form that can submit it again.
 func generationReturnTo(r *http.Request, p *generatorParams) string {
+	// A dated build comes from the confirmation form. Its GET renders the same
+	// store, date and instructions as hidden inputs for the next submission.
+	if r.FormValue("date") != "" {
+		return shoppingListArgs(map[string]string{
+			"location":           p.Location.ID,
+			"date":               p.Date.Format(time.DateOnly),
+			queryArgInstructions: p.Instructions,
+			QueryArgHelp:         r.FormValue(QueryArgHelp),
+		})
+	}
 	if p.Instructions == "" {
-		return httpx.LocalReferrerPath(r)
+		return httpx.LocalReferrer(r, &url.URL{Path: "/"}).String()
 	}
-	target := url.URL{Path: "/locations"}
-	query := url.Values{"zip": {p.Location.ZipCode}}
-	if from, err := url.Parse(r.Referer()); err == nil && from.Host == r.Host {
-		switch from.Path {
-		case "/locations":
-			query = from.Query()
-		case "/", "/index.htm", "/index.html":
-			target.Path = "/"
-			query = url.Values{}
-		}
-	}
+
+	target := httpx.LocalReferrer(r, &url.URL{Path: "/locations", RawQuery: url.Values{"zip": {p.Location.ZipCode}}.Encode()})
+	query := target.Query()
 	query.Set("location", p.Location.ID)
 	query.Set("chef_notes", p.Instructions)
 	target.RawQuery = query.Encode()

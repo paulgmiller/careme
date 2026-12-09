@@ -130,6 +130,7 @@ func (s *server) handleSingle(w http.ResponseWriter, r *http.Request) {
 				Name: "Unknown Location",
 			}, time.Now())
 			writeRecipePage(ctx, w, recipeViewInput{
+				questionDraft:      r.URL.Query().Get("question"),
 				params:             p,
 				recipe:             *recipe,
 				saved:              false,
@@ -167,6 +168,7 @@ func (s *server) handleSingle(w http.ResponseWriter, r *http.Request) {
 
 	slog.InfoContext(ctx, "serving recipe by hash", "hash", hash, "signedIn", signedIn)
 	writeRecipePage(ctx, w, recipeViewInput{
+		questionDraft:      r.URL.Query().Get("question"),
 		params:             p,
 		recipe:             *recipe,
 		saved:              saved,
