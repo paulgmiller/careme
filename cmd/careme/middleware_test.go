@@ -13,6 +13,7 @@ import (
 	"careme/internal/config"
 	"careme/internal/httpx"
 	"careme/internal/logsetup"
+	"careme/internal/routing"
 
 	"github.com/clerk/clerk-sdk-go/v2"
 	"github.com/stretchr/testify/require"
@@ -107,7 +108,7 @@ func TestTelemetryHandlerRecordsRecoveredPanicAs500(t *testing.T) {
 func TestUpdateSessionCookieIssuesCookieWhenMissing(t *testing.T) {
 	var gotSessionID string
 	mux := http.NewServeMux()
-	updateSessionCookie(mux).HandleFunc("/about", func(w http.ResponseWriter, r *http.Request) {
+	routing.Wrap(mux, updateSessionCookie).HandleFunc("/about", func(w http.ResponseWriter, r *http.Request) {
 		var ok bool
 		gotSessionID, ok = logsetup.SessionIDFromContext(r.Context())
 		if !ok {
@@ -151,7 +152,7 @@ func TestUpdateSessionCookieReusesValidCookie(t *testing.T) {
 	const sessionID = "8d31449a-1f55-4e8b-8812-9d9a3c0f45d7"
 	var gotSessionID string
 	mux := http.NewServeMux()
-	updateSessionCookie(mux).HandleFunc("/about", func(w http.ResponseWriter, r *http.Request) {
+	routing.Wrap(mux, updateSessionCookie).HandleFunc("/about", func(w http.ResponseWriter, r *http.Request) {
 		gotSessionID, _ = logsetup.SessionIDFromContext(r.Context())
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -175,7 +176,7 @@ func TestUpdateSessionCookieReusesValidCookie(t *testing.T) {
 
 func TestUpdateSessionCookieReplacesInvalidCookie(t *testing.T) {
 	mux := http.NewServeMux()
-	updateSessionCookie(mux).HandleFunc("/about", func(w http.ResponseWriter, _ *http.Request) {
+	routing.Wrap(mux, updateSessionCookie).HandleFunc("/about", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
@@ -196,7 +197,7 @@ func TestWithMiddlewareProvidesTraceAndSessionContext(t *testing.T) {
 	var sessionID string
 	var traceID string
 	mux := http.NewServeMux()
-	updateSessionCookie(mux).HandleFunc("/about", func(w http.ResponseWriter, r *http.Request) {
+	routing.Wrap(mux, updateSessionCookie).HandleFunc("/about", func(w http.ResponseWriter, r *http.Request) {
 		sessionID, _ = logsetup.SessionIDFromContext(r.Context())
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
@@ -232,7 +233,7 @@ func TestWithMiddlewarePreservesIncomingTraceContext(t *testing.T) {
 
 	var traceID string
 	mux := http.NewServeMux()
-	updateSessionCookie(mux).HandleFunc("/about", func(w http.ResponseWriter, r *http.Request) {
+	routing.Wrap(mux, updateSessionCookie).HandleFunc("/about", func(w http.ResponseWriter, r *http.Request) {
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -276,7 +277,7 @@ func TestRouteScopedMiddlewareSkipsSessionCookieForStaticRoutes(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	rootMux.Handle("/static/", infraMux)
-	updateSessionCookie(rootMux).Handle("/", appMux)
+	routing.Wrap(rootMux, updateSessionCookie).Handle("/", appMux)
 
 	staticReq := httptest.NewRequest(http.MethodGet, "http://careme.cooking/static/app.js", nil)
 	staticRec := httptest.NewRecorder()

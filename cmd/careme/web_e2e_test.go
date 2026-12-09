@@ -33,6 +33,7 @@ import (
 	"careme/internal/recipes"
 	"careme/internal/recipes/critique"
 	"careme/internal/recipes/status"
+	"careme/internal/routing"
 	"careme/internal/static"
 	"careme/internal/templates"
 	"careme/internal/users"
@@ -464,7 +465,7 @@ func newTestWebMux(t *testing.T, cfg *config.Config, cacheStore cache.ListCache,
 	}
 
 	rootMux := http.NewServeMux()
-	appRoutes := updateSessionCookie(rootMux)
+	appRoutes := routing.Wrap(rootMux, updateSessionCookie)
 	infraRoutes := rootMux
 	static.Register(infraRoutes)
 	locationServer := locations.NewServer(locationStorage, centroids, userStorage, fakeProduceScorer{})

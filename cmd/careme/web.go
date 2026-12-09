@@ -27,6 +27,7 @@ import (
 	"careme/internal/recipes/producescore"
 	"careme/internal/recipes/prompts"
 	"careme/internal/recipes/status"
+	"careme/internal/routing"
 	"careme/internal/seasons"
 	"careme/internal/sitemap"
 	"careme/internal/static"
@@ -59,7 +60,9 @@ func runServer(cfg *config.Config, addr string) error {
 	}
 
 	rootMux := http.NewServeMux()
-	appRoutes := updateSessionCookie(rootMux)
+	// Only app routes refresh the session cookie so static assets stay cacheable
+	// and health probes do not extend browser sessions.
+	appRoutes := routing.Wrap(rootMux, updateSessionCookie)
 	infraRoutes := rootMux
 
 	authClient.Register(appRoutes)
