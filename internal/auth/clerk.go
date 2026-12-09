@@ -133,8 +133,12 @@ func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 	})
 
 	return clerkhttp.WithHeaderAuthorization(
-		// Let the route handle an unverified request as signed out. A late
-		// verification failure could otherwise erase a freshly renewed cookie.
+		// Leave cookies alone: a late response could erase a token Clerk just renewed.
+		// TODO: Decide whether verification failures should fall through as guests
+		// or use Clerk's default 401. Fallthrough lets an order POST reach its
+		// sign-in redirect, but an HTMX poll can replace signed-in controls with
+		// guest controls. A 401 keeps the poll from swapping the view; full-page
+		// requests and order submissions would need a way to recover.
 		clerkhttp.AuthorizationFailureHandler(handler),
 		// Browser requests carry the JWT in the __session cookie.
 		useSessionCookie,
