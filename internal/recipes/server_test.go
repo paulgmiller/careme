@@ -2344,6 +2344,19 @@ func TestHandleDismissRecipe_NoSession(t *testing.T) {
 	}
 }
 
+func TestHandleFinalize_RejectsNativePost(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/recipes/list/finalize", nil)
+	req.SetPathValue("hash", "list")
+	rr := httptest.NewRecorder()
+
+	s.handleFinalize(rr, req)
+
+	require.Equal(t, http.StatusBadRequest, rr.Code)
+	require.Contains(t, rr.Body.String(), "htmx request required")
+}
+
 func TestHandleFinalize_NoSessionReturnsToShoppingListControls(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t, withTestClerk(noSessionAuth{}))
