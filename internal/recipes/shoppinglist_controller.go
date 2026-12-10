@@ -474,6 +474,10 @@ func generationReturnTo(r *http.Request, p *generatorParams) string {
 	// The referrer identifies the page, but the submitted store and latest
 	// Chef notes are in the POST body. Carry them into the return GET.
 	query := target.Query()
+	// A shopper can choose a different store from a campaign's locations page.
+	if store := query.Get("location"); store != "" && store != p.Location.ID {
+		query.Del(QueryArgHelp)
+	}
 	query.Set("location", p.Location.ID)
 	if p.Instructions != "" {
 		query.Set("chef_notes", p.Instructions)

@@ -183,6 +183,7 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 		Location
 		SupportsStaples bool
 		Instructions    string
+		Help            string
 		OpenChefNotes   bool
 		ProduceScore    *int
 	}
@@ -201,9 +202,13 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 			SupportsStaples: supportsStaples,
 			Instructions:    sharedInstructions,
 		}
-		if loc.ID == selectedStore && draft != "" {
-			row.Instructions = draft
-			row.OpenChefNotes = true
+		if loc.ID == selectedStore {
+			// A store campaign’s welcome message names the advertised store.
+			row.Help = query.Get("help")
+			if draft != "" {
+				row.Instructions = draft
+				row.OpenChefNotes = true
+			}
 		}
 		// only do the first 10 rest is a waste.
 		if l.produceScores != nil && supportsStaples && scored < 10 {

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"html"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -62,4 +64,34 @@ func TestCampaignLandingAndInstructions(t *testing.T) {
 	resp := mustGet(t, client, srv.URL+"/c/missing")
 	defer func() { require.NoError(t, resp.Body.Close()) }()
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+}
+
+func TestStoreCampaignHelpThroughGeneration(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := newTestClient(t)
+	const advertisedStore = "70500010"
+	const help = "Dinner at Big Willys? Pick recipes & save 10% + build your list."
+	query := url.Values{"zip": {"90005"}, "location": {advertisedStore}, "help": {help}, "utm_source": {"email"}}
+	body := mustGetBody(t, client, srv.URL+"/locations?"+query.Encode())
+
+	forms := regexp.MustCompile(`(?s)<form method="POST" action="(/recipes[^"]*)"[^>]*>(.*?)</form>`).FindAllStringSubmatch(body, -1)
+	var actions []string
+	for _, form := range forms {
+		action := html.UnescapeString(form[1])
+		if extractLocationID(t, form[2]) == advertisedStore {
+			dest, err := url.Parse(action)
+			require.NoError(t, err)
+			require.Equal(t, url.Values{"help": {help}}, dest.Query())
+			actions = append(actions, action)
+		} else {
+			assert.Equal(t, "/recipes", action)
+		}
+	}
+	require.Len(t, actions, 3, "the store name, Recipes button, and Chef notes all submit generation")
+
+	list := mustStartRecipeGeneration(t, client, srv.URL+actions[0], url.Values{"location": {advertisedStore}})
+	_, shoppingList := followUntilRecipes(t, client, list, true)
+	assert.Contains(t, shoppingList, "Welcome to Careme")
+	assert.Contains(t, html.UnescapeString(shoppingList), help)
 }

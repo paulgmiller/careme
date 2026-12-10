@@ -667,8 +667,8 @@ func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.
 	const notes = "Skip peanuts & sesame.\nUse <basil> + crème."
 	for _, tc := range []struct{ referrer, notes, path, search string }{
 		{"http://example.com/locations?zip=94107", "", "/locations", "zip=94107"},
-		{"http://example.com/locations?zip=94105&location=old&chef_notes=old", "", "/locations", "zip=94105"},
-		{"http://example.com/locations?zip=94105&location=70001001&chef_notes=no+peanuts", "", "/locations", "zip=94105"},
+		{"http://example.com/locations?zip=94105&location=old&help=old+store&chef_notes=old", "", "/locations", "zip=94105"},
+		{"http://example.com/locations?zip=94105&location=70001001&help=welcome&chef_notes=no+peanuts", "", "/locations", "zip=94105&help=welcome"},
 		{"http://example.com/locations?lat=37.8&lon=-122.4&instructions=seasonal", notes, "/locations", "lat=37.8&lon=-122.4&instructions=seasonal"},
 		{"http://example.com/?campaign=abc", notes, "/", "campaign=abc"},
 		{"http://example.com/index.html?campaign=abc", notes, "/index.html", "campaign=abc"},
