@@ -697,13 +697,14 @@ func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.
 	}
 }
 
-func TestGenerationReturnToExistingListForTodaysIngredients(t *testing.T) {
+func TestGenerationReturnToLocalReferrerWithoutChefNotesForm(t *testing.T) {
 	t.Parallel()
-	source := "/recipes?h=existing&help=welcome"
-	from, err := url.Parse(source)
-	require.NoError(t, err)
 	p := DefaultParams(&locations.Location{ID: "70001001"}, time.Now())
-	assert.Equal(t, source, generationReturnTo(p, *from))
+	for _, source := range []string{"/recipes?h=existing&help=welcome", "/c/budget?utm_source=email"} {
+		req := httptest.NewRequest(http.MethodPost, "/recipes", nil)
+		req.Header.Set("Referer", "http://example.com"+source)
+		assert.Equal(t, source, generationReturnTo(req, p))
+	}
 }
 
 func TestHandleGenerate_GuestRedirectsToCachedHashWhenCacheHits(t *testing.T) {

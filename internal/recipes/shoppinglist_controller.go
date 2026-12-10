@@ -462,17 +462,17 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 	return view, err
 }
 
-func generationReturnTo(p *generatorParams, target url.URL) string {
+func generationReturnTo(r *http.Request, p *generatorParams) string {
+	target := httpx.LocalReferrer(r, &url.URL{})
 	query := target.Query()
-	// "Use today's ingredients" posts from an existing list. Its hash is all
-	// the shopper needs to return there and retry after sign-in.
-	if target.Path == "/recipes" && query.Get(queryArgHash) != "" {
-		return target.String()
-	}
-	if !slices.Contains([]string{"/", "/index.html", "/index.htm", "/locations"}, target.Path) {
-		target = url.URL{Path: "/locations"}
-		query = url.Values{}
+	switch target.Path {
+	case "":
+		target.Path = "/locations"
 		locations.SetStoreCoordinates(query, p.Location)
+	case "/", "/index.html", "/index.htm", "/locations":
+		// Chef notes are posted in the form body. Reopen the draft on this page.
+	default:
+		return target.String()
 	}
 	query.Set("location", p.Location.ID)
 	if p.Instructions != "" {
@@ -512,8 +512,7 @@ func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		}
 		if !guest.UseShoppingList(w, r) {
 			slog.InfoContext(ctx, "blocking guest recipe generation", "user_agent", r.UserAgent())
-			from := httpx.LocalReferrer(r, &url.URL{})
-			redirectToAccountRequired(w, r, auth.AccountRequiredGenerationLimit, generationReturnTo(p, *from))
+			redirectToAccountRequired(w, r, auth.AccountRequiredGenerationLimit, generationReturnTo(r, p))
 			return
 		}
 		// be careful. Formalize this more?
