@@ -109,7 +109,6 @@ test('plan meals, shop for a saved recipe, and cook it', async ({ page, context,
 
   await test.step('Replan with new preferences and keep the saved recipe', async () => {
     await page.getByLabel('Account menu').click();
-    await page.getByRole('link', { name: 'View profile' }).click();
     await page.getByRole('link', { name: 'Customize' }).click();
     await page.getByLabel('Cooking preferences').fill('No shellfish');
     await page.getByRole('button', { name: 'Save Preferences' }).click();

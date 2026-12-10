@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"html/template"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"careme/internal/cache"
+	"careme/internal/httpx"
 	"careme/internal/recipes/feedback"
 
 	utypes "careme/internal/users/types"
@@ -87,8 +87,7 @@ func AdminUsersPage(storage *Storage) http.Handler {
 
 		list, err := storage.List(r.Context())
 		if err != nil {
-			slog.ErrorContext(r.Context(), "failed to list users for admin page", "error", err)
-			http.Error(w, "unable to load users", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "unable to load users", "step", "list users for admin page")
 			return
 		}
 		filtered := filterAdminUsers(list)
@@ -131,8 +130,7 @@ func AdminUsersPage(storage *Storage) http.Handler {
 		if err := adminUsersPageTmpl.Execute(w, struct {
 			Users []adminUserView
 		}{Users: views}); err != nil {
-			slog.ErrorContext(r.Context(), "failed to render admin users page", "error", err)
-			http.Error(w, "unable to render users", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "unable to render users", "step", "render admin users page")
 			return
 		}
 	})
@@ -192,8 +190,7 @@ func AdminUserDetailPage(storage *Storage) http.Handler {
 				http.NotFound(w, r)
 				return
 			}
-			slog.ErrorContext(r.Context(), "failed to load user for admin detail page", "user_id", id, "error", err)
-			http.Error(w, "unable to load user", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "unable to load user", "step", "load user for admin detail page", "user_id", id)
 			return
 		}
 
@@ -210,8 +207,7 @@ func AdminUserDetailPage(storage *Storage) http.Handler {
 			ID: user.ID, Emails: user.Email, FavoriteStore: user.FavoriteStore,
 			Directive: user.Directive, Saved: user.LastRecipes, Dismissed: user.DismissedRecipes,
 		}); err != nil {
-			slog.ErrorContext(r.Context(), "failed to render admin user detail page", "user_id", id, "error", err)
-			http.Error(w, "unable to render user", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "unable to render user", "step", "render admin user detail page", "user_id", id)
 		}
 	})
 }

@@ -9,7 +9,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -242,27 +241,18 @@ func TestRejectedSessionReachesOrderSignIn(t *testing.T) {
 	handler.auth = authClient
 	mux := http.NewServeMux()
 	handler.Register(routing.Wrap(mux, authClient.WithAuthHTTP))
-	mux.HandleFunc("GET /sign-in", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	server := httptest.NewTLSServer(mux)
-	t.Cleanup(server.Close)
-
-	client := server.Client()
-	client.Jar, err = cookiejar.New(nil)
-	require.NoError(t, err)
-	origin, err := url.Parse(server.URL)
-	require.NoError(t, err)
+	input := orderInput()
+	req := httptest.NewRequest(http.MethodPost, orderTransferURL, strings.NewReader(orderForm(t, input, "list-hash").Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	// A decodable JWT without a key ID triggers Clerk's verification failure locally.
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256"}`))
-	client.Jar.SetCookies(origin, []*http.Cookie{{Name: "__session", Value: header + ".e30.AA", Path: "/", Secure: true}})
+	req.AddCookie(&http.Cookie{Name: "__session", Value: header + ".e30.AA"})
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, req)
 
-	input := orderInput()
-	resp, err := client.PostForm(server.URL+orderTransferURL, orderForm(t, input, "list-hash"))
-	require.NoError(t, err)
-	defer func() { _ = resp.Body.Close() }()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, "/sign-in", resp.Request.URL.Path)
-	assert.Equal(t, base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)), resp.Request.URL.Query().Get("return_to_b64"))
-	assert.Empty(t, client.Jar.Cookies(origin))
+	require.Equal(t, http.StatusSeeOther, response.Code)
+	assert.Equal(t, "/sign-in?return_to_b64="+base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)), response.Header().Get("Location"))
+	assert.Empty(t, response.Header().Values("Set-Cookie"))
 }
 
 func TestSignInAndCrossOrigin(t *testing.T) {

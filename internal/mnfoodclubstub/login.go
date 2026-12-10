@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"careme/internal/httpx"
+
 	ordertypes "careme/internal/orders/types"
 )
 
@@ -46,8 +48,7 @@ func (s *server) handoffRecord(w http.ResponseWriter, r *http.Request) (record, 
 		return record{}, false
 	}
 	if err != nil {
-		slog.ErrorContext(r.Context(), "load stub handoff", "error", err)
-		http.Error(w, "Unable to load your test transfer.", 500)
+		httpx.InternalError(r.Context(), w, err, "Unable to load your test transfer.", "step", "load stub handoff")
 		return record{}, false
 	}
 	return rec, true
@@ -56,8 +57,7 @@ func (s *server) handoffRecord(w http.ResponseWriter, r *http.Request) (record, 
 func (s *server) applyHandoff(w http.ResponseWriter, r *http.Request, rec record, name string) (response, bool) {
 	applied, err := s.store.apply(r.Context(), rec.Response.TransferID, s.appliedResponse(rec.Response.TransferID, name, rec.Request))
 	if err != nil {
-		slog.ErrorContext(r.Context(), "apply stub handoff", "error", err)
-		http.Error(w, "Unable to apply your test transfer.", 500)
+		httpx.InternalError(r.Context(), w, err, "Unable to apply your test transfer.", "step", "apply stub handoff")
 		return response{}, false
 	}
 	return applied.Response, true

@@ -11,7 +11,9 @@ import (
 	"testing"
 
 	"careme/internal/auth"
+	"careme/internal/cache"
 	"careme/internal/config"
+	"careme/internal/recipes"
 	"careme/internal/templates"
 	utypes "careme/internal/users/types"
 
@@ -51,8 +53,7 @@ func TestLandingRoutes(t *testing.T) {
 		{"existing redirect", http.MethodGet, "/c/issaquah", auth.ErrNoSession, http.StatusFound},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			mux := http.NewServeMux()
-			Register(mux, landingUserStub{err: tt.userErr}, auth.DefaultMock())
+			mux := campaignTestMux(landingUserStub{err: tt.userErr}, recipes.IO(cache.NewInMemoryCache()))
 			response := httptest.NewRecorder()
 			mux.ServeHTTP(response, httptest.NewRequest(tt.method, tt.path, nil))
 			require.Equal(t, tt.status, response.Code)
@@ -94,8 +95,7 @@ func TestLandingWithLocationQueryStillRenders(t *testing.T) {
 	for _, slug := range []string{"fancy", "thanksgiving"} {
 		for _, query := range []string{"zip=98101&guests=8", "lat=47.6&lon=-122.3&guests=0"} {
 			t.Run(slug+"/"+query, func(t *testing.T) {
-				mux := http.NewServeMux()
-				Register(mux, landingUserStub{err: auth.ErrNoSession}, auth.DefaultMock())
+				mux := campaignTestMux(landingUserStub{err: auth.ErrNoSession}, recipes.IO(cache.NewInMemoryCache()))
 				response := httptest.NewRecorder()
 				mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/c/"+slug+"?"+query, nil))
 				require.Equal(t, http.StatusOK, response.Code)
@@ -111,8 +111,7 @@ func TestGuestCountSubmission(t *testing.T) {
 		for _, location := range []string{"zip=98101", "lat=47.6&lon=-122.3"} {
 			for _, guests := range []string{"1", "8", "100", "", "0", "-1", "101", "2.5", "lots"} {
 				t.Run(slug+"/"+location+"/"+guests, func(t *testing.T) {
-					mux := http.NewServeMux()
-					Register(mux, landingUserStub{err: auth.ErrNoSession}, auth.DefaultMock())
+					mux := campaignTestMux(landingUserStub{err: auth.ErrNoSession}, recipes.IO(cache.NewInMemoryCache()))
 					response := httptest.NewRecorder()
 					mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/c/"+slug+"/plan?"+location+"&guests="+guests+"&instructions=override&utm_source=facebook", nil))
 					if guests != "1" && guests != "8" && guests != "100" {
@@ -146,8 +145,7 @@ func TestPlanWithoutGuestCount(t *testing.T) {
 		}
 		for _, location := range []string{"zip=98101", "lat=47.6&lon=-122.3"} {
 			t.Run(slug+"/"+location, func(t *testing.T) {
-				mux := http.NewServeMux()
-				Register(mux, landingUserStub{err: auth.ErrNoSession}, auth.DefaultMock())
+				mux := campaignTestMux(landingUserStub{err: auth.ErrNoSession}, recipes.IO(cache.NewInMemoryCache()))
 				response := httptest.NewRecorder()
 				mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/c/"+slug+"/plan?"+location+"&instructions=override&utm_source=facebook", nil))
 				require.Equal(t, http.StatusFound, response.Code)

@@ -371,3 +371,11 @@ survive restarts independently of Careme's `mnfoodclub_order_transfers/` cache.
   unfiltered.
 
 Shopping rows retain ingredient names and selected variant IDs under the existing `shopping_quantities/v7/` prefix. Older snapshots retain their saved names; any former `CatalogName` fields are ignored when decoding. Instacart uses selected Kroger variant IDs as UPCs when creating new links. Existing links remain reusable under `instacart_order_transfers/`; no cache invalidation occurs.
+
+### Box of Good preview
+
+The `boxofgood_demo` location uses the existing ingredient and recipe cache
+layouts and the store-local shopping day with the 9 AM boundary. The signature
+is `boxofgood-live-v1`. On a staples cache miss, the provider reads the public
+grocery catalog and the dated Family Fruit, Veg & Salad menu together. The
+Stanwood pickup reference uses the existing location cache layout.

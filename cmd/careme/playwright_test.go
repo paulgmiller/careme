@@ -21,6 +21,7 @@ import (
 	"careme/internal/farmersmarket"
 	"careme/internal/httpx"
 	"careme/internal/locations"
+	"careme/internal/logsetup"
 	"careme/internal/providerregistry"
 	"careme/internal/recipes"
 	"careme/internal/recipes/critique"
@@ -70,6 +71,15 @@ func (a shoppingSessionAuth) GetUserIDFromRequest(r *http.Request) (string, bool
 		}
 	}
 	return a.AuthClient.GetUserIDFromRequest(r)
+}
+
+func (a shoppingSessionAuth) WithAuthHTTP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, ok := a.GetUserIDFromRequest(r); ok {
+			r = r.WithContext(logsetup.WithUserID(r.Context(), user))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func newShoppingPollServer(t *testing.T, name string) (*httptest.Server, string) {
@@ -197,10 +207,8 @@ func newPlaywrightHandler(t *testing.T, cfg *config.Config, cacheStore cache.Lis
 	}
 
 	rootMux := http.NewServeMux()
-	appRoutes := routing.Wrap(rootMux, func(h http.Handler) http.Handler {
-		return mockAuth.WithAuthHTTP(appMiddleware(h))
-	})
-	infraRoutes := routing.Wrap(rootMux, baseMiddleware)
+	appRoutes := routing.Wrap(rootMux, updateSessionCookie)
+	infraRoutes := rootMux
 	static.Register(infraRoutes)
 	locationServer := locations.NewServer(locationStorage, centroids, userStorage, fakeProduceScorer{})
 	locationServer.Register(appRoutes, mockAuth)
@@ -218,7 +226,7 @@ func newPlaywrightHandler(t *testing.T, cfg *config.Config, cacheStore cache.Lis
 	farmersMarketStore := farmersmarket.NewStore(cacheStore)
 	farmersMarketUploader := farmersmarket.NewUploader(farmersMarketStore)
 	farmersmarket.NewHandler(farmersMarketUploader, cacheStore, mockAuth, farmersmarket.MockExtractor{}).Register(appRoutes)
-	campaigns.Register(appRoutes, userStorage, mockAuth)
+	campaigns.Register(appRoutes, userStorage, mockAuth, locationStorage, recipes.IO(cacheStore))
 	home{userStorage, locationStorage, mockAuth}.register(appRoutes)
 
 	ro := &readyOnce{}
@@ -227,8 +235,9 @@ func newPlaywrightHandler(t *testing.T, cfg *config.Config, cacheStore cache.Lis
 	infraRoutes.Handle("/ready", ro)
 
 	t.Cleanup(releaseGenerator)
+	handler := rootMiddleware(mockAuth, rootMux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rootMux.ServeHTTP(w, r)
+		handler.ServeHTTP(w, r)
 		if r.Method == http.MethodGet && r.URL.Path == "/recipes" && r.URL.Query().Has("h") {
 			releaseGenerator()
 		}
