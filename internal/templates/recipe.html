@@ -132,6 +132,7 @@
             </div>
 
             {{if .ServerSignedIn }}
+            {{/* TODO: Put “I cooked it!” and Ask in separate forms so saving feedback can't clear the question draft or its URL. */}}
             <form method="POST"
                   action="/recipe/{{.RecipeHash}}/question"
                   hx-post="/recipe/{{.RecipeHash}}/question"
