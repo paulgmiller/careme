@@ -602,6 +602,7 @@ func TestUserTemplateLoadsClerkBillingScriptWhenEnabled(t *testing.T) {
 		User              *utypes.User
 		Success           bool
 		FavoriteStoreName string
+		ChefNotes         string
 		ActiveTab         string
 		PastRecipes       []utypes.Recipe
 		ServerSignedIn    bool
@@ -730,6 +731,7 @@ func TestHomeTemplateRendersFavoriteStoreChefNotes(t *testing.T) {
 		GoogleTagScript   template.HTML
 		User              *utypes.User
 		FavoriteStoreName string
+		ChefNotes         string
 		Style             seasons.Style
 		ServerSignedIn    bool
 	}{
@@ -788,6 +790,7 @@ func TestHomeTemplateOmitsFavoriteStoreChefNotesWithoutFavoriteStore(t *testing.
 		GoogleTagScript   template.HTML
 		User              *utypes.User
 		FavoriteStoreName string
+		ChefNotes         string
 		Style             seasons.Style
 		ServerSignedIn    bool
 	}{

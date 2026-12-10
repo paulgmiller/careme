@@ -29,7 +29,7 @@ type recipeGenerator interface {
 }
 
 type recipeStore interface {
-	FromCache(context.Context, string) (*ai.ShoppingList, error)
+	shoppingListReader
 	SaveParams(context.Context, *recipes.GeneratorParams) error
 	SaveShoppingList(context.Context, *ai.ShoppingList, string) error
 }
@@ -107,18 +107,27 @@ func (s *service) generateLocation(ctx context.Context, c campaign, now time.Tim
 	ctx, cancel := context.WithTimeout(ctx, ai.FlexJobTimeout)
 	defer cancel()
 	locationID := c.Location.ID
-	loc, err := s.locations.GetLocationByID(ctx, locationID)
+	p, err := campaignParams(ctx, s.locations, locationID, now)
 	if err != nil {
-		return fmt.Errorf("hydrate location %s: %w", locationID, err)
+		return err
 	}
-	date, err := locations.StoreTime(ctx, now, loc)
-	if err != nil {
-		return fmt.Errorf("resolve store date for %s: %w", locationID, err)
-	}
-	if err := s.generate(ctx, recipes.DefaultParams(loc, date)); err != nil {
+	if err := s.generate(ctx, p); err != nil {
 		return fmt.Errorf("generate campaign for %s: %w", locationID, err)
 	}
 	return nil
+}
+
+// Campaign links must use the same store day and unpersonalized hash as the scheduled build.
+func campaignParams(ctx context.Context, stores advertisedLocationStore, locationID string, now time.Time) (*recipes.GeneratorParams, error) {
+	loc, err := stores.GetLocationByID(ctx, locationID)
+	if err != nil {
+		return nil, fmt.Errorf("hydrate location %s: %w", locationID, err)
+	}
+	date, err := locations.StoreTime(ctx, now, loc)
+	if err != nil {
+		return nil, fmt.Errorf("resolve store date for %s: %w", locationID, err)
+	}
+	return recipes.DefaultParams(loc, date), nil
 }
 
 func (s *service) generate(ctx context.Context, p *recipes.GeneratorParams) error {

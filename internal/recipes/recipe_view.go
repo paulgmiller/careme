@@ -22,6 +22,7 @@ type recipeImageView struct {
 
 type recipePageView struct {
 	templates.Page
+	QuestionDraft           string
 	Location                locations.Location
 	Date                    string
 	Recipe                  ai.Recipe
@@ -48,6 +49,7 @@ type recipePageView struct {
 }
 
 type recipeViewInput struct {
+	questionDraft      string
 	params             *generatorParams
 	recipe             ai.Recipe
 	saved              bool
@@ -97,6 +99,7 @@ func newRecipePageView(ctx context.Context, input recipeViewInput) (recipePageVi
 	}
 	data := recipePageView{
 		Page:                    templates.NewPage(ctx),
+		QuestionDraft:           input.questionDraft,
 		Location:                *input.params.Location,
 		Date:                    input.params.Date.Format("2006-01-02"),
 		Recipe:                  recipe,

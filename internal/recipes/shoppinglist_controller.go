@@ -326,36 +326,18 @@ func (s *server) handleRecipes(w http.ResponseWriter, r *http.Request) {
 	// We disable browser/intermediary caching so Back/Forward revalidation fetches the
 	// latest server-rendered state instead of restoring a stale DOM snapshot.
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	hashParam := strings.TrimSpace(r.URL.Query().Get(queryArgHash))
+	if hashParam == "" {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "use POST to generate recipes", http.StatusMethodNotAllowed)
+		return
+	}
+
 	ctx := r.Context()
 
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil && !errors.Is(err, auth.ErrNoSession) {
 		httpx.InternalError(ctx, w, err, "unable to load account", "step", "get user for recipe redirect")
-		return
-	}
-
-	hashParam := strings.TrimSpace(r.URL.Query().Get(queryArgHash))
-	if hashParam == "" {
-		// FormValue also reads URL query parameters, so links such as
-		// /recipes?location=<id> can be redirected to their canonical hash URL.
-		p, err := parseGenerationForm(ctx, r, s.locServer)
-		if err != nil {
-			http.Error(w, fmt.Sprintf("invalid query parameters: %v", err), http.StatusBadRequest)
-			return
-		}
-		if currentUser != nil {
-			// need directive to get to right hash
-			AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
-		}
-		if _, err := s.ParamsFromCache(ctx, p.Hash()); err != nil {
-			if errors.Is(err, cache.ErrNotFound) {
-				renderMissingShoppingList(ctx, w, p, r.URL.Query().Get(QueryArgHelp), currentUser != nil)
-				return
-			}
-			httpx.InternalError(ctx, w, err, "failed to load recipe parameters", "step", "check recipe parameters")
-			return
-		}
-		redirectToHash(w, r, p.Hash(), QueryArgHelp)
 		return
 	}
 	// TODO(pm): Revisit route shape for hash-based recipe lists. `h` is a derived key from
@@ -480,6 +462,30 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 	return view, err
 }
 
+func generationReturnTo(r *http.Request, p *generatorParams) string {
+	target, ok := httpx.LocalReferrer(r)
+	if !ok {
+		// Browser privacy settings can omit Referer. Without a local page to
+		// restore, send the shopper home after sign-in.
+		slog.ErrorContext(r.Context(), "no local referrer for recipe generation, returning home", "location_id", p.Location.ID)
+		return "/"
+	}
+
+	// The referrer identifies the page, but the submitted store and latest
+	// Chef notes are in the POST body. Carry them into the return GET.
+	query := target.Query()
+	query.Set("location", p.Location.ID)
+	if p.Instructions != "" {
+		query.Set("chef_notes", p.Instructions)
+		target.Fragment = "chef-notes-" + p.Location.ID
+	} else {
+		// If the shopper cleared a restored note, the referrer still has the old text.
+		query.Del("chef_notes")
+	}
+	target.RawQuery = query.Encode()
+	return target.String()
+}
+
 func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if err := r.ParseForm(); err != nil {
@@ -507,12 +513,7 @@ func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		}
 		if !guest.UseShoppingList(w, r) {
 			slog.InfoContext(ctx, "blocking guest recipe generation", "user_agent", r.UserAgent())
-			redirectToAccountRequired(
-				w,
-				r,
-				auth.AccountRequiredGenerationLimit,
-				httpx.LocalReferrerPath(r),
-			)
+			redirectToAccountRequired(w, r, auth.AccountRequiredGenerationLimit, generationReturnTo(r, p))
 			return
 		}
 		// be careful. Formalize this more?

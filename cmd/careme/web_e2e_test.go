@@ -405,6 +405,36 @@ func TestHomeShowsFavoriteStoreChefNotesEvenWhenNameLookupFails(t *testing.T) {
 	}
 }
 
+func TestChefNotesReturnToStoreForm(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := srv.Client()
+	search := "/locations?zip=90005"
+	store := extractLocationID(t, mustGetBody(t, client, srv.URL+search))
+	mustPostFormBody(t, client, srv.URL+"/user", url.Values{"favorite_store": {store}})
+	draft := url.Values{"location": {store}, "chef_notes": {"Use beans & rice."}, "zip": {"90005"}, "instructions": {"Cook for two."}}
+	for _, path := range []string{"/", "/locations"} {
+		body := mustGetBody(t, client, srv.URL+path+"?"+draft.Encode())
+		require.Contains(t, body, `id="chef-notes-`+store+`"`)
+		assert.Equal(t, 1, strings.Count(body, "Use beans &amp; rice.</textarea>"))
+		assert.Regexp(t, `type="checkbox"[^>]* checked`, body)
+		assert.Contains(t, body, `method="POST" action="/recipes"`)
+		if path == "/locations" {
+			// Each store has two quick-build forms and an editable Chef notes form.
+			assert.Equal(t, 2, strings.Count(body, `name="instructions" value="Use beans &amp; rice."`))
+			assert.Equal(t, 2, strings.Count(body, `name="instructions" value="Cook for two."`))
+			assert.Equal(t, 1, strings.Count(body, "Cook for two.</textarea>"))
+		}
+	}
+	mustPostFormBody(t, client, srv.URL+"/user", url.Values{"favorite_store": {"70500874"}})
+	resp := mustGet(t, client, srv.URL+"/?"+draft.Encode())
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+	require.Equal(t, "/", resp.Request.URL.Path)
+	body := readAll(t, resp.Body)
+	assert.Contains(t, body, `id="chef-notes-70500874"`)
+	assert.Contains(t, body, "Use beans &amp; rice.</textarea>")
+}
+
 func TestHomeRoutesAreExplicit(t *testing.T) {
 	srv := newTestServer(t)
 	defer srv.Close()
@@ -484,7 +514,7 @@ func newTestWebMux(t *testing.T, cfg *config.Config, cacheStore cache.ListCache,
 	farmersMarketStore := farmersmarket.NewStore(cacheStore)
 	farmersMarketUploader := farmersmarket.NewUploader(farmersMarketStore)
 	farmersmarket.NewHandler(farmersMarketUploader, cacheStore, mockAuth, farmersmarket.MockExtractor{}).Register(appRoutes)
-	campaigns.Register(appRoutes, userStorage, mockAuth)
+	campaigns.Register(appRoutes, userStorage, mockAuth, locationStorage, recipes.IO(cacheStore))
 	home{userStorage, locationStorage, mockAuth}.register(appRoutes)
 
 	ro := &readyOnce{}

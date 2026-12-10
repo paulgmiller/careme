@@ -7,6 +7,8 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -90,7 +92,7 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 		if currentUser != nil {
 			favoriteStore = currentUser.FavoriteStore
 		}
-		if err := l.renderLocationsPage(w, ctx, coordinates, favoriteStore, currentUser != nil, r.URL.Query().Get("instructions")); err != nil {
+		if err := l.renderLocationsPage(w, ctx, coordinates, favoriteStore, currentUser != nil, r.URL.Query()); err != nil {
 			httpx.InternalError(ctx, w, err, "Failed to render locations page. ", "lat", coordinates.Lat, "lon", coordinates.Lon)
 		}
 	})
@@ -134,6 +136,15 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 	})
 }
 
+// SetStoreCoordinates centers a new search on the store itself. A ZIP search
+// uses the center of the ZIP, and some delivery stores have no ZIP at all.
+func SetStoreCoordinates(query url.Values, store *Location) {
+	coord := store.Coordinate()
+	query.Del("zip")
+	query.Set("lat", strconv.FormatFloat(coord.Lat, 'f', -1, 64))
+	query.Set("lon", strconv.FormatFloat(coord.Lon, 'f', -1, 64))
+}
+
 func (l *locationServer) searchCoordinates(r *http.Request) (geo.Coordinate, error) {
 	query := r.URL.Query()
 	zip := strings.TrimSpace(query.Get("zip"))
@@ -161,7 +172,7 @@ func (l *locationServer) searchCoordinates(r *http.Request) (geo.Coordinate, err
 	return coordinates, nil
 }
 
-func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.Context, coordinates geo.Coordinate, favoriteStore string, serverSignedIn bool, instructions string) error {
+func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.Context, coordinates geo.Coordinate, favoriteStore string, serverSignedIn bool, query url.Values) error {
 	// zero locations is valid here.
 	locs, err := l.storage.GetLocationsByCoordinates(ctx, coordinates)
 	if err != nil {
@@ -171,8 +182,14 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 	type locationRow struct {
 		Location
 		SupportsStaples bool
+		Instructions    string
+		OpenChefNotes   bool
 		ProduceScore    *int
 	}
+
+	sharedInstructions := query.Get("instructions")
+	selectedStore := query.Get("location")
+	draft := query.Get("chef_notes")
 
 	var wg sync.WaitGroup
 	rows := make([]*locationRow, 0, len(locs))
@@ -182,6 +199,11 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 		row := &locationRow{
 			Location:        loc,
 			SupportsStaples: supportsStaples,
+			Instructions:    sharedInstructions,
+		}
+		if loc.ID == selectedStore && draft != "" {
+			row.Instructions = draft
+			row.OpenChefNotes = true
 		}
 		// only do the first 10 rest is a waste.
 		if l.produceScores != nil && supportsStaples && scored < 10 {
@@ -196,7 +218,6 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 	wg.Wait()
 
 	data := struct {
-		Instructions    string
 		Locations       []locationRow
 		FavoriteStore   string
 		ClarityScript   template.HTML
@@ -204,7 +225,6 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 		Style           seasons.Style
 		ServerSignedIn  bool
 	}{
-		Instructions:    instructions,
 		Locations:       lo.FromSlicePtr(rows),
 		FavoriteStore:   favoriteStore,
 		ClarityScript:   templates.ClarityScript(ctx),

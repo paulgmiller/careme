@@ -130,6 +130,7 @@ func (s *server) handleSingle(w http.ResponseWriter, r *http.Request) {
 				Name: "Unknown Location",
 			}, time.Now())
 			writeRecipePage(ctx, w, recipeViewInput{
+				questionDraft:      r.URL.Query().Get("question"),
 				params:             p,
 				recipe:             *recipe,
 				saved:              false,
@@ -167,6 +168,7 @@ func (s *server) handleSingle(w http.ResponseWriter, r *http.Request) {
 
 	slog.InfoContext(ctx, "serving recipe by hash", "hash", hash, "signedIn", signedIn)
 	writeRecipePage(ctx, w, recipeViewInput{
+		questionDraft:      r.URL.Query().Get("question"),
 		params:             p,
 		recipe:             *recipe,
 		saved:              saved,
@@ -253,17 +255,21 @@ func (s *server) handleQuestion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing recipe hash", http.StatusBadRequest)
 		return
 	}
-	_, ok := s.clerk.GetUserIDFromRequest(r)
-	if !ok {
-		redirectHTMXToSignIn(w, r, "/recipe/"+url.PathEscape(hash))
-		return
-	}
-
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
-	question := strings.TrimSpace(r.FormValue("question"))
+	draft := r.FormValue("question")
+	if _, ok := s.clerk.GetUserIDFromRequest(r); !ok {
+		returnTo := "/recipe/" + url.PathEscape(hash)
+		if draft != "" {
+			returnTo += "?question=" + url.QueryEscape(draft) + "#question"
+		}
+		redirectHTMXToSignIn(w, r, returnTo)
+		return
+	}
+
+	question := strings.TrimSpace(draft)
 	if question == "" {
 		http.Error(w, "missing question", http.StatusBadRequest)
 		return

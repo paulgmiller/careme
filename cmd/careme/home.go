@@ -58,6 +58,7 @@ func (h home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		GoogleTagScript   template.HTML
 		User              *utypes.User
 		FavoriteStoreName string
+		ChefNotes         string
 		Style             seasons.Style
 		ServerSignedIn    bool
 	}{
@@ -65,6 +66,7 @@ func (h home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		GoogleTagScript:   templates.GoogleTagScript(),
 		User:              currentUser,
 		FavoriteStoreName: favoriteStoreName,
+		ChefNotes:         r.URL.Query().Get("chef_notes"),
 		Style:             seasons.GetCurrentStyle(),
 		ServerSignedIn:    currentUser != nil,
 	}

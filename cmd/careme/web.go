@@ -199,7 +199,7 @@ func runServer(cfg *config.Config, addr string) error {
 			httpx.InternalError(ctx, w, err, "template error", "step", "temperature guide template execute error")
 		}
 	})
-	campaigns.Register(appRoutes, userStorage, authClient)
+	campaigns.Register(appRoutes, userStorage, authClient, locationStorage, recipeIO)
 	home{userStorage, locationStorage, authClient}.register(appRoutes)
 
 	// no logging for readyiness too noisy.
