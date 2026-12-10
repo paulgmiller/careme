@@ -13,7 +13,7 @@ import (
 	"careme/internal/providers/heb"
 	"careme/internal/providers/imperfectfoods"
 	"careme/internal/providers/kroger"
-	"careme/internal/providers/localyokels"
+	"careme/internal/providers/lfm"
 	"careme/internal/providers/mnfoodclub"
 	"careme/internal/providers/publix"
 	"careme/internal/providers/smithbrothersfarms"
@@ -79,12 +79,11 @@ func (f Factory) NewStaplesBackends() ([]recipes.StaplesBackend, error) {
 		walmart.NewStaplesProvider(),
 		wholefoods.NewStaplesProvider(wholefoods.NewClient(brightdataClient)),
 	}
-	// TODO: Replace this temporary production gate with provider configuration.
-	if cfg.ResolvedPublicOrigin() != "https://careme.cooking" {
+	if f.previewProvidersEnabled() {
 		backends = append([]recipes.StaplesBackend{
 			boxofgood.NewStaplesProvider(boxofgood.NewClient(brightdataClient)),
 			imperfectfoods.NewStaplesProvider(),
-			localyokels.NewStaplesProvider(localyokels.NewClient(brightdataClient)),
+			lfm.NewStaplesProvider(brightdataClient),
 			fullcircle.NewStaplesProvider(fullcircle.NewClient(brightdataClient)),
 		}, backends...)
 	}

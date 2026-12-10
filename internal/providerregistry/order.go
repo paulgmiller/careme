@@ -16,6 +16,7 @@ import (
 	"careme/internal/providers/heb"
 	"careme/internal/providers/instacart"
 	"careme/internal/providers/kroger"
+	"careme/internal/providers/lfm"
 	"careme/internal/providers/mnfoodclub"
 	"careme/internal/providers/mockorder"
 	"careme/internal/providers/publix"
@@ -23,6 +24,8 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
+
+var lfmMockOrders = mockorder.ForLFM(lfm.NewLocationBackend().HasInventory)
 
 type OrderOptions struct {
 	Cache cache.Cache
@@ -32,8 +35,11 @@ type OrderOptions struct {
 // RegisterOrders installs routes for every configured ordering destination.
 func (f Factory) RegisterOrders(routes routing.Registrar, options OrderOptions) error {
 	if f.config.Mocks.Enable {
-		mockorder.NewHandler(options.Cache, options.Auth).Register(routes)
+		mockorder.ForAllLocations().Register(routes, options.Cache, options.Auth)
 		return nil
+	}
+	if f.previewProvidersEnabled() {
+		lfmMockOrders.Register(routes, options.Cache, options.Auth)
 	}
 	if f.config.Kroger.CartTokenKey != "" {
 		handler, err := f.newKrogerOrder(options)
@@ -107,7 +113,7 @@ func (f Factory) NewOrderViewBuilder(c cache.Cache) *orderViewBuilder {
 // collection-based interface for showing multiple independent handoffs.
 func (b *orderViewBuilder) OrderView(ctx context.Context, input ordertypes.OrderViewInput) (*ordertypes.OrderView, error) {
 	if b.factory.config.Mocks.Enable {
-		return mockorder.OrderView(ctx, b.cache, input)
+		return mockorder.ForAllLocations().OrderView(ctx, b.cache, input)
 	}
 	if mnfoodclub.NewIdentityProvider().IsID(input.Location.ID) && (b.factory.config.MNFoodClub.OrderAPIURL != "" || b.factory.config.MNFoodClub.OrderAccessToken != "") {
 		client, err := mnfoodclub.NewOrderClient(b.factory.config.MNFoodClub, newOrderHTTPClient())
@@ -126,6 +132,9 @@ func (b *orderViewBuilder) OrderView(ctx context.Context, input ordertypes.Order
 	}
 	if kroger.NewIdentityProvider().IsID(input.Location.ID) && b.factory.config.Kroger.CartTokenKey != "" {
 		return kroger.OrderViewForUser(ctx, b.cache, input)
+	}
+	if b.factory.previewProvidersEnabled() {
+		return lfmMockOrders.OrderView(ctx, b.cache, input)
 	}
 	return nil, nil
 }

@@ -36,11 +36,14 @@ func TestPublicOriginControlsPreviewProviders(t *testing.T) {
 			require.NoError(t, err)
 			staples, err := factory.NewStaplesBackends()
 			require.NoError(t, err)
-			for id, enabled := range map[string]bool{
-				"boxofgood_demo":                   tt.enabled,
-				"imperfectfoods_demo":              tt.enabled,
-				"localfoodmarektplace_localyokels": tt.enabled,
-				"70500874":                         true,
+			for id, want := range map[string]struct{ location, staples bool }{
+				"boxofgood_demo":                   {tt.enabled, tt.enabled},
+				"lfm_redhills":                     {tt.enabled, tt.enabled},
+				"lfm_highcountryfoodhub":           {tt.enabled, tt.enabled},
+				"lfm_farmstandlocalfoods":          {tt.enabled, false},
+				"imperfectfoods_demo":              {tt.enabled, tt.enabled},
+				"localfoodmarektplace_localyokels": {tt.enabled, tt.enabled},
+				"70500874":                         {true, true},
 			} {
 				var hasLocation, hasStaples bool
 				for _, backend := range locationBackends {
@@ -49,8 +52,8 @@ func TestPublicOriginControlsPreviewProviders(t *testing.T) {
 				for _, backend := range staples {
 					hasStaples = hasStaples || backend.IsID(id)
 				}
-				assert.Equal(t, enabled, hasLocation, "location %s", id)
-				assert.Equal(t, enabled, hasStaples, "staples %s", id)
+				assert.Equal(t, want.location, hasLocation, "location %s", id)
+				assert.Equal(t, want.staples, hasStaples, "staples %s", id)
 			}
 		})
 	}

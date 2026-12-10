@@ -373,39 +373,48 @@ Responses grader; recipe generation uses `gpt-6.1-sol` and meal planning uses `g
 
 See [Kroger staples diagnostics and query study](docs/kroger-staples-study.md) for catalog inspection and query optimization.
 
-### Local Yokels ingredients
+### Local Food Marketplace preview
 
-Local Yokels Market uses the public Local Food Marketplace storefront at
-<https://localyokels.localfoodmarketplace.com/Products>. The provider reads the
-public JSON catalog used by its JavaScript directly, without first fetching HTML.
-Local Yokels configures the observed defaults `subPeriodId=4` and `locId=5`.
-We have not established whether these represent recurring distribution days or
-changing shopping periods, or when either default changes; revisit them if the
-catalog stops matching the storefront. The shared reader supplies the fixed
-`ShowAll`, custom list `0`, empty category, and calling page `Products` values.
-It retains the full catalog, including featured
-products, for ingredient grading and caching, with the first available purchase
-unit per product and its producer, size, and regular/sale price. Unavailable
-products and sold-out units are excluded. Catalog errors fail the complete fetch.
-The former meat, vegetable, dairy/egg, fruit, and pasta selection IDs remain as
-commented-out constants in the provider for possible filtering later.
+The LFM provider uses one registry of known storefronts for nearby searches,
+staples, and mock carts. It is enabled on preview and local origins. Storefronts
+can use an LFM subdomain or their own domain.
 
-Wine lookup uses the same full-catalog fetch and selects the full Beer, Wine, and
-Cider category (1220). It returns all beer, wine, and cider candidates for
-recipe pairing regardless of requested styles. Staples remain unfiltered.
+| Storefront | Careme location ID | Public catalog support |
+| --- | --- | --- |
+| [Local Yokels Market](https://localyokels.localfoodmarketplace.com/Products) | `localfoodmarektplace_localyokels` (existing ID) | Priced staples and mock cart |
+| [High Country Food Hub](https://highcountryfoodhub.localfoodmarketplace.com/Products) | `lfm_highcountryfoodhub` | Priced staples and mock cart |
+| [Red Hills Online Farmers Market](https://www.rhomarket.com/Products) | `lfm_redhills` | Priced staples and mock cart |
+| [Farmstand Local Foods](https://shop.farmstandlocalfoods.com/Products) | `lfm_farmstandlocalfoods` | Location only. The public catalog yielded no available products with visible prices. |
 
-The Seattle storefront is available as `localfoodmarektplace_localyokels` at 8416 5th Ave NE;
-nearby searches use that fixed store location in Seattle, WA 98115 with the normal
-nearby-store radius. TODO: Widen discovery to cover Local Yokels' delivery area.
-No storefront credentials are needed. The staples registry uses the shared
-Bright Data proxy-aware HTTP client for Local Yokels catalog requests.
-Catalog snapshots use the normal daily store cache boundary at 9 AM.
+On a catalog fetch, Careme reads the selected shopping period and location from
+the storefront’s `/Products` page and uses them to request
+`POST /api/ProductApi/getProducts`. It keeps the first available purchase unit
+per product, including the producer, size, price, and sale price where available.
+The daily ingredient snapshot uses the storefront’s product and purchase-unit
+IDs for the shopping list.
 
-```bash
-INGREDIENT_GRADING_ENABLE=false go run ./cmd/ingredients -location localfoodmarektplace_localyokels -verbose
-LOCALYOKELS_LIVE=1 go test ./internal/providers/localyokels -run TestLiveLocalYokels -v
+```sh
+INGREDIENT_GRADING_ENABLE=false go run ./cmd/ingredients -location lfm_highcountryfoodhub -verbose
+LFM_LIVE=1 go test ./internal/providers/lfm -run TestLivePublicCatalogs -count=1 -v
 ```
 
-The catalog reader lives in `internal/localfoodmarketplace` for reuse by other
-Local Food Marketplace storefronts. Farmstand Local Foods uses the same endpoint
-and request format; it is not registered as a provider yet.
+#### Store list and remaining gaps
+
+Add storefronts to [the shared registry](internal/providers/lfm/stores.go).
+For each entry, collect the market name, canonical shopping URL, verified
+pickup or market address and coordinates, and whether a signed-out shopper
+can see available, priced units. Record any wine or alcoholic beverage category
+IDs for pairing. Local Yokels uses its Beer, Wine, and Cider category (1220).
+Preserve stable Careme IDs for saved lists.
+Each map pin locates the market’s primary physical address. The catalog reflects
+the storefront’s selected fulfillment option, which can differ from that address.
+Pickup-point addresses, delivery ZIP codes, and their corresponding LFM location
+and distribution-day IDs are needed for fulfillment-specific discovery and inventory.
+
+Preview ordering saves a mock cart in Careme. Real ordering needs site-issued
+credentials, a verified mapping from the Careme shopper to the LFM customer,
+and validation of the chosen distribution day, location, and purchase units.
+LFM documents order creation. A shopper-reviewable cart handoff and safe retries
+of an order with the same external ID still need partner verification.
+See [cart transfers](docs/ordering.md) and the
+[LFM integration reference](https://integration.localfoodmarketplace.com/scalar/).

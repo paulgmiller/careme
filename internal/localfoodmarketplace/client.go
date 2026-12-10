@@ -19,6 +19,7 @@ import (
 
 	retryablehttp "github.com/hashicorp/go-retryablehttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"golang.org/x/net/html"
 )
 
 const (
@@ -28,15 +29,7 @@ const (
 	catalogCallingPage  = "Products"
 )
 
-// Storefront supplies the host and provider-specific catalog defaults.
-type Storefront struct {
-	BaseURL     string
-	SubPeriodID string
-	LocationID  string
-}
-
 type client struct {
-	storefront Storefront
 	httpClient *http.Client
 }
 
@@ -50,15 +43,15 @@ type Selection struct {
 // catalogRequest is the JSON body posted by the storefront's getProducts()
 // JavaScript. IDs remain strings to match the hidden HTML input values.
 type catalogRequest struct {
-	SubPeriodID  string `json:"subPeriodId"`  // Configured storefront selectedSubId value.
+	SubPeriodID  string `json:"subPeriodId"`  // Current storefront selectedSubId value.
 	ListType     string `json:"listType"`     // Catalog view, such as ShowAll.
 	CustomListID string `json:"customListId"` // Storefront's selected custom list; normally "0".
 	CategoryID   string `json:"catId"`        // Page's category scope; empty on /Products.
-	LocationID   string `json:"locId"`        // Configured storefront currentLocId value, not a Careme location ID.
+	LocationID   string `json:"locId"`        // Current storefront currentLocId value, not a Careme location ID.
 	CallingPage  string `json:"callingPage"`  // Fixed "Products" value supplied by the JavaScript.
 }
 
-func NewClient(storefront Storefront, httpClient *http.Client) *client {
+func NewClient(httpClient *http.Client) *client {
 	copyClient := *httpClient
 	copyClient.Transport = otelhttp.NewTransport(copyClient.Transport)
 	if copyClient.Timeout == 0 {
@@ -68,20 +61,16 @@ func NewClient(storefront Storefront, httpClient *http.Client) *client {
 	retry.HTTPClient = &copyClient
 	retry.Logger = nil
 	retry.RequestLogHook = httpretry.LogRetry("localfoodmarketplace")
-	storefront.BaseURL = strings.TrimRight(storefront.BaseURL, "/")
-	return &client{storefront: storefront, httpClient: retry.StandardClient()}
+	return &client{httpClient: retry.StandardClient()}
 }
 
-// Fetch reads the public catalog directly using the configured storefront IDs.
-// Category filtering is local, matching the storefront JavaScript.
-func (c *client) Fetch(ctx context.Context, selection Selection) ([]ai.InputIngredient, error) {
-	params := catalogRequest{
-		SubPeriodID:  c.storefront.SubPeriodID,
-		LocationID:   c.storefront.LocationID,
-		ListType:     catalogListType,
-		CustomListID: catalogCustomListID,
-		CategoryID:   catalogCategoryID,
-		CallingPage:  catalogCallingPage,
+// Fetch reads the market's selected distribution period and location before requesting its catalog.
+func (c *client) Fetch(ctx context.Context, baseURL string, selection Selection) ([]ai.InputIngredient, error) {
+	baseURL = strings.TrimRight(baseURL, "/")
+	params := catalogRequest{ListType: catalogListType, CustomListID: catalogCustomListID, CategoryID: catalogCategoryID, CallingPage: catalogCallingPage}
+	err := c.request(ctx, http.MethodGet, baseURL+"/Products", nil, params.readDefaults)
+	if err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(params)
 	if err != nil {
@@ -91,7 +80,7 @@ func (c *client) Fetch(ctx context.Context, selection Selection) ([]ai.InputIngr
 		Standard []product `json:"standard"`
 		Featured []product `json:"featured"`
 	}
-	err = c.request(ctx, http.MethodPost, "/api/ProductApi/getProducts", body, func(r io.Reader) error {
+	err = c.request(ctx, http.MethodPost, baseURL+"/api/ProductApi/getProducts", body, func(r io.Reader) error {
 		return json.NewDecoder(r).Decode(&catalog)
 	})
 	if err != nil {
@@ -100,8 +89,43 @@ func (c *client) Fetch(ctx context.Context, selection Selection) ([]ai.InputIngr
 	return ingredients(append(catalog.Standard, catalog.Featured...), selection)
 }
 
-func (c *client) request(ctx context.Context, method, path string, body []byte, read func(io.Reader) error) error {
-	req, err := http.NewRequestWithContext(ctx, method, c.storefront.BaseURL+path, bytes.NewReader(body))
+// The storefront sends these hidden input values as strings in its catalog request.
+func (params *catalogRequest) readDefaults(r io.Reader) error {
+	tokens := html.NewTokenizer(r)
+	for params.SubPeriodID == "" || params.LocationID == "" {
+		switch tokens.Next() {
+		case html.ErrorToken:
+			if err := tokens.Err(); err != io.EOF {
+				return err
+			}
+			return fmt.Errorf("missing selectedSubId or currentLocId")
+		case html.StartTagToken, html.SelfClosingTagToken:
+			tag := tokens.Token()
+			if tag.Data != "input" {
+				continue
+			}
+			var id, value string
+			for _, attr := range tag.Attr {
+				switch attr.Key {
+				case "id":
+					id = attr.Val
+				case "value":
+					value = strings.TrimSpace(attr.Val)
+				}
+			}
+			switch id {
+			case "selectedSubId":
+				params.SubPeriodID = value
+			case "currentLocId":
+				params.LocationID = value
+			}
+		}
+	}
+	return nil
+}
+
+func (c *client) request(ctx context.Context, method, url string, body []byte, read func(io.Reader) error) error {
+	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create LFM request: %w", err)
 	}
@@ -110,14 +134,14 @@ func (c *client) request(ctx context.Context, method, path string, body []byte, 
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("fetch LFM %s: %w", path, err)
+		return fmt.Errorf("fetch LFM %s: %w", url, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("fetch LFM %s: HTTP %d", path, resp.StatusCode)
+		return fmt.Errorf("fetch LFM %s: HTTP %d", url, resp.StatusCode)
 	}
 	if err := read(resp.Body); err != nil {
-		return fmt.Errorf("parse LFM %s: %w", path, err)
+		return fmt.Errorf("parse LFM %s: %w", url, err)
 	}
 	return nil
 }
