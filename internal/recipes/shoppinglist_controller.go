@@ -463,8 +463,8 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 }
 
 func generationReturnTo(r *http.Request, p *generatorParams) string {
-	target := httpx.LocalReferrer(r, nil)
-	if target == nil {
+	target, ok := httpx.LocalReferrer(r)
+	if !ok {
 		// Browser privacy settings can omit Referer. Without a local page to
 		// restore, send the shopper home after sign-in.
 		slog.ErrorContext(r.Context(), "no local referrer for recipe generation, returning home", "location_id", p.Location.ID)

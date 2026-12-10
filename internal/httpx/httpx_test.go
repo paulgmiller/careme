@@ -107,12 +107,12 @@ func TestLocalReferrer(t *testing.T) {
 		host     string
 		want     string
 	}{
-		{name: "missing", host: "careme.test", want: "/"},
+		{name: "missing", host: "careme.test"},
 		{name: "local path", referrer: "/recipes?h=hash", host: "careme.test", want: "/recipes?h=hash"},
-		{name: "network path with another host", referrer: "//example.com/recipes", host: "careme.test", want: "/"},
+		{name: "network path with another host", referrer: "//example.com/recipes", host: "careme.test"},
 		{name: "same host absolute URL", referrer: "https://careme.test/recipes?h=hash", host: "careme.test", want: "/recipes?h=hash"},
-		{name: "other host", referrer: "https://example.com/recipes?h=hash", host: "careme.test", want: "/"},
-		{name: "malformed", referrer: "://bad", host: "careme.test", want: "/"},
+		{name: "other host", referrer: "https://example.com/recipes?h=hash", host: "careme.test"},
+		{name: "malformed", referrer: "://bad", host: "careme.test"},
 	}
 
 	for _, tt := range tests {
@@ -120,7 +120,9 @@ func TestLocalReferrer(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, "https://"+tt.host+"/recipes", nil)
 			request.Header.Set("Referer", tt.referrer)
 
-			assert.Equal(t, tt.want, LocalReferrer(request, &url.URL{Path: "/"}).String())
+			target, ok := LocalReferrer(request)
+			assert.Equal(t, tt.want != "", ok)
+			assert.Equal(t, tt.want, target.String())
 		})
 	}
 }
