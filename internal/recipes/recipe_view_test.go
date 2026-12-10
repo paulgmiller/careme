@@ -2,6 +2,7 @@ package recipes
 
 import (
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -200,9 +201,21 @@ func TestFormatRecipeHTML_NoFinalizeOrRegenerate(t *testing.T) {
 	if !strings.Contains(html, `hx-on::response-error=`) {
 		t.Error("recipe HTML should define htmx response-error behavior")
 	}
-	if !strings.Contains(html, "I cooked it!") {
-		t.Error("recipe HTML should contain I cooked it button")
+	forms := regexp.MustCompile(`(?s)<form\b[^>]*>.*?</form>`).FindAllString(html, -1)
+	var askForm, cookedForm string
+	for _, form := range forms {
+		if strings.Contains(form, `id="ask-question-submit"`) {
+			askForm = form
+		}
+		if strings.Contains(form, `id="cooked-feedback-button"`) {
+			cookedForm = form
+		}
 	}
+	assert.Contains(t, askForm, `hx-post="/recipe/`+recipe.ComputeHash()+`/question"`)
+	assert.Contains(t, askForm, `name="question"`)
+	assert.Contains(t, cookedForm, `hx-post="/recipe/`+recipe.ComputeHash()+`/feedback"`)
+	assert.Contains(t, cookedForm, `name="cooked" value="true"`)
+	assert.NotContains(t, cookedForm, `name="question"`)
 	if !strings.Contains(html, `name="stars"`) {
 		t.Error("recipe HTML should contain stars feedback controls")
 	}

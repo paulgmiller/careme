@@ -2,10 +2,10 @@ const { test, expect } = require('./fixtures');
 
 const scenarios = [
   { scenario: 'session-valid', title: 'session is valid on the final poll', polls: 1, canHide: true },
-  { scenario: 'session-after-final', title: 'session recovers on the retry', polls: 2, canHide: true },
+  { scenario: 'session-after-final', title: 'list is ready before the session recovers', polls: 1, canHide: false },
   { scenario: 'session-during-progress', title: 'session recovers while recipes are being prepared', polls: 2, canHide: true },
   { scenario: 'guest', title: 'guest completes the list without a session retry', polls: 1, canHide: false },
-  { scenario: 'session-after-retry', title: 'session is still stale on the last retry', polls: 3, canHide: false },
+  { scenario: 'stale-during-progress', title: 'session stays stale through the final progress poll', polls: 2, canHide: false },
 ];
 
 for (const { scenario, title, polls, canHide } of scenarios) {
@@ -31,7 +31,6 @@ for (const { scenario, title, polls, canHide } of scenarios) {
       });
       await page.goto(startURL);
 
-      // Both the progress fragment and the one-time session retry have an hx-trigger.
       const finished = page.locator('#shopping-content:not([hx-trigger]):not(.htmx-settling)');
       const card = finished.getByRole('article').filter({ hasText: 'Braised beans' });
       await expect(card).toBeVisible();

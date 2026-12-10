@@ -89,7 +89,7 @@ func newShoppingPollServer(t *testing.T, name string) (*httptest.Server, string)
 		"session-after-final":     {completeOnPoll: 1, freshOnPoll: 2},
 		"session-during-progress": {completeOnPoll: 2, freshOnPoll: 2},
 		"guest":                   {completeOnPoll: 1},
-		"session-after-retry":     {completeOnPoll: 2, freshOnPoll: 4},
+		"stale-during-progress":   {completeOnPoll: 2, freshOnPoll: 3},
 	}
 	scenario, ok := scenarios[name]
 	require.True(t, ok, "unknown shopping poll scenario %q", name)

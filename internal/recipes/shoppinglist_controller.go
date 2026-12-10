@@ -428,8 +428,6 @@ func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *g
 	}
 	templateName := "shoppinglist.html"
 	if progress.Fragment {
-		// Only progress fragments forward this hint. The completed list can retry once.
-		view.ExpectSession = r.Header.Get("X-Expect-Session") == "true"
 		templateName = "shopping_content"
 	}
 	renderHTML(ctx, w, templates.ShoppingList, templateName, view)

@@ -140,9 +140,9 @@ in CI. It checks secret references, not the keys or values stored in the cluster
 ## Browser tests
 
 The Playwright suite covers home and campaign entry points, farmers-market photo
-uploads, profile settings, the shopping journey, and session recovery during HTMX
-polling. Each case gets its own local Go server with
-in-memory storage and mock providers. Run the suite with Go and Node.js 22.
+uploads, profile settings, the shopping journey, and how session state affects
+recipe actions when polling finishes. Each case gets its own local Go server
+with in-memory storage and mock providers. Run the suite with Go and Node.js 22.
 
 ```sh
 (cd e2e && npm ci && npx playwright install --with-deps --only-shell chromium)
