@@ -25,6 +25,9 @@ var htmx2010JS []byte
 //go:embed user-clerk-billing.js
 var userClerkBillingJS []byte
 
+//go:embed cart-transfer.js
+var cartTransferJS []byte
+
 //go:embed share.js
 var shareJS []byte
 
@@ -72,7 +75,7 @@ var AssetPath = calculateAssetPath()
 func calculateAssetPath() string {
 	hasher := fnv.New64()
 
-	for _, asset := range [][]byte{tailwindCSS, userClerkBillingJS, shareJS, recipeJS, farmersMarketJS, instacartLogo} {
+	for _, asset := range [][]byte{tailwindCSS, userClerkBillingJS, shareJS, cartTransferJS, recipeJS, farmersMarketJS, instacartLogo} {
 		_, _ = hasher.Write(asset)
 	}
 	return fmt.Sprintf("/static/%x/", hasher.Sum(nil))
@@ -107,6 +110,7 @@ func Register(mux routing.Registrar) {
 	mux.HandleFunc(AssetPath+"user-clerk-billing.js", static(jsContentType, userClerkBillingJS))
 	// w.Header().Set("Cache-Control", "public, max-age=3600")
 
+	mux.HandleFunc(AssetPath+"cart-transfer.js", static(jsContentType, cartTransferJS))
 	mux.HandleFunc(AssetPath+"share.js", static(jsContentType, shareJS))
 	mux.HandleFunc(AssetPath+"recipe.js", static(jsContentType, recipeJS))
 

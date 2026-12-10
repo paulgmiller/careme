@@ -113,6 +113,47 @@ func TestOrderPayloadAndSavedTransfer(t *testing.T) {
 	assert.Equal(t, 3, calls)
 }
 
+func TestOrderReturnsNewTabDestination(t *testing.T) {
+	input := orderInput()
+	form := orderForm(t, input, "list-hash")
+	for _, tt := range []struct {
+		name      string
+		signedOut bool
+		apiStatus int
+		wantURL   string
+	}{
+		{"shopping page", false, http.StatusOK, "https://www.instacart.com/list"},
+		{"failed transfer", false, http.StatusBadGateway, input.ReturnURL},
+		{"sign in", true, 0, "/sign-in?return_to_b64=" + base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL))},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			handler := testHandler(t, cache.NewInMemoryCache(), transportFunc(func(_ *http.Request) (*http.Response, error) {
+				calls++
+				return response(tt.apiStatus, `{"products_link_url":"https://www.instacart.com/list"}`), nil
+			}))
+			handler.auth = requestAuth{AuthClient: auth.DefaultMock(), userID: "viewer", notfound: tt.signedOut}
+			mux := http.NewServeMux()
+			handler.Register(mux)
+			for range 2 {
+				req := httptest.NewRequest(http.MethodPost, orderTransferURL, strings.NewReader(form.Encode()))
+				req.Header.Set("Prefer", "return=minimal")
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				w := httptest.NewRecorder()
+				mux.ServeHTTP(w, req)
+				require.Equal(t, http.StatusNoContent, w.Code)
+				assert.Equal(t, tt.wantURL, w.Header().Get("Location"))
+				assert.Empty(t, w.Body.String())
+			}
+			if tt.signedOut {
+				assert.Zero(t, calls)
+			} else {
+				assert.Equal(t, 1, calls)
+			}
+		})
+	}
+}
+
 func TestOrderViewRetainsExistingCachedLink(t *testing.T) {
 	store := cache.NewInMemoryCache()
 	require.NoError(t, store.Put(t.Context(), "instacart_order_transfers/viewer/list",
@@ -242,17 +283,29 @@ func TestRejectedSessionReachesOrderSignIn(t *testing.T) {
 	mux := http.NewServeMux()
 	handler.Register(routing.Wrap(mux, authClient.WithAuthHTTP))
 	input := orderInput()
-	req := httptest.NewRequest(http.MethodPost, orderTransferURL, strings.NewReader(orderForm(t, input, "list-hash").Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	// A decodable JWT without a key ID triggers Clerk's verification failure locally.
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256"}`))
-	req.AddCookie(&http.Cookie{Name: "__session", Value: header + ".e30.AA"})
-	response := httptest.NewRecorder()
-	mux.ServeHTTP(response, req)
+	for _, tc := range []struct {
+		name   string
+		prefer string
+		status int
+	}{
+		{"native form", "", http.StatusSeeOther},
+		{"shopping page", "return=minimal", http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, orderTransferURL, strings.NewReader(orderForm(t, input, "list-hash").Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Prefer", tc.prefer)
+			req.AddCookie(&http.Cookie{Name: "__session", Value: header + ".e30.AA"})
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, req)
 
-	require.Equal(t, http.StatusSeeOther, response.Code)
-	assert.Equal(t, "/sign-in?return_to_b64="+base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)), response.Header().Get("Location"))
-	assert.Empty(t, response.Header().Values("Set-Cookie"))
+			require.Equal(t, tc.status, response.Code)
+			assert.Equal(t, "/sign-in?return_to_b64="+base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)), response.Header().Get("Location"))
+			assert.Empty(t, response.Header().Values("Set-Cookie"))
+		})
+	}
 }
 
 func TestSignInAndCrossOrigin(t *testing.T) {
@@ -298,7 +351,7 @@ func TestOrderViewUsesSharedFormAndSavedStates(t *testing.T) {
 	assert.Equal(t, orderInput(), posted)
 	var page bytes.Buffer
 	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&page, "shopping_order_form", view))
-	assert.Contains(t, page.String(), `hx-boost="false"`)
+	assert.Contains(t, page.String(), `hx-post="/instacart/order-transfers"`)
 	assert.Contains(t, page.String(), `class="instacart-cta"`)
 	assert.Contains(t, page.String(), `>Shop on Instacart</span>`)
 	assert.Contains(t, page.String(), `instacart-logo.svg" width="22" height="22" alt="" aria-hidden="true"`)
@@ -306,7 +359,6 @@ func TestOrderViewUsesSharedFormAndSavedStates(t *testing.T) {
 	assert.Contains(t, page.String(), `name="transfer_request"`)
 	assert.Contains(t, page.String(), `name="idempotency_key"`)
 	assert.NotContains(t, page.String(), `name="items"`)
-	assert.NotContains(t, page.String(), "hx-post")
 	for _, tt := range []struct {
 		status ordertypes.TransferStatus
 		failed bool

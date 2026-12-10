@@ -7,6 +7,7 @@ import (
 
 	"careme/internal/cache"
 	"careme/internal/httpx"
+	"careme/internal/orders"
 	ordertypes "careme/internal/orders/types"
 )
 
@@ -20,7 +21,7 @@ func (a *OrderHandler) createTransfer(w http.ResponseWriter, r *http.Request, us
 	var previous ordertypes.Transfer
 	if err := a.loadJSON(ctx, key, &previous); err == nil {
 		// A finalized list key identifies the payload; always reuse the saved result.
-		http.Redirect(w, r, previous.Destination(input.ReturnURL), http.StatusSeeOther)
+		orders.Redirect(w, r, previous.Destination(input.ReturnURL))
 		return
 	} else if !errors.Is(err, cache.ErrNotFound) {
 		httpx.InternalError(ctx, w, err, "Unable to read cart transfer.")
@@ -52,5 +53,5 @@ func (a *OrderHandler) createTransfer(w http.ResponseWriter, r *http.Request, us
 		httpx.InternalError(ctx, w, err, "Unable to save your cart result. Review your Kroger cart.")
 		return
 	}
-	http.Redirect(w, r, transfer.Destination(input.ReturnURL), http.StatusSeeOther)
+	orders.Redirect(w, r, transfer.Destination(input.ReturnURL))
 }

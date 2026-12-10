@@ -15,6 +15,7 @@ import (
 	"careme/internal/auth"
 	"careme/internal/cache"
 	"careme/internal/httpx"
+	"careme/internal/orders"
 	ordertypes "careme/internal/orders/types"
 	"careme/internal/routing"
 )
@@ -118,7 +119,7 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	userID, ok := h.auth.GetUserIDFromRequest(r)
 	if !ok {
-		http.Redirect(w, r, "/sign-in?return_to_b64="+base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)), http.StatusSeeOther)
+		orders.Redirect(w, r, "/sign-in?return_to_b64="+base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)))
 		return
 	}
 	previous, err := loadOrderTransfer(r.Context(), h.cache, userID, key)
@@ -192,5 +193,5 @@ func redirectOrder(w http.ResponseWriter, r *http.Request, transfer ordertypes.T
 		http.Error(w, "MN Food Club transfer has no saved handoff yet.", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, transfer.Destination(returnURL), http.StatusSeeOther)
+	orders.Redirect(w, r, transfer.Destination(returnURL))
 }

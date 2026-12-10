@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -239,42 +238,23 @@ func TestShoppingControlsRefreshOnReturn(t *testing.T) {
 	}
 }
 
-func TestCartNavigationByDevice(t *testing.T) {
-	s := newTestServer(t)
-	for _, tc := range []struct {
-		name, mobileHint, userAgent string
-		newTab                      bool
-	}{
-		{"desktop", "?0", "Mozilla/5.0 (X11; Linux x86_64) Chrome/158.0", true},
-		{"Android mobile hint", "?1", "", false},
-		{"Pixel browser or TWA", "", "Mozilla/5.0 (Linux; Android 10; K) Chrome/158.0 Mobile Safari/537.36", false},
-		{"iPhone Safari", "", "Mozilla/5.0 (iPhone) Mobile/15E148 Safari/604.1", false},
+func TestShoppingCartHandoffControls(t *testing.T) {
+	_ = newTestServer(t)
+	for _, order := range []ordertypes.OrderView{
+		{TransferURL: "/instacart/order-transfers", Instacart: true},
+		{ReviewCartURL: "https://www.instacart.com/list", Instacart: true},
+		{ReviewCartURL: "https://www.qfc.com/cart"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/recipes?h=list", nil)
-			req.Header.Set("User-Agent", tc.userAgent)
-			req.Header.Set("Sec-CH-UA-Mobile", tc.mobileHint)
-			for _, order := range []ordertypes.OrderView{
-				{TransferURL: "/instacart/order-transfers", Instacart: true},
-				{ReviewCartURL: "https://www.instacart.com/list", Instacart: true},
-				{ReviewCartURL: "https://www.qfc.com/cart"},
-			} {
-				s.orderView = orderViewBuilderFunc(func(ordertypes.OrderViewInput) (*ordertypes.OrderView, error) { return &order, nil })
-				view := shoppingListPageView{Purchases: []shoppingPurchaseGroup{{Items: []shoppingPurchaseItem{{ProductID: "food", Buy: new(float64(1))}}}}}
-				view.User = &utypes.User{ID: "viewer"}
-				require.NoError(t, s.populateOrderView(req, &view))
-				var form bytes.Buffer
-				require.NoError(t, templates.ShoppingList.ExecuteTemplate(&form, "shopping_order_form", view.Order))
-				body := form.String()
-				if order.TransferURL != "" {
-					require.Contains(t, body, `method="POST" action="/instacart/order-transfers"`)
-					assert.Contains(t, body, `hx-boost="false"`)
-				} else {
-					require.Contains(t, body, `href="`+order.ReviewCartURL+`"`)
-				}
-				assert.Equal(t, tc.newTab, strings.Contains(body, `target="_blank"`))
-			}
-		})
+		var form bytes.Buffer
+		require.NoError(t, templates.ShoppingList.ExecuteTemplate(&form, "shopping_order_form", order))
+		body := form.String()
+		if order.TransferURL != "" {
+			assert.Contains(t, body, `hx-post="/instacart/order-transfers"`)
+			assert.Contains(t, body, `"Prefer":"return=minimal"`)
+			assert.NotContains(t, body, `target="_blank"`)
+		} else {
+			assert.Contains(t, body, `href="`+order.ReviewCartURL+`" target="_blank" rel="noopener noreferrer"`)
+		}
 	}
 }
 

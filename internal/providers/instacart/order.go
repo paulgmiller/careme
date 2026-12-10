@@ -14,6 +14,7 @@ import (
 	"careme/internal/auth"
 	"careme/internal/cache"
 	"careme/internal/httpx"
+	"careme/internal/orders"
 	ordertypes "careme/internal/orders/types"
 	"careme/internal/routing"
 )
@@ -105,12 +106,12 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	userID, ok := h.auth.GetUserIDFromRequest(r)
 	if !ok {
-		http.Redirect(w, r, "/sign-in?return_to_b64="+base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)), http.StatusSeeOther)
+		orders.Redirect(w, r, "/sign-in?return_to_b64="+base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)))
 		return
 	}
 	saved, err := loadOrderTransfer(r.Context(), h.cache, userID, key)
 	if err == nil {
-		http.Redirect(w, r, saved.Destination(input.ReturnURL), http.StatusSeeOther)
+		orders.Redirect(w, r, saved.Destination(input.ReturnURL))
 		return
 	}
 	if !errors.Is(err, cache.ErrNotFound) {
@@ -134,7 +135,7 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(r.Context(), w, err, "Unable to save Instacart transfer.")
 		return
 	}
-	http.Redirect(w, r, transfer.Destination(input.ReturnURL), http.StatusSeeOther)
+	orders.Redirect(w, r, transfer.Destination(input.ReturnURL))
 }
 
 func validOrderForm(key string, input ordertypes.TransferRequest) bool {
