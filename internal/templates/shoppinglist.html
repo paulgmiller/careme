@@ -25,6 +25,12 @@
         </div>
 
         {{template "shopping_content" .}}
+        {{if and .Generating .ServerSignedIn}}
+        {{/* A final poll can arrive while Clerk is refreshing the cookie. Keep the
+             one-time listener outside the swapped list so a guest response can't rearm it. */}}
+        <div hidden hx-get="" hx-trigger="guestListReady from:body once delay:1s"
+             hx-target="#shopping-content" hx-swap="outerHTML"></div>
+        {{end}}
       </div>
 
       <p class="text-center text-sm text-ink-500">Planned by Careme.</p>
@@ -291,8 +297,7 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_ready"}}
-        <div id="shopping-content" class="p-8"
-             {{if and .ExpectSession (not .ServerSignedIn)}}hx-get="" hx-trigger="load delay:1s" hx-target="this" hx-swap="outerHTML"{{end}}>
+        <div id="shopping-content" class="p-8">
           {{if .HelpMessage}}
           <input id="shopping-list-help-dismiss" type="checkbox" class="peer/help sr-only" />
           <aside id="shopping-list-help"

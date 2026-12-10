@@ -281,17 +281,19 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, templates.Init(&config.Config{})) })
 
 	for _, tc := range []struct {
-		name           string
-		signedIn       bool
-		cookieDelayMS  int
-		completeOnPoll int32
-		wantPolls      int32
-		wantHide       bool
+		name               string
+		signedIn           bool
+		cookieDelayMS      int
+		completeOnPoll     int32
+		expireOnCompletion bool
+		wantPolls          int32
+		wantHide           bool
 	}{
 		{name: "session valid on final poll", signedIn: true, completeOnPoll: 1, wantPolls: 1, wantHide: true},
 		{name: "session recovers after final poll", signedIn: true, cookieDelayMS: 1500, completeOnPoll: 1, wantPolls: 2, wantHide: true},
 		{name: "session recovers during progress", signedIn: true, cookieDelayMS: 1500, completeOnPoll: 2, wantPolls: 2, wantHide: true},
 		{name: "guest", completeOnPoll: 1, wantPolls: 1},
+		{name: "session expires before completion", signedIn: true, completeOnPoll: 2, expireOnCompletion: true, wantPolls: 3},
 		{name: "session recovers after retry", signedIn: true, cookieDelayMS: 4000, completeOnPoll: 2, wantPolls: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -335,6 +337,9 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 				if httpx.IsHTMX(r) {
 					// Publish completion on a specific poll so the browser sees the same sequence on slow CI runners.
 					poll := polls.Add(1)
+					if tc.expireOnCompletion && poll >= tc.completeOnPoll {
+						r.Header.Del("Cookie")
+					}
 					switch {
 					case poll < tc.completeOnPoll:
 						assert.NoError(t, generation.RecipeReady(r.Context(), hash, 0, recipe.ComputeHash()))

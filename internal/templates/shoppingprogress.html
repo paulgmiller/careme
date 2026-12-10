@@ -1,6 +1,5 @@
 {{define "shopping_progress"}}
 <div id="shopping-content" class="p-8"
-     {{if or .ServerSignedIn .ExpectSession}}hx-headers='{"X-Expect-Session":"true"}'{{end}}
      hx-get="" hx-trigger="every 1s" hx-target="this" hx-swap="outerHTML">
   <div class="mb-6 rounded-2xl border border-brand-200 bg-brand-50 p-4" role="status" aria-live="polite">
     <div class="flex items-center gap-3">
