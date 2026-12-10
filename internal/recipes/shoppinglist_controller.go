@@ -463,22 +463,23 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 }
 
 func generationReturnTo(r *http.Request, p *generatorParams) string {
-	target := httpx.LocalReferrer(r, &url.URL{})
-	query := target.Query()
-	switch target.Path {
-	case "":
-		target.Path = "/locations"
-		locations.SetStoreCoordinates(query, p.Location)
-	case "/", "/index.html", "/index.htm", "/locations":
-		// Chef notes are posted in the form body. Reopen the draft on this page.
-	default:
-		return target.String()
+	target := httpx.LocalReferrer(r, nil)
+	if target == nil {
+		// Browser privacy settings can omit Referer. Without a local page to
+		// restore, send the shopper home after sign-in.
+		slog.ErrorContext(r.Context(), "no local referrer for recipe generation, returning home", "location_id", p.Location.ID)
+		return "/"
 	}
+
+	// The referrer identifies the page, but the submitted store and latest
+	// Chef notes are in the POST body. Carry them into the return GET.
+	query := target.Query()
 	query.Set("location", p.Location.ID)
 	if p.Instructions != "" {
 		query.Set("chef_notes", p.Instructions)
 		target.Fragment = "chef-notes-" + p.Location.ID
 	} else {
+		// If the shopper cleared a restored note, the referrer still has the old text.
 		query.Del("chef_notes")
 	}
 	target.RawQuery = query.Encode()

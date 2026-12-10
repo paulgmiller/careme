@@ -668,12 +668,12 @@ func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.
 	for _, tc := range []struct{ referrer, notes, path, search string }{
 		{"http://example.com/locations?zip=94107", "", "/locations", "zip=94107"},
 		{"http://example.com/locations?zip=94105&location=old&chef_notes=old", "", "/locations", "zip=94105"},
-		{"", "", "/locations", "lat=37.8&lon=-122.4"},
+		{"http://example.com/locations?zip=94105&location=70001001&chef_notes=no+peanuts", "", "/locations", "zip=94105"},
 		{"http://example.com/locations?lat=37.8&lon=-122.4&instructions=seasonal", notes, "/locations", "lat=37.8&lon=-122.4&instructions=seasonal"},
 		{"http://example.com/?campaign=abc", notes, "/", "campaign=abc"},
 		{"http://example.com/index.html?campaign=abc", notes, "/index.html", "campaign=abc"},
-		{"", notes, "/locations", "lat=37.8&lon=-122.4"},
-		{"https://other.example/locations?zip=10001", notes, "/locations", "lat=37.8&lon=-122.4"},
+		{"http://example.com/recipes?h=existing&help=welcome", "", "/recipes", "h=existing&help=welcome"},
+		{"http://example.com/c/budget?utm_source=email", notes, "/c/budget", "utm_source=email"},
 	} {
 		form := url.Values{"location": {"70001001"}, "instructions": {tc.notes}}
 		req := httptest.NewRequest(http.MethodPost, "/recipes", strings.NewReader(form.Encode()))
@@ -697,13 +697,14 @@ func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.
 	}
 }
 
-func TestGenerationReturnToLocalReferrerWithoutChefNotesForm(t *testing.T) {
+func TestGenerationReturnToWithoutLocalReferrer(t *testing.T) {
 	t.Parallel()
 	p := DefaultParams(&locations.Location{ID: "70001001"}, time.Now())
-	for _, source := range []string{"/recipes?h=existing&help=welcome", "/c/budget?utm_source=email"} {
-		req := httptest.NewRequest(http.MethodPost, "/recipes", nil)
-		req.Header.Set("Referer", "http://example.com"+source)
-		assert.Equal(t, source, generationReturnTo(req, p))
+	p.Instructions = "Skip peanuts."
+	for _, referrer := range []string{"", "://bad", "https://other.example/locations?zip=10001"} {
+		r := httptest.NewRequest(http.MethodPost, "/recipes", nil)
+		r.Header.Set("Referer", referrer)
+		assert.Equal(t, "/", generationReturnTo(r, p))
 	}
 }
 
