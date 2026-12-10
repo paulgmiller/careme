@@ -85,7 +85,7 @@ Implement `recipes.StaplesBackend`: `IsID`, `Signature`, `FetchStaples`, and
 they do not add products to a cart. Return `ai.InputIngredient` entries with
 stable product IDs, descriptions, and available size, price, and aisle details.
 Wine lookup is part of the current interface; providers without it should return
-an explicit unsupported error. `FetchPantry` is an optional additional interface.
+an explicit unsupported error.
 
 Register the backend in `providerregistry.Factory.NewStaplesBackends` in
 `internal/providerregistry/staples.go`, and its identity in
@@ -197,7 +197,9 @@ See [docs/cache-layout.md](docs/cache-layout.md) for the authoritative cache key
 
 Run `careme -campaigns` to generate recipes and images for advertised stores with `Generate: true`, processing one campaign at a time through recipe and image generation. Ingredient grading and recipe images within each campaign remain concurrent. MN Food Club, TC Farm, and Nelson Grass Farm use weekly recipe hashes anchored to Monday in their local timezone (`America/Chicago`); other enabled stores use daily hashes. There is no hour or weekday restriction on generation; cached lists and images prevent repeated work for the same recipe hash. Smith Brothers Farms generation remains disabled, with its campaign redirect active. The job creates its own flex AI client and exits with an error if any due store fails. It reuses cached shopping lists and images, and retries incomplete work even when parameters were saved by an earlier attempt.
 
-For the three MNFoodClub storefronts and Smith Brothers Farms, recipe requests throughout the week resolve to Monday's list, including explicit dates within that week. The week switches on Monday at the existing 9 AM local store-day boundary. Previously shared hash links keep their original lists.
+Opening a store campaign such as `/c/issaquah` looks up the completed shopping list for the current store day. A hit opens `/recipes?h=<hash>`. A miss opens the nearby stores page at the advertised store, where the shopper can choose to start generation with `POST /recipes`.
+
+For the three MNFoodClub storefronts and Smith Brothers Farms, the campaign lookup uses Monday's list throughout the week. The week switches on Monday at the existing 9 AM local store-day boundary. Previously shared hash links keep their original lists.
 
 `deploy/cronjob-careme-advertised-recipes.yaml` runs the application image directly on `ADVERTISED_RECIPES_SCHEDULE`, at the top of each hour from 6–10 AM Pacific in production (`0 6-10 * * *`, `America/Los_Angeles`), with the same store, AI, auth, storage, and telemetry credentials used by the mail job. These five daily starts cover the store-day boundary across US timezones, plus one hour afterward. Cached output prevents duplicate generation within the same store day or week, and retries can finish incomplete work after 9 AM. It no longer calls the web server's generation endpoint. Kubernetes prevents overlapping scheduled runs and allows four job retries (five attempts total).
 
@@ -291,7 +293,7 @@ assembled. Failed API pages fail the import without partial results.
 With grading disabled,
 the displayed 10/10 scores are placeholders, not quality assessments. Enable
 grading with `INGREDIENT_GRADING_ENABLE=true` and configure `AI_API_KEY` to use
-the existing grading and nearest-ingredient lookup. Wine candidates include every
+ingredient grading. Wine candidates include every
 page of the Wine & Wine Alternatives category (BigCommerce category 178), using
 the same stock and pricing rules. Requested wine styles do not restrict this list.
 
@@ -359,7 +361,7 @@ on the next uncached weekly ingredient fetch. Ingredient and recipe hashes use
 Monday's date, switching weeks at 9 AM local time on Monday. No Smith Brothers
 Farms account credentials are required. Wine lookup is unsupported.
 
-### Ingredient embedding lookup
+### Ingredient grading
 
 Ingredient grading and wine pairing default to `gpt-6-luna` with reasoning
 disabled. Set `INGREDIENT_GRADING_MODEL=decisions` to use the OpenAI Decisions API
@@ -368,24 +370,6 @@ rubric, rounding its zero-based score and adding one for a 1–10 ingredient gra
 and requires `AI_API_KEY`. Each uncached ingredient gets its own Decisions
 request, with up to 64 concurrent requests per grader instance. Explicit model names select the
 Responses grader; recipe generation uses `gpt-6.1-sol` and meal planning uses `gpt-6.1-sol`.
-
-With `AI_API_KEY` configured and `INGREDIENT_GRADING_ENABLE=1`, grading stores an
-OpenAI `text-embedding-3-small` embedding of each ingredient description alongside
-its grade, using a separate embedding cache keyed by model, dimensions, and
-description. Existing grades are reused when missing embeddings are filled in;
-changing the grader does not invalidate embeddings.
-
-Find the nearest ingredient in a store's current staple catalog:
-
-```sh
-INGREDIENT_GRADING_ENABLE=1 go run ./cmd/ingredients -location 70100023 -ingredient "broccoli"
-```
-
-Add `-limit 10` for more neighbors. Results are JSON with ingredient metadata,
-grade, and cosine similarity, ordered from closest to furthest. The first lookup
-may fetch and grade the store catalog; subsequent lookups reuse cached product
-grades and embeddings. Store provider credentials are the same as for the
-existing ingredients command. Recipe generation context is unchanged.
 
 See [Kroger staples diagnostics and query study](docs/kroger-staples-study.md) for catalog inspection and query optimization.
 

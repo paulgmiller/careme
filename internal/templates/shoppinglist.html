@@ -38,7 +38,7 @@
 </html>
 
 {{define "shopping_finalize_controls"}}
-<div id="shopping-finalize-controls" {{template "shopping_finalize_refresh" .}} class="mt-10 flex flex-wrap items-center gap-4">
+<div id="shopping-finalize-controls" {{template "shopping_finalize_refresh" .}} class="mt-10 space-y-8">
   {{template "shopping_finalize_controls_content" .}}
 </div>
 {{end}}
@@ -52,6 +52,7 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_finalize_controls_content"}}
+<div class="flex flex-wrap items-center gap-4">
   {{if .Order}}
   {{template "shopping_order_form" .Order}}
   {{else if .Finalized}}
@@ -65,7 +66,7 @@ hx-sync="this:drop"
             hx-disabled-elt="this"
             hx-indicator="#shopping-finalize-status"
             hx-on::before-request="document.getElementById('shopping-finalize-error').hidden = true"
-            hx-on::after-request="if (!event.detail.successful) document.getElementById('shopping-finalize-error').hidden = false"{{else}}disabled
+            hx-on::error="document.getElementById('shopping-finalize-error').hidden = false"{{else}}disabled
             aria-disabled="true"
             aria-describedby="finalize-help"{{end}}
             class="inline-flex items-center justify-center rounded-lg px-4 py-2.5 text-sm font-semibold shadow-md transition focus:outline-none focus:ring-2 focus:ring-offset-2 {{if .HasSavedRecipes}}bg-action-green-500 text-white hover:bg-action-green-600 focus:ring-action-green-300 disabled:cursor-not-allowed disabled:opacity-70{{else}}cursor-not-allowed bg-gray-200 text-gray-500 shadow-none focus:ring-gray-300{{end}}">
@@ -88,10 +89,14 @@ hx-sync="this:drop"
     Add at least one recipe to assemble your shopping list.
   </p>
   {{end}}
+</div>
+{{if .Finalized}}
+{{template "shopping_purchase_section" .}}
+{{end}}
 {{end}}
 
 {{define "shopping_finalize_controls_response"}}
-<div id="shopping-finalize-controls" hx-swap-oob="outerHTML" {{template "shopping_finalize_refresh" .}} class="mt-10 flex flex-wrap items-center gap-4">
+<div id="shopping-finalize-controls" hx-swap-oob="outerHTML" {{template "shopping_finalize_refresh" .}} class="mt-10 space-y-8">
   {{template "shopping_finalize_controls_content" .}}
 </div>
 {{end}}
@@ -355,10 +360,6 @@ hx-sync="this:drop"
             {{end}}
 
             {{template "shopping_finalize_controls" .}}
-
-            {{if .Finalized}}
-            {{template "shopping_purchase_section" .}}
-            {{end}}
           </div>
           {{if .AdminURL}}
           <p class="mt-8 text-center text-[0.6875rem] text-ink-400">

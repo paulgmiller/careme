@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"careme/internal/cache"
+	"careme/internal/httpx"
 	"careme/internal/templates"
 )
 
@@ -50,11 +51,11 @@ func (s *server) handleGenerateStepImage(w http.ResponseWriter, r *http.Request)
 
 	recipe, err := s.SingleFromCache(r.Context(), hash)
 	if err != nil {
-		status := http.StatusInternalServerError
 		if errors.Is(err, cache.ErrNotFound) {
-			status = http.StatusNotFound
+			http.Error(w, "could not fetch recipe", http.StatusNotFound)
+			return
 		}
-		http.Error(w, "could not fetch recipe", status)
+		httpx.InternalError(r.Context(), w, err, "could not fetch recipe", "hash", hash)
 		return
 	}
 
@@ -66,8 +67,7 @@ func (s *server) handleGenerateStepImage(w http.ResponseWriter, r *http.Request)
 	// use a job id to prevent double generation? Hard to do through ui but easy with posts.
 	exists, err := s.images.Exists(r.Context(), imageID)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "failed to check step image", "image", imageID, "error", err)
-		http.Error(w, "unable to check illustration", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "unable to check illustration", "step", "check step image", "image", imageID)
 		return
 	}
 	if !exists {
@@ -80,10 +80,9 @@ func (s *server) handleGenerateStepImage(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		if err := s.images.Save(ctx, imageID, image); err != nil {
-			slog.ErrorContext(ctx, "failed to save step image", "image", imageID, "error", err)
-			http.Error(w, "unable to save illustration", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "unable to save illustration", "step", "save step image", "image", imageID)
 			return
 		}
 	}
-	renderHTML(w, templates.Recipe, "step_image", stepImageView{Hash: hash, Number: step, HasImage: true, ServerSignedIn: true})
+	renderHTML(r.Context(), w, templates.Recipe, "step_image", stepImageView{Hash: hash, Number: step, HasImage: true, ServerSignedIn: true})
 }

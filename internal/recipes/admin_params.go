@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"careme/internal/cache"
+	"careme/internal/httpx"
 )
 
 func AdminParamsJSON(c cache.Cache) http.Handler {
@@ -23,8 +24,7 @@ func AdminParamsJSON(c cache.Cache) http.Handler {
 				http.Error(w, "parameters not found in cache", http.StatusNotFound)
 				return
 			}
-			slog.ErrorContext(r.Context(), "failed to load params for admin json", "hash", hash, "error", err)
-			http.Error(w, "failed to load parameters", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "failed to load parameters", "step", "load params for admin json", "hash", hash)
 			return
 		}
 

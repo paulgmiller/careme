@@ -106,8 +106,7 @@ func (h *handler) handleGet(w http.ResponseWriter, r *http.Request) {
 		ServerSignedIn:  true,
 	}
 	if err := templates.FarmersMarket.Execute(w, data); err != nil {
-		slog.ErrorContext(r.Context(), "farmers market template execute error", "error", err)
-		http.Error(w, "template error", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "template error", "step", "farmers market template execute error")
 	}
 }
 
@@ -156,8 +155,7 @@ func (h *handler) handlePost(w http.ResponseWriter, r *http.Request) {
 		Message:    "Looking through your market photos.",
 	}
 	if err := h.statusStore.save(ctx, status); err != nil {
-		slog.ErrorContext(ctx, "failed to save farmers market analysis status", "error", err)
-		http.Error(w, "Could not start looking through those photos. Try again, chef.", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "Could not start looking through those photos. Try again, chef.", "step", "save farmers market analysis status")
 		return
 	}
 

@@ -27,6 +27,7 @@ import (
 	"careme/internal/farmersmarket"
 	"careme/internal/httpx"
 	"careme/internal/locations"
+	"careme/internal/logsetup"
 	ordertypes "careme/internal/orders/types"
 	"careme/internal/providerregistry"
 	"careme/internal/recipes"
@@ -261,6 +262,15 @@ func (a shoppingSessionAuth) GetUserIDFromRequest(r *http.Request) (string, bool
 	return a.AuthClient.GetUserIDFromRequest(r)
 }
 
+func (a shoppingSessionAuth) WithAuthHTTP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, ok := a.GetUserIDFromRequest(r); ok {
+			r = r.WithContext(logsetup.WithUserID(r.Context(), user))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func TestShoppingPollRecoversSession(t *testing.T) {
 	chrome, err := exec.LookPath("google-chrome")
 	if err != nil {
@@ -288,7 +298,8 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 			params := recipes.DefaultParams(&locations.Location{ID: "70000123", Name: "Test Store"}, time.Now())
 			var pages, polls atomic.Int32
 			store := cache.NewInMemoryCache()
-			mux := newTestWebMux(t, cfg, store, shoppingSessionAuth{AuthClient: auth.Mock(cfg), signedIn: tc.signedIn})
+			mockAuth := shoppingSessionAuth{AuthClient: auth.Mock(cfg), signedIn: tc.signedIn}
+			mux := newTestWebMux(t, cfg, store, mockAuth)
 			recipeStore := recipes.IO(store)
 			hash := params.Hash()
 			recipe := ai.Recipe{Title: "Braised beans", Instructions: []string{"Simmer the beans."}, OriginHash: hash}
@@ -315,9 +326,10 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 				});`, tc.signedIn, tc.cookieDelayMS, recipe.ComputeHash())
 				assert.NoError(t, err)
 			})
+			handler := rootMiddleware(mockAuth, mux)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/recipes" {
-					mux.ServeHTTP(w, r)
+					handler.ServeHTTP(w, r)
 					return
 				}
 				if httpx.IsHTMX(r) {
@@ -330,7 +342,7 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 						err := recipeStore.SaveShoppingList(r.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, hash)
 						assert.NoError(t, err)
 					}
-					mux.ServeHTTP(w, r)
+					handler.ServeHTTP(w, r)
 					return
 				}
 				pages.Add(1)
@@ -344,12 +356,13 @@ func TestShoppingPollRecoversSession(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			// Allow for cold Chrome startup on CI before the page's virtual clock starts.
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			dom, err := exec.CommandContext(ctx, chrome, "--headless", "--no-sandbox", "--disable-gpu",
 				"--user-data-dir="+t.TempDir(), "--dump-dom", "--virtual-time-budget=5000",
 				srv.URL+"/recipes?h="+hash).Output()
-			require.NoError(t, err)
+			require.NoError(t, err, "Chrome dump-dom (context: %v, pages: %d, polls: %d)", ctx.Err(), pages.Load(), polls.Load())
 			assert.EqualValues(t, 1, pages.Load(), "recovery must preserve the open document")
 			assert.Equal(t, tc.wantPolls, polls.Load())
 			assert.Contains(t, string(dom), `hx-post="/recipe/`+recipe.ComputeHash()+`/save"`)
@@ -392,6 +405,36 @@ func TestHomeShowsFavoriteStoreChefNotesEvenWhenNameLookupFails(t *testing.T) {
 	}
 }
 
+func TestChefNotesReturnToStoreForm(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := srv.Client()
+	search := "/locations?zip=90005"
+	store := extractLocationID(t, mustGetBody(t, client, srv.URL+search))
+	mustPostFormBody(t, client, srv.URL+"/user", url.Values{"favorite_store": {store}})
+	draft := url.Values{"location": {store}, "chef_notes": {"Use beans & rice."}, "zip": {"90005"}, "instructions": {"Cook for two."}}
+	for _, path := range []string{"/", "/locations"} {
+		body := mustGetBody(t, client, srv.URL+path+"?"+draft.Encode())
+		require.Contains(t, body, `id="chef-notes-`+store+`"`)
+		assert.Equal(t, 1, strings.Count(body, "Use beans &amp; rice.</textarea>"))
+		assert.Regexp(t, `type="checkbox"[^>]* checked`, body)
+		assert.Contains(t, body, `method="POST" action="/recipes"`)
+		if path == "/locations" {
+			// Each store has two quick-build forms and an editable Chef notes form.
+			assert.Equal(t, 2, strings.Count(body, `name="instructions" value="Use beans &amp; rice."`))
+			assert.Equal(t, 2, strings.Count(body, `name="instructions" value="Cook for two."`))
+			assert.Equal(t, 1, strings.Count(body, "Cook for two.</textarea>"))
+		}
+	}
+	mustPostFormBody(t, client, srv.URL+"/user", url.Values{"favorite_store": {"70500874"}})
+	resp := mustGet(t, client, srv.URL+"/?"+draft.Encode())
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+	require.Equal(t, "/", resp.Request.URL.Path)
+	body := readAll(t, resp.Body)
+	assert.Contains(t, body, `id="chef-notes-70500874"`)
+	assert.Contains(t, body, "Use beans &amp; rice.</textarea>")
+}
+
 func TestHomeRoutesAreExplicit(t *testing.T) {
 	srv := newTestServer(t)
 	defer srv.Close()
@@ -424,7 +467,8 @@ func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 
 	cfg := &config.Config{Mocks: config.MockConfig{Enable: true}}
-	return httptest.NewServer(newTestWebMux(t, cfg, cache.NewInMemoryCache(), auth.Mock(cfg)))
+	mockAuth := auth.Mock(cfg)
+	return httptest.NewServer(rootMiddleware(mockAuth, newTestWebMux(t, cfg, cache.NewInMemoryCache(), mockAuth)))
 }
 
 func newTestWebMux(t *testing.T, cfg *config.Config, cacheStore cache.ListCache, mockAuth auth.AuthClient) *http.ServeMux {
@@ -451,10 +495,8 @@ func newTestWebMux(t *testing.T, cfg *config.Config, cacheStore cache.ListCache,
 	}
 
 	rootMux := http.NewServeMux()
-	appRoutes := routing.Wrap(rootMux, func(h http.Handler) http.Handler {
-		return mockAuth.WithAuthHTTP(appMiddleware(h))
-	})
-	infraRoutes := routing.Wrap(rootMux, baseMiddleware)
+	appRoutes := routing.Wrap(rootMux, updateSessionCookie)
+	infraRoutes := rootMux
 	static.Register(infraRoutes)
 	locationServer := locations.NewServer(locationStorage, centroids, userStorage, fakeProduceScorer{})
 	locationServer.Register(appRoutes, mockAuth)
@@ -472,7 +514,7 @@ func newTestWebMux(t *testing.T, cfg *config.Config, cacheStore cache.ListCache,
 	farmersMarketStore := farmersmarket.NewStore(cacheStore)
 	farmersMarketUploader := farmersmarket.NewUploader(farmersMarketStore)
 	farmersmarket.NewHandler(farmersMarketUploader, cacheStore, mockAuth, farmersmarket.MockExtractor{}).Register(appRoutes)
-	campaigns.Register(appRoutes, userStorage, mockAuth)
+	campaigns.Register(appRoutes, userStorage, mockAuth, locationStorage, recipes.IO(cacheStore))
 	home{userStorage, locationStorage, mockAuth}.register(appRoutes)
 
 	ro := &readyOnce{}

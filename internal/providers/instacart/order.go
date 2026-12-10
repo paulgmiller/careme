@@ -13,6 +13,7 @@ import (
 
 	"careme/internal/auth"
 	"careme/internal/cache"
+	"careme/internal/httpx"
 	"careme/internal/orders"
 	ordertypes "careme/internal/orders/types"
 	"careme/internal/routing"
@@ -114,7 +115,7 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !errors.Is(err, cache.ErrNotFound) {
-		http.Error(w, "Unable to read Instacart transfer.", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to read Instacart transfer.")
 		return
 	}
 	transfer := ordertypes.Transfer{TransferID: key, Status: ordertypes.TransferPending}
@@ -131,7 +132,7 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 		transfer.CartURL = destination
 	}
 	if err := saveOrderTransfer(r.Context(), h.cache, userID, key, transfer, cache.Unconditional()); err != nil {
-		http.Error(w, "Unable to save Instacart transfer.", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to save Instacart transfer.")
 		return
 	}
 	orders.Redirect(w, r, transfer.Destination(input.ReturnURL))

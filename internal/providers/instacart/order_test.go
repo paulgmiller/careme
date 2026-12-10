@@ -9,7 +9,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -283,50 +282,28 @@ func TestRejectedSessionReachesOrderSignIn(t *testing.T) {
 	handler.auth = authClient
 	mux := http.NewServeMux()
 	handler.Register(routing.Wrap(mux, authClient.WithAuthHTTP))
-	mux.HandleFunc("GET /sign-in", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	server := httptest.NewTLSServer(mux)
-	t.Cleanup(server.Close)
-
-	origin, err := url.Parse(server.URL)
-	require.NoError(t, err)
+	input := orderInput()
 	// A decodable JWT without a key ID triggers Clerk's verification failure locally.
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256"}`))
-	input := orderInput()
 	for _, tc := range []struct {
-		name    string
-		minimal bool
+		name   string
+		prefer string
+		status int
 	}{
-		{"native form", false},
-		{"shopping page", true},
+		{"native form", "", http.StatusSeeOther},
+		{"shopping page", "return=minimal", http.StatusNoContent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			jar, err := cookiejar.New(nil)
-			require.NoError(t, err)
-			jar.SetCookies(origin, []*http.Cookie{{Name: "__session", Value: header + ".e30.AA", Path: "/", Secure: true}})
-			client := &http.Client{Transport: server.Client().Transport, Jar: jar}
-			req, err := http.NewRequest(http.MethodPost, server.URL+orderTransferURL, strings.NewReader(orderForm(t, input, "list-hash").Encode()))
-			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, orderTransferURL, strings.NewReader(orderForm(t, input, "list-hash").Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			if tc.minimal {
-				req.Header.Set("Prefer", "return=minimal")
-			}
-			resp, err := client.Do(req)
-			require.NoError(t, err)
-			defer func() { _ = resp.Body.Close() }()
-			destination := resp.Request.URL
-			if tc.minimal {
-				require.Equal(t, http.StatusNoContent, resp.StatusCode)
-				require.NotNil(t, resp.Request.Response)
-				assert.Equal(t, http.StatusTemporaryRedirect, resp.Request.Response.StatusCode)
-				assert.Equal(t, http.MethodPost, resp.Request.Method)
-				destination, err = resp.Location()
-				require.NoError(t, err)
-			} else {
-				assert.Equal(t, http.StatusOK, resp.StatusCode)
-			}
-			assert.Equal(t, "/sign-in", destination.Path)
-			assert.Equal(t, base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)), destination.Query().Get("return_to_b64"))
-			assert.Empty(t, jar.Cookies(origin))
+			req.Header.Set("Prefer", tc.prefer)
+			req.AddCookie(&http.Cookie{Name: "__session", Value: header + ".e30.AA"})
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, req)
+
+			require.Equal(t, tc.status, response.Code)
+			assert.Equal(t, "/sign-in?return_to_b64="+base64.RawURLEncoding.EncodeToString([]byte(input.ReturnURL)), response.Header().Get("Location"))
+			assert.Empty(t, response.Header().Values("Set-Cookie"))
 		})
 	}
 }

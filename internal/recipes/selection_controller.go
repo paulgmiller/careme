@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -56,8 +57,7 @@ func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
 			redirectToAccountRequired(w, r, auth.AccountRequiredAddRecipe, returnTo)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load user for recipe save", "error", err)
-		http.Error(w, "unable to load account", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "unable to load account", "operation", "save recipe")
 		return
 	}
 	recipe, err := s.saveRecipeForUser(ctx, currentUser, shoppingListHash, recipeHash)
@@ -66,14 +66,12 @@ func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "recipe not found", http.StatusNotFound)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to save recipe", "shoppingListHash", shoppingListHash, "recipe_hash", recipeHash, "error", err)
-		http.Error(w, "failed to save recipe", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to save recipe", "shoppingListHash", shoppingListHash, "recipe_hash", recipeHash)
 		return
 	}
 
-	if err := s.writeRecipeSelectionResponse(ctx, w, r, recipeHash, *recipe, shoppingListHash, true); err != nil {
-		slog.ErrorContext(ctx, "failed to render save response", "hash", recipeHash, "error", err)
-		http.Error(w, "failed to write response", http.StatusInternalServerError)
+	if err := s.writeRecipeSelectionResponse(ctx, w, r, currentUser, recipeHash, *recipe, shoppingListHash, true); err != nil {
+		httpx.InternalError(ctx, w, err, "failed to write response", "step", "render save response", "hash", recipeHash)
 	}
 }
 
@@ -110,16 +108,6 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
-	if err != nil {
-		if errors.Is(err, auth.ErrNoSession) {
-			redirectToSignIn(w, r, http.StatusUnauthorized)
-			return
-		}
-		slog.ErrorContext(ctx, "failed to load user for recipe dismiss", "error", err)
-		http.Error(w, "unable to load account", http.StatusInternalServerError)
-		return
-	}
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
@@ -130,16 +118,28 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "recipe list hash not found", http.StatusBadRequest)
 		return
 	}
+
+	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
+	if err != nil {
+		if errors.Is(err, auth.ErrNoSession) {
+			returnTo := "/recipe/" + url.PathEscape(recipeHash)
+			if !isSingleRecipeAction(r) {
+				returnTo = shoppingListArgs(map[string]string{queryArgHash: selectionHash})
+			}
+			redirectHTMXToSignIn(w, r, returnTo)
+			return
+		}
+		httpx.InternalError(ctx, w, err, "unable to load account", "operation", "dismiss recipe")
+		return
+	}
 	selection, err := s.loadRecipeSelection(ctx, currentUser.ID, selectionHash)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to load recipe selection for dismiss", "selection_hash", selectionHash, "error", err)
-		http.Error(w, "failed to dismiss recipe", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to dismiss recipe", "step", "load selection", "selection_hash", selectionHash)
 		return
 	}
 	selection.markDismissed(recipeHash)
 	if err := s.saveRecipeSelection(ctx, currentUser.ID, selectionHash, selection); err != nil {
-		slog.ErrorContext(ctx, "failed to save recipe selection for dismiss", "selection_hash", selectionHash, "error", err)
-		http.Error(w, "failed to dismiss recipe", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to dismiss recipe", "step", "save selection", "selection_hash", selectionHash)
 		return
 	}
 
@@ -149,53 +149,61 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "recipe not found", http.StatusNotFound)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load recipe for dismiss response", "hash", recipeHash, "error", recipeErr)
-		http.Error(w, "failed to dismiss recipe", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, recipeErr, "failed to dismiss recipe", "step", "load recipe", "hash", recipeHash)
 		return
 	}
 	if err := s.storage.SetRecipeSaved(currentUser, userRecipe(*recipe), false /* saved */); err != nil {
-		slog.ErrorContext(ctx, "failed to record dismissed recipe", "error", err)
-		http.Error(w, "failed to dismiss recipe", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to dismiss recipe", "step", "record dismissal")
 		return
 	}
 
-	if err := s.writeRecipeSelectionResponse(ctx, w, r, recipeHash, *recipe, selectionHash, false); err != nil {
-		slog.ErrorContext(ctx, "failed to render dismiss response", "hash", recipeHash, "error", err)
-		http.Error(w, "failed to write response", http.StatusInternalServerError)
+	if err := s.writeRecipeSelectionResponse(ctx, w, r, currentUser, recipeHash, *recipe, selectionHash, false); err != nil {
+		httpx.InternalError(ctx, w, err, "failed to write response", "step", "render dismiss response", "hash", recipeHash)
 	}
 }
 
-func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.ResponseWriter, r *http.Request, recipeHash string, recipe ai.Recipe, shoppingListHash string, saved bool) error {
+func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.ResponseWriter, r *http.Request, currentUser *utypes.User, recipeHash string, recipe ai.Recipe, shoppingListHash string, saved bool) error {
 	var response bytes.Buffer
 	if isSingleRecipeAction(r) {
 		if err := templates.Recipe.ExecuteTemplate(&response, "recipe_save_action", newRecipeSaveActionView(recipe, shoppingListHash, saved)); err != nil {
 			return fmt.Errorf("render recipe save action: %w", err)
 		}
-	} else {
-		if err := writeShoppingRecipeCard(&response, recipe, shoppingRecipeInput{
-			Saved:              saved,
-			Dismissed:          !saved,
-			ShoppingListHash:   shoppingListHash,
-			WineRecommendation: s.wineRecommendationForCard(ctx, recipeHash),
-			HasImage:           s.recipeImageExistsForCard(ctx, recipeHash),
-			ServerSignedIn:     true,
-			Ready:              true,
-		}); err != nil {
-			return fmt.Errorf("render shopping recipe card: %w", err)
-		}
-
-		// Can finalize after any adds.
-		if err := templates.ShoppingList.ExecuteTemplate(&response, "shopping_finalize_controls_response", newShoppingFinalizeView(shoppingListHash)); err != nil {
-			return fmt.Errorf("render shopping finalize controls: %w", err)
-		}
-
+		return sendRecipeSelectionResponse(w, saved, response.Bytes())
 	}
 
+	// HTMX replaces the recipe card and updates the shopping list section out of band.
+	if err := writeShoppingRecipeCard(&response, recipe, shoppingRecipeInput{
+		Saved:              saved,
+		Dismissed:          !saved,
+		ShoppingListHash:   shoppingListHash,
+		WineRecommendation: s.wineRecommendationForCard(ctx, recipeHash),
+		HasImage:           s.recipeImageExistsForCard(ctx, recipeHash),
+		ServerSignedIn:     true,
+		Ready:              true,
+	}); err != nil {
+		return fmt.Errorf("render shopping recipe card: %w", err)
+	}
+
+	params, err := s.ParamsFromCache(ctx, shoppingListHash)
+	if err != nil {
+		return fmt.Errorf("load shopping list parameters: %w", err)
+	}
+	view, err := s.shoppingListViewForRequest(r, shoppingListViewInput{params: params, hash: shoppingListHash, currentUser: currentUser})
+	if err != nil {
+		return err
+	}
+	if err := templates.ShoppingList.ExecuteTemplate(&response, "shopping_finalize_controls_response", view); err != nil {
+		return fmt.Errorf("render shopping finalize controls: %w", err)
+	}
+	return sendRecipeSelectionResponse(w, saved, response.Bytes())
+}
+
+func sendRecipeSelectionResponse(w http.ResponseWriter, saved bool, body []byte) error {
 	httpx.SetHTMLContentType(w)
 	if saved {
 		w.Header().Set("HX-Trigger", `{"careme:saved-recipes-changed":{},"careme:recipe-saved":{}}`)
 	}
-	if _, err := w.Write(response.Bytes()); err != nil {
+	if _, err := w.Write(body); err != nil {
 		return fmt.Errorf("write recipe selection response: %w", err)
 	}
 	return nil

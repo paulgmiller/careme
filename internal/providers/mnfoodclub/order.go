@@ -14,6 +14,7 @@ import (
 
 	"careme/internal/auth"
 	"careme/internal/cache"
+	"careme/internal/httpx"
 	"careme/internal/orders"
 	ordertypes "careme/internal/orders/types"
 	"careme/internal/routing"
@@ -127,7 +128,7 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !errors.Is(err, cache.ErrNotFound) {
-		http.Error(w, "Unable to read MN Food Club transfer.", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to read MN Food Club transfer.")
 		return
 	}
 	request := orderItems(input)
@@ -137,7 +138,7 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	email, err := h.auth.GetUserEmail(r.Context(), userID)
 	if err != nil {
-		http.Error(w, "Unable to load your email for MN Food Club.", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to load your email for MN Food Club.")
 		return
 	}
 	if email != "" {
@@ -145,7 +146,7 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	transfer := ordertypes.Transfer{Status: ordertypes.TransferPending}
 	if err := saveOrderTransfer(r.Context(), h.cache, userID, key, transfer, cache.IfNoneMatch()); err != nil {
-		http.Error(w, "Unable to start MN Food Club transfer.", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to start MN Food Club transfer.")
 		return
 	}
 	// The partner scopes keys to the integration, so scope ours to the Careme user too.
@@ -160,7 +161,7 @@ func (h *orderHandler) handleOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	// TODO: Use ETags/IfMatch; result writes currently overwrite on a race.
 	if err := saveOrderTransfer(r.Context(), h.cache, userID, key, transfer, cache.Unconditional()); err != nil {
-		http.Error(w, "Unable to save MN Food Club transfer.", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to save MN Food Club transfer.")
 		return
 	}
 	redirectOrder(w, r, transfer, input.ReturnURL)

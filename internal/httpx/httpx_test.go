@@ -1,6 +1,11 @@
 package httpx
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -8,6 +13,45 @@ import (
 
 	"github.com/stretchr/testify/assert"
 )
+
+func TestInternalError(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+		err    error
+		status int
+	}{
+		{"client disconnected", true, fmt.Errorf("lookup: %w", context.Canceled), 499},
+		{"backend canceled", false, context.Canceled, 500},
+		{"backend failed during disconnect", true, errors.New("database failed"), 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs.Reset()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancel {
+				cancel()
+			}
+			w := httptest.NewRecorder()
+			InternalError(ctx, w, tc.err, "Search failed", "step", "lookup")
+			assert.Equal(t, tc.status, w.Code)
+			if tc.status == 499 {
+				assert.Empty(t, logs.String())
+				assert.Empty(t, w.Body.String())
+			} else {
+				assert.Contains(t, logs.String(), `msg="Search failed"`)
+				assert.Contains(t, logs.String(), "step=lookup")
+				assert.Contains(t, logs.String(), tc.err.Error())
+				assert.Equal(t, "Search failed\n", w.Body.String())
+			}
+		})
+	}
+}
 
 func TestSetHTMLContentType(t *testing.T) {
 	response := httptest.NewRecorder()
@@ -56,18 +100,19 @@ func TestRequestPath(t *testing.T) {
 	}
 }
 
-func TestLocalReferrerPath(t *testing.T) {
+func TestLocalReferrer(t *testing.T) {
 	tests := []struct {
 		name     string
 		referrer string
 		host     string
 		want     string
 	}{
-		{name: "missing", host: "careme.test", want: "/"},
+		{name: "missing", host: "careme.test"},
 		{name: "local path", referrer: "/recipes?h=hash", host: "careme.test", want: "/recipes?h=hash"},
+		{name: "network path with another host", referrer: "//example.com/recipes", host: "careme.test"},
 		{name: "same host absolute URL", referrer: "https://careme.test/recipes?h=hash", host: "careme.test", want: "/recipes?h=hash"},
-		{name: "other host", referrer: "https://example.com/recipes?h=hash", host: "careme.test", want: "/"},
-		{name: "malformed", referrer: "://bad", host: "careme.test", want: "/"},
+		{name: "other host", referrer: "https://example.com/recipes?h=hash", host: "careme.test"},
+		{name: "malformed", referrer: "://bad", host: "careme.test"},
 	}
 
 	for _, tt := range tests {
@@ -75,7 +120,9 @@ func TestLocalReferrerPath(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, "https://"+tt.host+"/recipes", nil)
 			request.Header.Set("Referer", tt.referrer)
 
-			assert.Equal(t, tt.want, LocalReferrerPath(request))
+			target, ok := LocalReferrer(request)
+			assert.Equal(t, tt.want != "", ok)
+			assert.Equal(t, tt.want, target.String())
 		})
 	}
 }

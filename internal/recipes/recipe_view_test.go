@@ -211,7 +211,7 @@ func TestFormatRecipeHTML_NoFinalizeOrRegenerate(t *testing.T) {
 	}
 	assert.Contains(t, html, `hx-trigger="submit, input delay:1s from:#feedback"`)
 	assert.Contains(t, html, `hx-sync="#feedback-panel:queue last"`)
-	assert.Contains(t, html, `Could not save. Try again, chef.`)
+	assert.Contains(t, html, `hx-on::error="document.getElementById('feedback-status').textContent='Could not save. Try again, chef.';"`)
 	assert.NotContains(t, html, `Save feedback`)
 	assert.NotContains(t, html, `feedback-retry`)
 	assert.Contains(t, html, `event.detail.shouldSwap=false`)
@@ -483,7 +483,7 @@ func TestFormatRecipeThreadHTML_SortsNewestFirst(t *testing.T) {
 		PromptCacheKey: "careme:store-day:v1:test",
 	}, "recipe123")
 	require.NoError(t, err)
-	renderHTML(w, templates.Recipe, "recipe_thread", view)
+	renderHTML(t.Context(), w, templates.Recipe, "recipe_thread", view)
 	body := assertHTTPSuccess(t, w)
 
 	newerIndex := strings.Index(body, "newer question")
@@ -513,7 +513,7 @@ func TestFormatRecipeThreadHTML_RendersEmptyContinuationFields(t *testing.T) {
 	w := httptest.NewRecorder()
 	view, err := newRecipeThreadView(nil, true, ai.ResponseRef{}, "recipe123")
 	require.NoError(t, err)
-	renderHTML(w, templates.Recipe, "recipe_thread", view)
+	renderHTML(t.Context(), w, templates.Recipe, "recipe_thread", view)
 	body := assertHTTPSuccess(t, w)
 
 	assert.Contains(t, body, `name="response_id" value=""`)
@@ -541,7 +541,7 @@ func TestRecipeAnswersRenderLimitedMarkdown(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			renderHTML(w, templates.Recipe, tc.template, tc.view)
+			renderHTML(t.Context(), w, templates.Recipe, tc.template, tc.view)
 			body := assertHTTPSuccess(t, w)
 			isValidHTML(t, body)
 			assert.Contains(t, body, "<strong>1 cup dry basmati rice</strong>")

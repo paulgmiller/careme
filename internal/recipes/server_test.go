@@ -20,7 +20,6 @@ import (
 	"careme/internal/ai"
 	"careme/internal/auth"
 	"careme/internal/cache"
-	"careme/internal/config"
 	"careme/internal/guest"
 	"careme/internal/locations"
 	"careme/internal/recipes/feedback"
@@ -194,87 +193,6 @@ func TestHandleRetryGenerationKicksAndRedirects(t *testing.T) {
 	assert.NotContains(t, status.Failed, "first attempt failed")
 }
 
-func TestHandleRecipesLocationAsksBeforeInteractiveGeneration(t *testing.T) {
-	t.Parallel()
-	location := &locations.Location{
-		ID:      "70100023",
-		Name:    "Test Store",
-		ZipCode: "94105",
-	}
-	generator := &captureKickgenerationGenerator{called: make(chan struct{}, 1)}
-	s := newTestServer(t,
-		withTestGenerator(generator),
-		withTestLocationServer(staticLocationLookup{location: location}),
-	)
-	p := DefaultParams(location, time.Date(2026, 7, 29, 9, 0, 0, 0, time.UTC))
-	require.NoError(t, s.SaveParams(t.Context(), p))
-
-	req := httptest.NewRequest(http.MethodGet, "/recipes?location=70100023&date=2026-07-29&help=Save+two+dinners", nil)
-	rr := httptest.NewRecorder()
-	s.handleRecipes(rr, req)
-
-	require.Equal(t, http.StatusSeeOther, rr.Code)
-	canonical, err := url.Parse(rr.Header().Get("Location"))
-	require.NoError(t, err)
-	assert.Equal(t, "/recipes", canonical.Path)
-	assert.Equal(t, p.Hash(), canonical.Query().Get(queryArgHash))
-	assert.Equal(t, "Save two dinners", canonical.Query().Get(QueryArgHelp))
-
-	followReq := httptest.NewRequest(http.MethodGet, canonical.String(), nil)
-	followRR := httptest.NewRecorder()
-	s.handleRecipes(followRR, followReq)
-
-	require.Equal(t, http.StatusOK, followRR.Code)
-	assert.Contains(t, followRR.Body.String(), "Try again, chef")
-	assert.Contains(t, followRR.Body.String(), `method="POST"`)
-	assert.Contains(t, followRR.Body.String(), `action="/recipes/`+p.Hash()+`/retry"`)
-	select {
-	case <-generator.called:
-		t.Fatal("GET must ask before starting interactive generation")
-	default:
-	}
-}
-
-func TestHandleRecipesMNFoodClubReusesMondayListAllWeek(t *testing.T) {
-	t.Parallel()
-	zone, err := time.LoadLocation("America/Chicago")
-	require.NoError(t, err)
-	monday := time.Date(2026, 10, 19, 9, 0, 0, 0, zone)
-	for _, id := range []string{"mnfoodclub_delivery", "tcfarm_delivery", "nelsongrassfarm_delivery"} {
-		t.Run(id, func(t *testing.T) {
-			lat, lon := 45.152, -93.194
-			location := &locations.Location{ID: id, Name: id + " storefront", Lat: &lat, Lon: &lon}
-			generator := &captureKickgenerationGenerator{called: make(chan struct{}, 1)}
-			s := newTestServer(t, withTestGenerator(generator), withTestLocationServer(staticLocationLookup{location: location}))
-			p := DefaultParams(location, monday)
-			require.NoError(t, s.SaveParams(t.Context(), p))
-			require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{
-				Recipes: []ai.Recipe{{Title: "Monday supper"}},
-			}, p.Hash()))
-			for day := range 7 {
-				target := "/recipes?location=" + id + "&date=" + monday.AddDate(0, 0, day).Format(time.DateOnly)
-				rr := httptest.NewRecorder()
-				s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, target, nil))
-				require.Equal(t, http.StatusSeeOther, rr.Code)
-				canonical, err := url.Parse(rr.Header().Get("Location"))
-				require.NoError(t, err)
-				assert.Equal(t, p.Hash(), canonical.Query().Get(queryArgHash))
-				page := httptest.NewRecorder()
-				s.handleRecipes(page, httptest.NewRequest(http.MethodGet, canonical.String(), nil))
-				require.Equal(t, http.StatusOK, page.Code)
-				assert.Contains(t, page.Body.String(), "Monday supper")
-				assert.Contains(t, page.Body.String(), "Recipes for "+location.Name)
-				assert.NotContains(t, page.Body.String(), "Generate my shopping list")
-			}
-			select {
-			case <-generator.called:
-				t.Fatal("weekly lookups should reuse the cached Monday list")
-			default:
-			}
-		})
-	}
-}
-
 func TestHandleRecipes_ReadySpinnerPollRedirectsToFullPage(t *testing.T) {
 	t.Parallel()
 	p := DefaultParams(&locations.Location{ID: "70100024", Name: "Test Store"}, time.Now())
@@ -375,69 +293,27 @@ func TestHandleRecipes_RedirectsLegacyHashAndPreservesQuery(t *testing.T) {
 	}
 }
 
-func TestHandleRecipes_MissingShoppingListRefreshesClerkSession(t *testing.T) {
-	cfg := &config.Config{}
-	cfg.Clerk.PublishableKey = "pk_test_123"
-	require.NoError(t, templates.Init(cfg))
-	t.Cleanup(func() { require.NoError(t, templates.Init(&config.Config{})) })
-
-	for _, tt := range []struct {
-		name     string
-		clerk    auth.AuthClient
-		signedIn bool
-	}{
-		{name: "expired server session after Clerk redirect", clerk: noSessionAuth{}},
-		{name: "valid server session", clerk: auth.DefaultMock(), signedIn: true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			generator := &captureKickgenerationGenerator{called: make(chan struct{}, 1)}
-			s := newTestServer(t,
-				withTestClerk(tt.clerk),
-				withTestGenerator(generator),
-				withTestLocationServer(staticLocationLookup{location: &locations.Location{
-					ID: "70001001", Name: "Test Store", ZipCode: "94105",
-				}}),
-			)
-			req := httptest.NewRequest(http.MethodGet, "/recipes?location=70001001&date=2026-10-22&instructions=make+it+vegetarian", nil)
-			req.AddCookie(&http.Cookie{Name: guest.ShoppingListCookieName, Value: "2"})
-			rr := httptest.NewRecorder()
-
-			s.handleRecipes(rr, req)
-
-			require.Equal(t, http.StatusOK, rr.Code)
-			body := rr.Body.String()
-			assert.Contains(t, body, "Let&#39;s get cooking")
-			assert.Contains(t, body, `data-clerk-publishable-key="pk_test_123"`)
-			assert.Regexp(t, fmt.Sprintf(`const serverSignedIn =\s*%t\s*;`, tt.signedIn), body)
-			assert.Contains(t, body, `await Clerk.load()`)
-			assert.Contains(t, body, `!serverSignedIn && clerkSignedIn && !sessionStorage.getItem(key)`)
-			assert.Contains(t, body, `location.reload()`)
-			assert.Contains(t, body, `name="instructions" value="make it vegetarian"`)
-			assert.Contains(t, rr.Header().Get("Cache-Control"), "no-store")
-			select {
-			case <-generator.called:
-				t.Fatal("restoring a session must not start generation on GET")
-			default:
-			}
-		})
-	}
+func TestExpiredShoppingListReturnsNotFound(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t, withTestClerk(auth.DefaultMock()))
+	rr := httptest.NewRecorder()
+	s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, "/recipes?h=expired", nil))
+	require.Equal(t, http.StatusNotFound, rr.Code)
+	assert.Equal(t, "shoppinglist not found\n", rr.Body.String())
+	assert.Equal(t, "text/plain; charset=utf-8", rr.Header().Get("Content-Type"))
 }
 
-func TestHandleRecipes_DoesNotGenerateFromGET(t *testing.T) {
+func TestRecipeGenerationRequiresPOST(t *testing.T) {
 	t.Parallel()
-	generator := &captureKickgenerationGenerator{called: make(chan struct{}, 1)}
-	s := newTestServer(t, withTestGenerator(generator))
-
-	req := httptest.NewRequest(http.MethodGet, "/recipes?location=70001001", nil)
-	rr := httptest.NewRecorder()
-
-	s.handleRecipes(rr, req)
-
-	require.Equal(t, http.StatusBadRequest, rr.Code)
-	select {
-	case <-generator.called:
-		t.Fatal("GET /recipes must not start recipe generation")
-	default:
+	s := newTestServer(t)
+	mux := http.NewServeMux()
+	s.registerShoppingListRoutes(mux)
+	for _, target := range []string{"/recipes", "/recipes?location=70001001&date=2026-10-22"} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+		require.Equal(t, http.StatusMethodNotAllowed, w.Code)
+		assert.Equal(t, http.MethodPost, w.Header().Get("Allow"))
+		assert.Empty(t, w.Result().Cookies())
 	}
 }
 
@@ -784,21 +660,51 @@ func TestHandleGenerate_GuestRedirectsToSignInWhenCookieLimitReached(t *testing.
 		withTestLocationServer(staticLocationLookup{location: &locations.Location{
 			ID:      "70001001",
 			Name:    "Test Store",
-			ZipCode: "94105",
+			ZipCode: "94105", Lat: new(37.8), Lon: new(-122.4),
 		}}),
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/recipes?location=70001001&instructions=make+it+vegetarian", nil)
-	req.AddCookie(&http.Cookie{Name: guest.ShoppingListCookieName, Value: "2"})
-	rr := httptest.NewRecorder()
+	const notes = "Skip peanuts & sesame.\nUse <basil> + crème."
+	for _, tc := range []struct{ referrer, notes, path, search string }{
+		{"http://example.com/locations?zip=94107", "", "/locations", "zip=94107"},
+		{"http://example.com/locations?zip=94105&location=old&chef_notes=old", "", "/locations", "zip=94105"},
+		{"http://example.com/locations?zip=94105&location=70001001&chef_notes=no+peanuts", "", "/locations", "zip=94105"},
+		{"http://example.com/locations?lat=37.8&lon=-122.4&instructions=seasonal", notes, "/locations", "lat=37.8&lon=-122.4&instructions=seasonal"},
+		{"http://example.com/?campaign=abc", notes, "/", "campaign=abc"},
+		{"http://example.com/index.html?campaign=abc", notes, "/index.html", "campaign=abc"},
+		{"http://example.com/recipes?h=existing&help=welcome", "", "/recipes", "h=existing&help=welcome"},
+		{"http://example.com/c/budget?utm_source=email", notes, "/c/budget", "utm_source=email"},
+	} {
+		form := url.Values{"location": {"70001001"}, "instructions": {tc.notes}}
+		req := httptest.NewRequest(http.MethodPost, "/recipes", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Referer", tc.referrer)
+		req.AddCookie(&http.Cookie{Name: guest.ShoppingListCookieName, Value: "2"})
+		rr := httptest.NewRecorder()
+		s.handleGenerate(rr, req)
 
-	s.handleGenerate(rr, req)
-
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("expected status %d, got %d", http.StatusSeeOther, rr.Code)
+		require.Equal(t, http.StatusSeeOther, rr.Code)
+		query, err := url.ParseQuery(tc.search)
+		require.NoError(t, err)
+		target := url.URL{Path: tc.path}
+		query.Set("location", "70001001")
+		if tc.notes != "" {
+			query.Set("chef_notes", notes)
+			target.Fragment = "chef-notes-70001001"
+		}
+		target.RawQuery = query.Encode()
+		require.Equal(t, auth.AccountRequiredPath(auth.AccountRequiredGenerationLimit, target.String()), rr.Header().Get("Location"))
 	}
-	if got, want := rr.Header().Get("Location"), auth.AccountRequiredPath(auth.AccountRequiredGenerationLimit, "/"); got != want {
-		t.Fatalf("expected redirect location %q, got %q", want, got)
+}
+
+func TestGenerationReturnToWithoutLocalReferrer(t *testing.T) {
+	t.Parallel()
+	p := DefaultParams(&locations.Location{ID: "70001001"}, time.Now())
+	p.Instructions = "Skip peanuts."
+	for _, referrer := range []string{"", "://bad", "https://other.example/locations?zip=10001"} {
+		r := httptest.NewRequest(http.MethodPost, "/recipes", nil)
+		r.Header.Set("Referer", referrer)
+		assert.Equal(t, "/", generationReturnTo(r, p))
 	}
 }
 
@@ -1200,6 +1106,30 @@ func TestHandleQuestion_RejectsNonHTMXRequest(t *testing.T) {
 
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("expected status %d, got %d", http.StatusBadRequest, rr.Code)
+	}
+}
+
+func TestHandleRegenerateSingleRecipe_NoSession(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t, withTestClerk(noSessionAuth{}))
+	for _, tc := range []struct {
+		hxRequest string
+		status    int
+		location  string
+	}{
+		{"", http.StatusSeeOther, signInPath("/recipe/hash")},
+		{"true", http.StatusBadRequest, ""},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/recipe/hash/regenerate", nil)
+		req.Header.Set("HX-Request", tc.hxRequest)
+		req.SetPathValue("hash", "hash")
+		rr := httptest.NewRecorder()
+
+		s.handleRegenerateSingleRecipe(rr, req)
+
+		require.Equal(t, tc.status, rr.Code)
+		require.Equal(t, tc.location, rr.Header().Get("Location"))
+		require.Empty(t, rr.Header().Get("HX-Redirect"))
 	}
 }
 
@@ -1717,24 +1647,30 @@ func TestHandleQuestion_NoSessionHTMXSetsRedirectHeader(t *testing.T) {
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t, withTestCache(cacheStore), withTestClerk(noSessionAuth{}))
 
+	signedIn := newTestServer(t, withTestCache(cacheStore))
+	hash := seedQuestionConversation(t, signedIn, "resp-test")
 	form := url.Values{
 		"response_id": {"resp-test"},
-		"question":    {"Can I swap the protein?"},
+		"question":    {"Swap tofu & crème?\nWhat about <beans> + rice?"},
 	}
-	req := httptest.NewRequest(http.MethodPost, "/recipe/hash/question", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/recipe/"+hash+"/question", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
-	req.SetPathValue("hash", "hash")
+	req.SetPathValue("hash", hash)
 	rr := httptest.NewRecorder()
 
 	s.handleQuestion(rr, req)
 
-	if rr.Code != http.StatusUnauthorized {
-		t.Fatalf("expected status %d, got %d", http.StatusUnauthorized, rr.Code)
-	}
-	if got, want := rr.Header().Get("HX-Redirect"), signInPath("/recipe/hash/question"); got != want {
-		t.Fatalf("expected HX-Redirect %q, got %q", want, got)
-	}
+	require.Equal(t, http.StatusUnauthorized, rr.Code)
+	target := "/recipe/" + hash + "?question=" + url.QueryEscape(form.Get("question")) + "#question"
+	require.Equal(t, signInPath(target), rr.Header().Get("HX-Redirect"))
+
+	page := httptest.NewRecorder()
+	get := httptest.NewRequest(http.MethodGet, strings.TrimSuffix(target, "#question"), nil)
+	get.SetPathValue("hash", hash)
+	signedIn.handleSingle(page, get)
+	require.Equal(t, http.StatusOK, page.Code)
+	assert.Contains(t, page.Body.String(), "Swap tofu &amp; crème?\nWhat about &lt;beans&gt; &#43; rice?</textarea>")
 }
 
 func TestHandleQuestion_PrependsRecipeTitleForModelQuestion(t *testing.T) {
@@ -2102,7 +2038,7 @@ func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	s.Wait()
 
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.Contains(t, rr.Body.String(), `class="recipe-save-action pt-2"`)
+	require.Contains(t, rr.Body.String(), `class="recipe-save-action"`)
 	require.Contains(t, rr.Body.String(), `Dismiss`)
 	require.NotContains(t, rr.Body.String(), `id="recipe-image-panel"`)
 	require.NotContains(t, rr.Body.String(), `hx-swap-oob="innerHTML:#recipe-image-panel"`)
@@ -2306,7 +2242,7 @@ func TestHandleDismissRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	s.handleDismissRecipe(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.Contains(t, rr.Body.String(), `class="recipe-save-action pt-2"`)
+	require.Contains(t, rr.Body.String(), `class="recipe-save-action"`)
 	require.Contains(t, rr.Body.String(), `Save`)
 	require.Contains(t, rr.Body.String(), `/save"`)
 	require.Contains(t, rr.Body.String(), `"source":"recipe"`)
@@ -2316,22 +2252,59 @@ func TestHandleDismissRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	require.NotContains(t, rr.Body.String(), `/dismiss"`)
 }
 
-func TestHandleDismissRecipe_NoSessionHTMXSetsRedirectHeader(t *testing.T) {
+func TestHandleDismissRecipe_NoSession(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t, withTestCache(cacheStore), withTestClerk(noSessionAuth{}))
 
-	req := httptest.NewRequest(http.MethodPost, "/recipe/hash/dismiss", nil)
-	req.Header.Set("HX-Request", "true")
-	req.SetPathValue("hash", "hash")
+	for _, tc := range []struct {
+		source, listHash string
+		status           int
+		redirect         string
+	}{
+		{"recipe", "list+hash", http.StatusUnauthorized, signInPath("/recipe/hash")},
+		{"", "list+hash", http.StatusUnauthorized, signInPath("/recipes?h=list%2Bhash")},
+		{"", "", http.StatusBadRequest, ""},
+	} {
+		form := url.Values{"source": {tc.source}, "h": {tc.listHash}}
+		req := httptest.NewRequest(http.MethodPost, "/recipe/hash/dismiss", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("HX-Request", "true")
+		req.SetPathValue("hash", "hash")
+		rr := httptest.NewRecorder()
+
+		s.handleDismissRecipe(rr, req)
+
+		require.Equal(t, tc.status, rr.Code)
+		require.Equal(t, tc.redirect, rr.Header().Get("HX-Redirect"))
+	}
+}
+
+func TestHandleFinalize_RejectsNativePost(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/recipes/list/finalize", nil)
+	req.SetPathValue("hash", "list")
 	rr := httptest.NewRecorder()
 
-	s.handleDismissRecipe(rr, req)
+	s.handleFinalize(rr, req)
+
+	require.Equal(t, http.StatusBadRequest, rr.Code)
+	require.Contains(t, rr.Body.String(), "htmx request required")
+}
+
+func TestHandleFinalize_NoSessionReturnsToShoppingListControls(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t, withTestClerk(noSessionAuth{}))
+	req := httptest.NewRequest(http.MethodPost, "/recipes/list+hash/finalize", nil)
+	req.Header.Set("HX-Request", "true")
+	req.SetPathValue("hash", "list+hash")
+	rr := httptest.NewRecorder()
+
+	s.handleFinalize(rr, req)
 
 	require.Equal(t, http.StatusUnauthorized, rr.Code)
-	if got, want := rr.Header().Get("HX-Redirect"), signInPath("/recipe/hash/dismiss"); got != want {
-		t.Fatalf("expected HX-Redirect %q, got %q", want, got)
-	}
+	require.Equal(t, signInPath("/recipes?h=list%2Bhash#shopping-finalize-controls"), rr.Header().Get("HX-Redirect"))
 }
 
 func TestHandleDismissRecipe_UsesRequestHashForSelectionKey(t *testing.T) {
