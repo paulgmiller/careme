@@ -25,14 +25,6 @@
         </div>
 
         {{template "shopping_content" .}}
-        {{if and .Generating .ServerSignedIn}}
-        {{/* Clerk normally renews the short-lived JWT in __session before it expires.
-             After sleep or a delayed refresh, a poll can send an expired JWT while the
-             Clerk session is still active. Retry once outside the swapped list so a
-             second guest response can't schedule another retry. */}}
-        <div hidden hx-get="" hx-trigger="guestListReady from:body once delay:1s"
-             hx-target="#shopping-content" hx-swap="outerHTML"></div>
-        {{end}}
       </div>
 
       <p class="text-center text-sm text-ink-500">Planned by Careme.</p>

@@ -428,9 +428,6 @@ func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *g
 	}
 	templateName := "shoppinglist.html"
 	if progress.Fragment {
-		if !progress.Generating && !view.ServerSignedIn {
-			w.Header().Set("HX-Trigger-After-Swap", "guestListReady")
-		}
 		templateName = "shopping_content"
 	}
 	renderHTML(ctx, w, templates.ShoppingList, templateName, view)
