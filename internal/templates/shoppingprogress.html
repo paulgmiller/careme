@@ -16,3 +16,49 @@
   </div>
 </div>
 {{end}}
+
+{{define "shopping_poll_session"}}
+<p id="shopping-poll-session" hidden role="status" class="px-8 pt-4 text-sm text-ink-600">
+  Recipe updates are paused while we check your sign-in.
+  <a hidden href="{{SignInPath .AuthReturnTo}}" class="font-medium text-brand-700 underline">Sign in to continue</a>
+</p>
+<script>
+  (() => {
+    const notice = document.getElementById("shopping-poll-session");
+    const signIn = notice.querySelector("a");
+    let checking = false;
+    let pausedSince;
+
+    // This listener belongs to the signed-in document. Only the polling element is swapped.
+    document.addEventListener("htmx:confirm", async (event) => {
+      const { elt, verb, issueRequest } = event.detail;
+      if (elt.id !== "shopping-content" || verb !== "get") return;
+      event.preventDefault();
+
+      const clerk = window.Clerk;
+      const signedOut = clerk?.loaded && !clerk.session;
+      pausedSince ??= performance.now();
+      notice.hidden = !signedOut && performance.now() - pausedSince < 5000;
+      signIn.hidden = !signedOut;
+      if (!clerk?.loaded || !clerk.session || checking) return;
+
+      checking = true;
+      try {
+        const session = clerk.session;
+        const token = await session.getToken();
+        // Clerk can resolve getToken before writing the cookie Careme verifies.
+        // Drop this tick on a mismatch. The next tick can use the renewed cookie.
+        if (!elt.isConnected || clerk.session !== session || !token ||
+            !document.cookie.split("; ").includes("__session=" + token)) return;
+        pausedSince = undefined;
+        notice.hidden = true;
+        issueRequest();
+      } catch {
+        notice.hidden = false;
+      } finally {
+        checking = false;
+      }
+    });
+  })();
+</script>
+{{end}}
