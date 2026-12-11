@@ -2,13 +2,13 @@ package grading
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"careme/internal/ai"
 	"careme/internal/cache"
 	"careme/internal/config"
-	"careme/internal/ingredients/embeddings"
 	"careme/internal/parallelism"
 
 	"github.com/samber/lo"
@@ -46,29 +46,16 @@ func (m *multiGrader) CacheVersion() string {
 
 func NewManager(cfg *config.Config, c cache.Cache, httpClient *http.Client) grader {
 	if cfg == nil || !cfg.IngredientGrading.Enable {
-		return rubberstamp{}
+		return catalogGrader{grader: rubberstamp{}}
 	}
 
+	var backend baseGrader
 	if cfg.IngredientGrading.Model == ai.DecisionsIngredientGrader {
-		return newCachingGrader(ai.NewDecisionGrader(cfg.AI.APIKey, httpClient), newStore(c))
+		backend = ai.NewDecisionGrader(cfg.AI.APIKey, httpClient)
+	} else {
+		backend = &multiGrader{ai.NewIngredientGrader(cfg.AI.APIKey, cfg.IngredientGrading.Model, httpClient)}
 	}
-
-	base := ai.NewIngredientGrader(cfg.AI.APIKey, cfg.IngredientGrading.Model, httpClient)
-	return newCachingGrader(&multiGrader{grader: base}, newStore(c))
-}
-
-// NewEnrichingGrader returns the grade manager with independent embedding
-// resolution enabled. This is kept separate from NewManager until embeddings
-// are ready to participate in production recipe generation.
-func NewEnrichingGrader(cfg *config.Config, c cache.Cache, httpClient *http.Client) grader {
-	grader := NewManager(cfg, c, httpClient)
-	if cfg == nil || !cfg.IngredientGrading.Enable || strings.TrimSpace(cfg.AI.APIKey) == "" {
-		return grader
-	}
-	return &enrichingGrader{
-		grader:     grader,
-		embeddings: embeddings.New(c, ai.NewIngredientEmbedder(cfg.AI.APIKey, httpClient)),
-	}
+	return catalogGrader{grader: newCachingGrader(backend, newStore(c))}
 }
 
 func (m *multiGrader) GradeIngredients(ctx context.Context, ingredients []ai.InputIngredient) ([]ai.InputIngredient, error) {
@@ -98,15 +85,26 @@ func ingredientLabel(ingredient ai.InputIngredient) string {
 	return strings.TrimSpace(ingredient.ProductID)
 }
 
-type enrichingGrader struct {
-	grader     grader
-	embeddings *embeddings.Service
+type catalogGrader struct {
+	grader grader
 }
 
-func (g *enrichingGrader) GradeIngredients(ctx context.Context, ingredients []ai.InputIngredient) ([]ai.InputIngredient, error) {
-	graded, err := g.grader.GradeIngredients(ctx, ingredients)
-	if err != nil {
-		return nil, err
+func (g catalogGrader) GradeIngredients(ctx context.Context, ingredients []ai.InputIngredient) ([]ai.InputIngredient, error) {
+	named, rejected := lo.FilterReject(ingredients, func(item ai.InputIngredient, _ int) bool {
+		return strings.TrimSpace(item.Description) != ""
+	})
+	if len(named) == 0 && len(rejected) > 0 {
+		return nil, fmt.Errorf("none of %d ingredients have a description (first product %q)", len(rejected), rejected[0].ProductID)
 	}
-	return g.embeddings.EmbedIngredients(ctx, graded)
+
+	graded, err := g.grader.GradeIngredients(ctx, named)
+	if err != nil {
+		return graded, err
+	}
+	// Keep rejected rows visible in catalog diagnostics, including the staples watchdog.
+	for i := range rejected {
+		rejected[i].Grade = &ai.IngredientGrade{Score: 0, Reason: "Missing ingredient description"}
+		rejected[i].Embedding = nil
+	}
+	return append(graded, rejected...), nil
 }

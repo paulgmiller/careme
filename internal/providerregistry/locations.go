@@ -15,6 +15,7 @@ import (
 	"careme/internal/parallelism"
 	"careme/internal/providers/albertsons"
 	"careme/internal/providers/aldi"
+	"careme/internal/providers/boxofgood"
 	"careme/internal/providers/fullcircle"
 	"careme/internal/providers/heb"
 	"careme/internal/providers/imperfectfoods"
@@ -73,6 +74,7 @@ func (f Factory) NewLocationBackends(centroids locations.CentroidByZip) ([]locat
 	// TODO: Replace this temporary production gate with provider configuration.
 	if cfg.ResolvedPublicOrigin() != "https://careme.cooking" {
 		factories = append([]locationBackendFactory{
+			func(context.Context) (locations.LocationBackend, error) { return boxofgood.NewLocationBackend(), nil },
 			func(context.Context) (locations.LocationBackend, error) {
 				return imperfectfoods.NewLocationBackend(), nil
 			},

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"careme/internal/config"
+	"careme/internal/httpx"
+	"careme/internal/logsetup"
 	"careme/internal/routing"
 	"careme/internal/seasons"
 	"careme/internal/templates"
@@ -112,18 +114,18 @@ func (c *clerkClient) GetUserIDFromRequest(r *http.Request) (string, bool) {
 	return sessionClaims.Subject, true
 }
 
-// WithClerkHTTP wraps the http.Handler with Clerk's authentication middleware
-func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
-	purgeAndRedirect := clerkhttp.AuthorizationFailureHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		slog.Info("authorization failure, purging cookies and redirecting")
-		// Clear any existing Clerk cookies by setting them to expired
-		clearCookie(w, "__session")
-		clearCookie(w, "__clerk_db_jwt") // common in dev flows
-		clearCookie(w, "__client")       // if present in your setup
-		// Retry with the cookies cleared, preserving the method and body for form handlers.
-		http.Redirect(w, r, r.RequestURI, http.StatusTemporaryRedirect)
-	}))
+func withRequestUser(client AuthClient, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, ok := client.GetUserIDFromRequest(r); ok {
+			r = r.WithContext(logsetup.WithUserID(r.Context(), user))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
+// WithAuthHTTP wraps handler with Clerk authentication and adds the verified
+// user ID to the request context for logging and tracing.
+func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 	useSessionCookie := clerkhttp.AuthorizationJWTExtractor(func(r *http.Request) string {
 		if c, err := r.Cookie("__session"); err == nil {
 			return c.Value
@@ -131,14 +133,23 @@ func (c *clerkClient) WithAuthHTTP(handler http.Handler) http.Handler {
 		return ""
 	})
 
-	wrapped := clerkhttp.WithHeaderAuthorization(
-		purgeAndRedirect,
+	return clerkhttp.WithHeaderAuthorization(
+		// Leave cookies alone: a late response could erase a token Clerk just renewed.
+		// TODO: Decide whether verification failures should fall through as guests
+		// or use Clerk's default 401. Fallthrough lets an order POST reach its
+		// sign-in redirect, but an HTMX poll can replace signed-in controls with
+		// guest controls. A 401 keeps the poll from swapping the view; full-page
+		// requests and order submissions would need a way to recover.
+		clerkhttp.AuthorizationFailureHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			slog.InfoContext(r.Context(), "Clerk session verification failed",
+				"method", r.Method, "url", r.URL.Path, "htmx", httpx.IsHTMX(r))
+			handler.ServeHTTP(w, r)
+		})),
+		// Browser requests carry the JWT in the __session cookie.
 		useSessionCookie,
+		// Fetch Clerk's public signing keys through the configured client.
 		clerkhttp.JWKSClient(c.jwksClient),
-	)(handler)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		wrapped.ServeHTTP(w, r)
-	})
+	)(withRequestUser(c, handler))
 }
 
 func (c *clerkClient) logout(w http.ResponseWriter, r *http.Request) {
@@ -211,8 +222,7 @@ func (c *clerkClient) Register(mux routing.Registrar) {
 			Style:           seasons.GetCurrentStyle(),
 		}
 		if err := templates.AccountRequired.Execute(w, data); err != nil {
-			slog.ErrorContext(r.Context(), "account required template execute error", "error", err)
-			http.Error(w, "template error", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "template error", "step", "account required template execute error")
 		}
 	})
 	mux.HandleFunc("/sign-in", func(w http.ResponseWriter, r *http.Request) {
@@ -239,8 +249,7 @@ func (c *clerkClient) Register(mux routing.Registrar) {
 			ReturnTo:        returnToFromRequest(r),
 		}
 		if err := templates.AuthEstablish.Execute(w, data); err != nil {
-			slog.ErrorContext(r.Context(), "auth establish template execute error", "error", err)
-			http.Error(w, "template error", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "template error", "step", "auth establish template execute error")
 		}
 	})
 }

@@ -1,14 +1,23 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"careme/internal/auth"
+	"careme/internal/config"
+	"careme/internal/httpx"
 	"careme/internal/logsetup"
+	"careme/internal/routing"
 
 	"github.com/clerk/clerk-sdk-go/v2"
+	"github.com/stretchr/testify/require"
+
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -52,6 +61,24 @@ func TestTelemetryHandlerRecordsResponseCode(t *testing.T) {
 	}
 }
 
+func TestTelemetryHandlerRecordsClientCancellation(t *testing.T) {
+	recorder := installTestTracerProvider(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	handler := newTelemetryHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpx.InternalError(r.Context(), w, r.Context().Err(), "search failed")
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/locations", nil))
+	spans := recorder.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("expected one span, got %d", len(spans))
+	}
+	span := spans[0]
+	if got := spanAttributes(span)["http.status_code"].AsInt64(); got != 499 || span.Status().Code != codes.Unset {
+		t.Fatalf("status %d, span status %v", got, span.Status())
+	}
+}
+
 func TestTelemetryHandlerRecordsRecoveredPanicAs500(t *testing.T) {
 	recorder := installTestTracerProvider(t)
 
@@ -78,22 +105,21 @@ func TestTelemetryHandlerRecordsRecoveredPanicAs500(t *testing.T) {
 	}
 }
 
-func TestSessionIDHandlerIssuesCookieWhenMissing(t *testing.T) {
+func TestUpdateSessionCookieIssuesCookieWhenMissing(t *testing.T) {
 	var gotSessionID string
-	handler := &sessionIDHandler{
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var ok bool
-			gotSessionID, ok = logsetup.SessionIDFromContext(r.Context())
-			if !ok {
-				t.Fatal("expected session id in context")
-			}
-			w.WriteHeader(http.StatusNoContent)
-		}),
-	}
+	mux := http.NewServeMux()
+	routing.Wrap(mux, updateSessionCookie).HandleFunc("/about", func(w http.ResponseWriter, r *http.Request) {
+		var ok bool
+		gotSessionID, ok = logsetup.SessionIDFromContext(r.Context())
+		if !ok {
+			t.Fatal("expected session id in context")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	withSessionID(mux).ServeHTTP(rec, req)
 
 	cookie := rec.Result().Cookies()
 	if len(cookie) != 1 {
@@ -122,20 +148,19 @@ func TestSessionIDHandlerIssuesCookieWhenMissing(t *testing.T) {
 	}
 }
 
-func TestSessionIDHandlerReusesValidCookie(t *testing.T) {
+func TestUpdateSessionCookieReusesValidCookie(t *testing.T) {
 	const sessionID = "8d31449a-1f55-4e8b-8812-9d9a3c0f45d7"
 	var gotSessionID string
-	handler := &sessionIDHandler{
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			gotSessionID, _ = logsetup.SessionIDFromContext(r.Context())
-			w.WriteHeader(http.StatusNoContent)
-		}),
-	}
+	mux := http.NewServeMux()
+	routing.Wrap(mux, updateSessionCookie).HandleFunc("/about", func(w http.ResponseWriter, r *http.Request) {
+		gotSessionID, _ = logsetup.SessionIDFromContext(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "https://careme.cooking/about", nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionID})
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	withSessionID(mux).ServeHTTP(rec, req)
 
 	cookie := findCookie(t, rec.Result().Cookies(), sessionCookieName)
 	if cookie.Value != sessionID {
@@ -149,17 +174,16 @@ func TestSessionIDHandlerReusesValidCookie(t *testing.T) {
 	}
 }
 
-func TestSessionIDHandlerReplacesInvalidCookie(t *testing.T) {
-	handler := &sessionIDHandler{
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusNoContent)
-		}),
-	}
+func TestUpdateSessionCookieReplacesInvalidCookie(t *testing.T) {
+	mux := http.NewServeMux()
+	routing.Wrap(mux, updateSessionCookie).HandleFunc("/about", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "not-a-uuid"})
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	withSessionID(mux).ServeHTTP(rec, req)
 
 	cookie := findCookie(t, rec.Result().Cookies(), sessionCookieName)
 	if cookie.Value == "not-a-uuid" {
@@ -172,16 +196,15 @@ func TestWithMiddlewareProvidesTraceAndSessionContext(t *testing.T) {
 
 	var sessionID string
 	var traceID string
-	handler := appMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	routing.Wrap(mux, updateSessionCookie).HandleFunc("/about", func(w http.ResponseWriter, r *http.Request) {
 		sessionID, _ = logsetup.SessionIDFromContext(r.Context())
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
-	}))
+	})
+	handler := rootMiddleware(auth.DefaultMock(), mux)
 
 	req := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
-	req = req.WithContext(clerk.ContextWithSessionClaims(req.Context(), &clerk.SessionClaims{
-		Subject: "user-123",
-	}))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -203,19 +226,18 @@ func TestWithMiddlewareProvidesTraceAndSessionContext(t *testing.T) {
 	if got := attrs["session.id"].AsString(); got != sessionID {
 		t.Fatalf("expected session.id %q, got %q", sessionID, got)
 	}
-	if got := attrs["enduser.id"].AsString(); got != "user-123" {
-		t.Fatalf("expected enduser.id %q, got %q", "user-123", got)
-	}
 }
 
 func TestWithMiddlewarePreservesIncomingTraceContext(t *testing.T) {
 	installTestTracerProvider(t)
 
 	var traceID string
-	handler := appMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	routing.Wrap(mux, updateSessionCookie).HandleFunc("/about", func(w http.ResponseWriter, r *http.Request) {
 		traceID = oteltrace.SpanContextFromContext(r.Context()).TraceID().String()
 		w.WriteHeader(http.StatusNoContent)
-	}))
+	})
+	handler := rootMiddleware(auth.DefaultMock(), mux)
 
 	req := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	req = req.WithContext(oteltrace.ContextWithSpanContext(req.Context(), oteltrace.NewSpanContext(oteltrace.SpanContextConfig{
@@ -254,12 +276,12 @@ func TestRouteScopedMiddlewareSkipsSessionCookieForStaticRoutes(t *testing.T) {
 	appMux.HandleFunc("/about", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	rootMux.Handle("/static/", baseMiddleware(infraMux))
-	rootMux.Handle("/", appMiddleware(appMux))
+	rootMux.Handle("/static/", infraMux)
+	routing.Wrap(rootMux, updateSessionCookie).Handle("/", appMux)
 
 	staticReq := httptest.NewRequest(http.MethodGet, "http://careme.cooking/static/app.js", nil)
 	staticRec := httptest.NewRecorder()
-	rootMux.ServeHTTP(staticRec, staticReq)
+	rootMiddleware(auth.DefaultMock(), rootMux).ServeHTTP(staticRec, staticReq)
 
 	if got := staticRec.Header().Values("Set-Cookie"); len(got) != 0 {
 		t.Fatalf("expected no Set-Cookie on static route, got %v", got)
@@ -270,7 +292,7 @@ func TestRouteScopedMiddlewareSkipsSessionCookieForStaticRoutes(t *testing.T) {
 
 	appReq := httptest.NewRequest(http.MethodGet, "http://careme.cooking/about", nil)
 	appRec := httptest.NewRecorder()
-	rootMux.ServeHTTP(appRec, appReq)
+	rootMiddleware(auth.DefaultMock(), rootMux).ServeHTTP(appRec, appReq)
 
 	if findCookie(t, appRec.Result().Cookies(), sessionCookieName).Value == "" {
 		t.Fatal("expected session cookie on app route")
@@ -298,4 +320,70 @@ func spanAttributes(span sdktrace.ReadOnlySpan) map[string]attribute.Value {
 		attrs[string(attr.Key)] = attr.Value
 	}
 	return attrs
+}
+
+func TestLogMuxMiss(t *testing.T) {
+	traces := installTestTracerProvider(t)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /known", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	handler := rootMiddleware(auth.DefaultMock(), mux)
+	const sessionID = "8d31449a-1f55-4e8b-8812-9d9a3c0f45d7"
+	req := httptest.NewRequest(http.MethodGet, "/missing?page=2", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionID})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound || !strings.Contains(logs.String(), "response=404") || rec.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("unexpected miss response %d, headers %v, log %q", rec.Code, rec.Header(), logs.String())
+	}
+	spans := traces.Ended()
+	if len(spans) != 1 || spanAttributes(spans[0])["session.id"].AsString() != sessionID {
+		t.Fatal("expected one trace with the existing session")
+	}
+	require.Contains(t, logs.String(), "user=mock-clerk-user-id")
+	require.Contains(t, logs.String(), "query=map[page:[2]]")
+	require.Equal(t, 1, strings.Count(logs.String(), "msg=request"))
+	require.Equal(t, "mock-clerk-user-id", spanAttributes(spans[0])["enduser.id"].AsString())
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/known", nil))
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") == "" {
+		t.Fatalf("unexpected method mismatch response %d, headers %v", rec.Code, rec.Header())
+	}
+}
+
+func TestRequestLogIncludesAuthenticatedUser(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	cfg := &config.Config{}
+	cfg.Clerk.SecretKey = "test"
+	client, err := auth.NewFromConfig(cfg)
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	mux.Handle("/account", http.NotFoundHandler())
+	req := httptest.NewRequest(http.MethodGet, "/account", nil)
+	req = req.WithContext(clerk.ContextWithSessionClaims(req.Context(), &clerk.SessionClaims{Subject: "user-123"}))
+	rootMiddleware(client, mux).ServeHTTP(httptest.NewRecorder(), req)
+	require.Contains(t, logs.String(), "user=user-123")
+}
+
+func TestReadySkipsTelemetryAndLogging(t *testing.T) {
+	traces := installTestTracerProvider(t)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	rec := httptest.NewRecorder()
+	rootMiddleware(auth.DefaultMock(), mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Empty(t, traces.Ended())
+	require.Empty(t, logs.String())
 }

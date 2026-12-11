@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,6 +18,7 @@ import (
 
 	"careme/internal/auth"
 	"careme/internal/cache"
+	"careme/internal/httpx"
 	ordertypes "careme/internal/orders/types"
 	"careme/internal/routing"
 )
@@ -148,19 +148,19 @@ func (a *OrderHandler) startAuthorization(w http.ResponseWriter, r *http.Request
 	banner := authorizationBanner(input.Location.Chain)
 	nonce := make([]byte, 32)
 	if _, err := rand.Read(nonce); err != nil {
-		http.Error(w, "Unable to connect to Kroger", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to connect to Kroger")
 		return
 	}
 	state := base64.RawURLEncoding.EncodeToString(nonce)
 	continuation := oauthContinuation{UserID: userID, IdempotencyKey: idempotencyKey, Request: input, IssuedAt: time.Now()}
 	if err := a.saveJSON(r.Context(), oauthContinuationKey(userID, state), continuation, cache.IfNoneMatch()); err != nil {
-		http.Error(w, "Unable to start Kroger connection.", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to start Kroger connection.")
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: "careme_kroger_state", Value: state, Path: "/kroger/callback", MaxAge: 600, HttpOnly: true, Secure: strings.HasPrefix(a.origin, "https://"), SameSite: http.SameSiteLaxMode})
 	destination, err := a.client.authorizationURL(state, banner)
 	if err != nil {
-		http.Error(w, "Unable to start Kroger connection", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to start Kroger connection")
 		return
 	}
 	http.Redirect(w, r, destination, http.StatusSeeOther)
@@ -196,7 +196,7 @@ func (a *OrderHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !errors.Is(err, cache.ErrNotFound) {
-		http.Error(w, "Unable to read cart transfer.", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to read cart transfer.")
 		return
 	}
 	if r.URL.Query().Get("error") != "" {
@@ -210,12 +210,11 @@ func (a *OrderHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := a.client.exchange(r.Context(), code)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "Kroger token exchange failed", "error", err)
-		http.Error(w, "Unable to connect to Kroger.", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to connect to Kroger.", "step", "Kroger token exchange failed")
 		return
 	}
 	if err := a.saveToken(r.Context(), userID, token); err != nil {
-		http.Error(w, "Unable to save Kroger connection.", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Unable to save Kroger connection.")
 		return
 	}
 	a.createTransfer(w, r, userID, continuation.IdempotencyKey, continuation.Request)

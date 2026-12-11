@@ -123,6 +123,12 @@ func TestGuestGenerationCopyMatchesFreeBuildBehavior(t *testing.T) {
 	if !strings.Contains(string(homeBody), "Build two recipe lists free") {
 		t.Fatal("home page should explain the two free recipe builds")
 	}
+
+	aboutBody, err := htmlFiles.ReadFile("about.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Contains(t, string(aboutBody), "build two recipe lists without an account")
 }
 
 func TestFullPageTemplatesIncludeSeasonalBackground(t *testing.T) {
@@ -596,6 +602,7 @@ func TestUserTemplateLoadsClerkBillingScriptWhenEnabled(t *testing.T) {
 		User              *utypes.User
 		Success           bool
 		FavoriteStoreName string
+		ChefNotes         string
 		ActiveTab         string
 		PastRecipes       []utypes.Recipe
 		ServerSignedIn    bool
@@ -701,6 +708,19 @@ func TestFarmersMarketTemplateUsesHTMXUpload(t *testing.T) {
 	}
 }
 
+func TestAccountMenuLinksToKitchenTabs(t *testing.T) {
+	if err := Init(&config.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	data := struct{ User *utypes.User }{User: &utypes.User{Email: []string{"chef@example.com"}}}
+	var menu bytes.Buffer
+	if err := Home.ExecuteTemplate(&menu, "account_widget", data); err != nil {
+		t.Fatal(err)
+	}
+	assert.Regexp(t, `<a href="/user\?tab=past"[^>]*>\s*Past recipes\s*</a>`, menu.String())
+	assert.Regexp(t, `<a href="/user\?tab=customize"[^>]*>\s*Customize\s*</a>`, menu.String())
+}
+
 func TestHomeTemplateRendersFavoriteStoreChefNotes(t *testing.T) {
 	if err := Init(&config.Config{}); err != nil {
 		t.Fatalf("Init() error = %v", err)
@@ -711,6 +731,7 @@ func TestHomeTemplateRendersFavoriteStoreChefNotes(t *testing.T) {
 		GoogleTagScript   template.HTML
 		User              *utypes.User
 		FavoriteStoreName string
+		ChefNotes         string
 		Style             seasons.Style
 		ServerSignedIn    bool
 	}{
@@ -769,6 +790,7 @@ func TestHomeTemplateOmitsFavoriteStoreChefNotesWithoutFavoriteStore(t *testing.
 		GoogleTagScript   template.HTML
 		User              *utypes.User
 		FavoriteStoreName string
+		ChefNotes         string
 		Style             seasons.Style
 		ServerSignedIn    bool
 	}{

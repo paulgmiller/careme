@@ -37,6 +37,7 @@ func TestPublicOriginControlsPreviewProviders(t *testing.T) {
 			staples, err := factory.NewStaplesBackends()
 			require.NoError(t, err)
 			for id, enabled := range map[string]bool{
+				"boxofgood_demo":                   tt.enabled,
 				"imperfectfoods_demo":              tt.enabled,
 				"localfoodmarektplace_localyokels": tt.enabled,
 				"70500874":                         true,

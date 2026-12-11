@@ -9,6 +9,7 @@ import (
 	"careme/internal/ingredients/cachekey"
 	"careme/internal/providers/albertsons"
 	"careme/internal/providers/aldi"
+	"careme/internal/providers/boxofgood"
 	"careme/internal/providers/fullcircle"
 	"careme/internal/providers/heb"
 	"careme/internal/providers/imperfectfoods"
@@ -42,6 +43,7 @@ func (testKrogerIdentity) HashForStore(id string, date time.Time) hash.Hash {
 func staplesIdentities() []cachekey.StoreHasher {
 	return []cachekey.StoreHasher{
 		imperfectfoods.NewIdentityProvider(),
+		boxofgood.NewIdentityProvider(),
 		kroger.NewIdentityProvider(),
 		localyokels.NewIdentityProvider(),
 		albertsons.NewIdentityProvider(),

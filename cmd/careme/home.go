@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"careme/internal/auth"
+	"careme/internal/httpx"
 	"careme/internal/locations"
 	"careme/internal/routing"
 	"careme/internal/seasons"
@@ -36,8 +37,7 @@ func (h home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	currentUser, err := h.userStorage.FromRequest(ctx, r, h.authClient)
 	if err != nil {
 		if !errors.Is(err, auth.ErrNoSession) {
-			slog.ErrorContext(ctx, "failed to get user from request", "error", err)
-			http.Error(w, "unable to load account", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "unable to load account", "step", "get user from request")
 			return
 		}
 		// no user is fine we'll just pass nil currentUser to template
@@ -58,6 +58,7 @@ func (h home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		GoogleTagScript   template.HTML
 		User              *utypes.User
 		FavoriteStoreName string
+		ChefNotes         string
 		Style             seasons.Style
 		ServerSignedIn    bool
 	}{
@@ -65,11 +66,11 @@ func (h home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		GoogleTagScript:   templates.GoogleTagScript(),
 		User:              currentUser,
 		FavoriteStoreName: favoriteStoreName,
+		ChefNotes:         r.URL.Query().Get("chef_notes"),
 		Style:             seasons.GetCurrentStyle(),
 		ServerSignedIn:    currentUser != nil,
 	}
 	if err := templates.Home.Execute(w, data); err != nil {
-		slog.ErrorContext(ctx, "home template execute error", "error", err)
-		http.Error(w, "template error", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "template error", "step", "home template execute error")
 	}
 }

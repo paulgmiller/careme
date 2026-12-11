@@ -14,6 +14,7 @@ import (
 	"strings"
 	texttemplate "text/template"
 
+	"careme/internal/httpx"
 	"careme/internal/routing"
 	"careme/internal/seasons"
 )
@@ -67,8 +68,7 @@ func registerPWAAssets(mux routing.Registrar) {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 		err := renderManifest(r.Host, w)
 		if err != nil {
-			slog.ErrorContext(r.Context(), "failed to render web manifest", "error", err)
-			http.Error(w, "manifest error", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "manifest error", "step", "render web manifest")
 			return
 		}
 	})
@@ -86,8 +86,7 @@ func registerPWAAssets(mux routing.Registrar) {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 		err := renderOfflinePage(w)
 		if err != nil {
-			slog.ErrorContext(r.Context(), "failed to render offline page", "error", err)
-			http.Error(w, "template error", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "template error", "step", "render offline page")
 			return
 		}
 	})
@@ -97,8 +96,7 @@ func registerPWAAssets(mux routing.Registrar) {
 		w.Header().Set("Cache-Control", "no-cache")
 		err := renderServiceWorker(w)
 		if err != nil {
-			slog.ErrorContext(r.Context(), "failed to render service worker", "error", err)
-			http.Error(w, "template error", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "template error", "step", "render service worker")
 			return
 		}
 	})

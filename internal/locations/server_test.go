@@ -208,7 +208,7 @@ func TestLocationsPageRendersEmptyStateForUnsupportedCoordinates(t *testing.T) {
 	mustInitLocationTemplates(t)
 
 	client := newFakeLocationClient()
-	rr := requestLocationsPage(t, client)
+	rr := requestLocationsPage(t, t.Context(), client)
 
 	assert.Equal(t, http.StatusOK, rr.Code)
 	assert.Contains(t, rr.Body.String(), "No nearby stores found.")
@@ -223,14 +223,29 @@ func TestLocationsPageReturnsServerErrorWhenBackendsFail(t *testing.T) {
 
 	client := newFakeLocationClient()
 	client.err = errors.New("backend unavailable")
-	rr := requestLocationsPage(t, client)
+	rr := requestLocationsPage(t, t.Context(), client)
 
 	assert.Equal(t, http.StatusInternalServerError, rr.Code)
 	assert.Contains(t, rr.Body.String(), "Failed to render locations page.")
 	assert.NotContains(t, rr.Body.String(), "No nearby stores found.")
 }
 
-func requestLocationsPage(t *testing.T, client *fakeLocationClient) *httptest.ResponseRecorder {
+func TestLocationsPageCancellation(t *testing.T) {
+	client := newFakeLocationClient()
+	client.err = context.Canceled
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	rr := requestLocationsPage(t, ctx, client)
+	assert.Equal(t, 499, rr.Code)
+	assert.Empty(t, rr.Body.String())
+
+	rr = requestLocationsPage(t, t.Context(), client)
+	assert.Equal(t, http.StatusInternalServerError, rr.Code)
+	assert.Contains(t, rr.Body.String(), "Failed to render locations page.")
+}
+
+func requestLocationsPage(t *testing.T, ctx context.Context, client *fakeLocationClient) *httptest.ResponseRecorder {
 	t.Helper()
 
 	server := NewServer(newTestLocationServer(client), LoadCentroids(), fakeUserLookup{}, fakeProduceScoreLookup{})
@@ -238,7 +253,7 @@ func requestLocationsPage(t *testing.T, client *fakeLocationClient) *httptest.Re
 	mux := http.NewServeMux()
 	server.Register(mux, auth.DefaultMock())
 
-	req := httptest.NewRequest(http.MethodGet, "/locations?lat=38.712187&lon=-9.298469", nil)
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/locations?lat=38.712187&lon=-9.298469", nil)
 	rr := httptest.NewRecorder()
 	mux.ServeHTTP(rr, req)
 
