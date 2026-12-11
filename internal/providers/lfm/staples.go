@@ -6,7 +6,7 @@ import (
 	"net/http"
 
 	"careme/internal/ai"
-	"careme/internal/localfoodmarketplace"
+	"careme/internal/providers/localfoodmarketplace"
 )
 
 type catalogClient interface {

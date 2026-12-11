@@ -83,7 +83,7 @@ func (f Factory) NewStaplesBackends() ([]recipes.StaplesBackend, error) {
 		backends = append([]recipes.StaplesBackend{
 			boxofgood.NewStaplesProvider(boxofgood.NewClient(brightdataClient)),
 			imperfectfoods.NewStaplesProvider(),
-			lfm.NewStaplesProvider(brightdataClient),
+			lfm.NewStaplesProvider(http.DefaultClient),
 			fullcircle.NewStaplesProvider(fullcircle.NewClient(brightdataClient)),
 		}, backends...)
 	}

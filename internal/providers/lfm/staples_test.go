@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"careme/internal/ai"
-	"careme/internal/localfoodmarketplace"
+	"careme/internal/providers/localfoodmarketplace"
 	"careme/internal/recipes"
 
 	"github.com/stretchr/testify/assert"

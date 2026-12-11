@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"careme/internal/ingredients/cachekey"
-	"careme/internal/localfoodmarketplace"
 	"careme/internal/locations/geo"
 	"careme/internal/locations/nearby"
 	locationtypes "careme/internal/locations/types"
+	"careme/internal/providers/localfoodmarketplace"
 )
 
 // Each record represents a storefront at a known market, distribution hub, or pickup site.
