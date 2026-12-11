@@ -379,12 +379,28 @@ The LFM provider uses one registry of known storefronts for nearby searches,
 staples, and mock carts. It is enabled on preview and local origins. Storefronts
 can use an LFM subdomain or their own domain.
 
-| Storefront | Careme location ID | Public catalog support |
+Stores with public priced inventory support staples and local mock carts.
+
+| Storefront | Careme location ID | Market or pickup site |
 | --- | --- | --- |
-| [Local Yokels Market](https://localyokels.localfoodmarketplace.com/Products) | `localfoodmarektplace_localyokels` (existing ID) | Priced staples and mock cart |
-| [High Country Food Hub](https://highcountryfoodhub.localfoodmarketplace.com/Products) | `lfm_highcountryfoodhub` | Priced staples and mock cart |
-| [Red Hills Online Farmers Market](https://www.rhomarket.com/Products) | `lfm_redhills` | Priced staples and mock cart |
-| [Farmstand Local Foods](https://shop.farmstandlocalfoods.com/Products) | `lfm_farmstandlocalfoods` | Location only. The public catalog yielded no available products with visible prices. |
+| [Local Yokels Market](https://localyokels.localfoodmarketplace.com/Products) | `localfoodmarektplace_localyokels` (existing ID) | Seattle, WA |
+| [High Country Food Hub](https://highcountryfoodhub.localfoodmarketplace.com/Products) | `lfm_highcountryfoodhub` | Boone, NC |
+| [Red Hills Online Farmers Market](https://www.rhomarket.com/Products) | `lfm_redhills` | Tallahassee, FL |
+| [Farmstand Local Foods](https://shop.farmstandlocalfoods.com/Products) | `lfm_farmstandlocalfoods` | Seattle, WA (location only, no public priced inventory) |
+| [Delivered Fresh](https://deliveredfresh.localfoodmarketplace.com/Products) | `lfm_deliveredfresh` | Columbia Cross Roads, PA |
+| [Dreaming Out Loud Wholesale](https://dolwholesale.localfoodmarketplace.com/Products) | `lfm_dreamingoutloudwholesale` | Washington, DC (wholesale, Marion Barry Avenue market) |
+| [Fair Share Farm](https://fairsharefarm.localfoodmarketplace.com/Products) | `lfm_fairsharefarm` | Pfafftown, NC |
+| [Fiddlehead Farm](https://shop.fiddlehead-farm.ca/Products) | `lfm_fiddleheadfarm` | Demorestville, ON |
+| [Green Mountain Farm Direct](https://shop.greenmountainfarmdirect.org/Products) | `lfm_greenmountainfarmdirect` | Newport, VT (institutional and wholesale distribution office) |
+| [Harvest Drop](https://shop.harvestdrop.com/Products) | `lfm_harvestdrop` | Windsor, NJ (delivery hub) |
+| [Market-to-Go at Grow Oak Ridge](https://growoakridge.localfoodmarketplace.com/Products) | `lfm_markettogo` | Oak Ridge, TN (winter pickup) |
+| [Robinette Farms](https://robinettefarms.localfoodmarketplace.com/Products) | `lfm_robinettefarms` | Martell, NE |
+| [Rosebird Farms Marketplace](https://rosebird.localfoodmarketplace.com/Products) | `lfm_rosebird` | Kingman, AZ |
+| [Sustʻāinable Molokai Mobile Market](https://molokaimobilemarket.com/Products) | `lfm_sustainablemolokai` | Kaunakakai, HI (Education Center pickup) |
+| [WFM2Go](https://wfm2go.localfoodmarketplace.com/Products) | `lfm_wfm2go` | Wolfville, NS (farmers’ market pickup) |
+| [Yellowstone Valley Food Hub](https://yvfoodhub.localfoodmarketplace.com/Products) | `lfm_yellowstonevalleyfoodhub` | Billings, MT |
+
+Canadian storefronts use their published local prices and can be found by coordinates.
 
 On a catalog fetch, Careme reads the selected shopping period and location from
 the storefront’s `/Products` page and uses them to request
@@ -406,7 +422,7 @@ pickup or market address and coordinates, and whether a signed-out shopper
 can see available, priced units. Record any wine or alcoholic beverage category
 IDs for pairing. Local Yokels uses its Beer, Wine, and Cider category (1220).
 Preserve stable Careme IDs for saved lists.
-Each map pin locates the market’s primary physical address. The catalog reflects
+Each map pin locates a market, distribution hub, or pickup site. The catalog reflects
 the storefront’s selected fulfillment option, which can differ from that address.
 Pickup-point addresses, delivery ZIP codes, and their corresponding LFM location
 and distribution-day IDs are needed for fulfillment-specific discovery and inventory.

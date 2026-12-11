@@ -58,14 +58,18 @@ func TestStaplesRouteToStoreCatalog(t *testing.T) {
 	}
 }
 
-func TestLocalYokelsWineCategory(t *testing.T) {
-	const id = "localfoodmarektplace_localyokels"
+func TestStoreWineCategories(t *testing.T) {
 	catalog := &testCatalog{item: ai.InputIngredient{ProductID: "sparkling", Description: "Sparkling rosé"}}
 	provider := staplesProvider{client: catalog}
-	got, err := provider.FetchWines(t.Context(), id, []string{"red"})
-	require.NoError(t, err)
-	assert.Equal(t, []ai.InputIngredient{catalog.item}, got)
-	assert.Equal(t, localfoodmarketplace.Selection{CategoryIDs: []int{1220}}, catalog.selection)
+	for id, want := range map[string]localfoodmarketplace.Selection{
+		"localfoodmarektplace_localyokels": {CategoryIDs: []int{1220}},
+		"lfm_wfm2go":                       {SubcategoryIDs: []int{275}},
+	} {
+		got, err := provider.FetchWines(t.Context(), id, []string{"red"})
+		require.NoError(t, err)
+		assert.Equal(t, []ai.InputIngredient{catalog.item}, got)
+		assert.Equal(t, want, catalog.selection)
+	}
 }
 
 func TestLivePublicCatalogs(t *testing.T) {

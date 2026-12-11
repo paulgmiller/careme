@@ -182,7 +182,7 @@ func TestLFMPreviewMockCart(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusBadRequest, post(string(body)).Code, id)
 	}
-	for _, id := range []string{"localfoodmarektplace_localyokels", "lfm_highcountryfoodhub", "lfm_redhills"} {
+	for _, id := range []string{"localfoodmarektplace_localyokels", "lfm_highcountryfoodhub", "lfm_redhills", "lfm_wfm2go", "lfm_dreamingoutloudwholesale"} {
 		input.Location.ID = id
 		view, err := builder.OrderView(t.Context(), input)
 		require.NoError(t, err)
