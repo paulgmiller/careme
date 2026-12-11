@@ -15,23 +15,56 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestUserAgentTransport(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		header http.Header
+		want   string
+	}{
+		{"default", http.Header{}, "Careme"},
+		{"provider override", http.Header{"User-Agent": {"PartnerApp"}}, "PartnerApp"},
+		{"explicitly omitted", http.Header{"User-Agent": {""}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://store.example/products", nil)
+			require.NoError(t, err)
+			req.Header = tc.header.Clone()
+			transport := userAgentTransport{base: transportFunc(func(out *http.Request) (*http.Response, error) {
+				assert.Equal(t, []string{tc.want}, out.Header.Values("User-Agent"))
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+			})}
+			resp, err := transport.RoundTrip(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			assert.Equal(t, tc.header, req.Header)
+		})
+	}
+}
+
 func TestLFMUsesDirectCatalogClient(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("BRIGHTDATA_BROWSER_WS_ENDPOINT", "wss://test:test@browser.test")
 	// Only the direct client can read this storefront, even with Bright Data configured.
-	previous := http.DefaultClient
-	t.Cleanup(func() { http.DefaultClient = previous })
-	http.DefaultClient = &http.Client{Transport: http.NewFileTransportFS(fstest.MapFS{
+	storefront := http.NewFileTransportFS(fstest.MapFS{
 		"Products":                   {Data: []byte(`<input id="selectedSubId" value="1"><input id="currentLocId" value="2">`)},
 		"api/ProductApi/getProducts": {Data: []byte(`{"standard":[{"uniqueId":"a","productName":"Apple","parentCat":"Fruit","units":[{"puId":1,"unitName":"lb","unitPrice":"$1.00","remaining":3}]}]}`)},
-	})}
+	})
 	factory := NewFactory(&config.Config{
 		PublicOrigin:    "http://localhost:8080",
 		BrightDataProxy: brightdata.ProxyConfig{Host: "127.0.0.1", Port: "1", Username: "test", Password: "test"},
 		Kroger:          config.KrogerConfig{ClientID: "test", ClientSecret: "test"},
 		MNFoodClub:      config.MNFoodClubConfig{APIPath: "https://catalog.test", AccessToken: "test"},
 	})
-	backends, err := factory.NewStaplesBackends()
+	var paths []string
+	backends, err := factory.newStaplesBackends(transportFunc(func(req *http.Request) (*http.Response, error) {
+		assert.Equal(t, "Careme", req.Header.Get("User-Agent"))
+		paths = append(paths, req.URL.Path)
+		return storefront.RoundTrip(req)
+	}))
 	require.NoError(t, err)
 	const store = "lfm_redhills"
 	for _, backend := range backends {
@@ -42,6 +75,7 @@ func TestLFMUsesDirectCatalogClient(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, items, 1)
 			assert.Equal(t, "Apple", items[0].Description)
+			assert.Equal(t, []string{"/Products", "/api/ProductApi/getProducts"}, paths)
 			return
 		}
 	}
