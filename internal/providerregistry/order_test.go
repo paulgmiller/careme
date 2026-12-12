@@ -2,6 +2,7 @@ package providerregistry
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 
 	ordertypes "careme/internal/orders/types"
 
+	"careme/internal/ai"
 	"careme/internal/auth"
 	"careme/internal/cache"
 	"careme/internal/config"
@@ -148,4 +150,78 @@ func TestOrderViewBuilderUsesOrderingCache(t *testing.T) {
 	view, err = builder.OrderView(t.Context(), input)
 	require.NoError(t, err)
 	assert.Empty(t, view.ReviewCartURL)
+}
+
+func TestLFMPreviewMockCart(t *testing.T) {
+	options := orderingTestOptions()
+	routes := http.NewServeMux()
+	factory := NewFactory(&config.Config{PublicOrigin: "https://preview.careme.test"})
+	require.NoError(t, factory.RegisterOrders(routes, options))
+	builder := factory.NewOrderViewBuilder(options.Cache)
+	const path = "/lfm/mock/order-transfers"
+	input := ordertypes.OrderViewInput{
+		UserID: "mock-clerk-user-id", ListKey: "shopping-list",
+		Items:     []ai.ShoppingItem{{ProductID: "apple", Name: "Apples", Buy: new(float64(1.5))}},
+		ReturnURL: "/recipes?h=shopping-list",
+	}
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		form := url.Values{"idempotency_key": {input.ListKey}, "transfer_request": {body}}
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, r)
+		return w
+	}
+	for _, id := range []string{"lfm_farmstandlocalfoods", "lfm_unknown", "70500874"} {
+		input.Location.ID = id
+		view, err := builder.OrderView(t.Context(), input)
+		require.NoError(t, err)
+		assert.Nil(t, view, id)
+		body, err := json.Marshal(ordertypes.TransferRequest{Location: input.Location, Items: input.Items, ReturnURL: input.ReturnURL})
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusBadRequest, post(string(body)).Code, id)
+	}
+	for _, id := range []string{"localfoodmarektplace_localyokels", "lfm_highcountryfoodhub", "lfm_redhills", "lfm_wfm2go", "lfm_dreamingoutloudwholesale"} {
+		input.Location.ID = id
+		view, err := builder.OrderView(t.Context(), input)
+		require.NoError(t, err)
+		require.NotNil(t, view, id)
+		assert.Equal(t, path, view.TransferURL)
+		assert.Equal(t, "Add to mock cart", view.TransferLabel)
+	}
+	view, err := builder.OrderView(t.Context(), input)
+	require.NoError(t, err)
+	result := post(view.TransferRequestJSON)
+	require.Equal(t, http.StatusSeeOther, result.Code)
+	assert.Equal(t, path+"/shopping-list", result.Header().Get("Location"))
+	view, err = builder.OrderView(t.Context(), input)
+	require.NoError(t, err)
+	require.NotNil(t, view)
+	assert.Equal(t, result.Header().Get("Location"), view.ReviewCartURL)
+	w := httptest.NewRecorder()
+	routes.ServeHTTP(w, httptest.NewRequest(http.MethodGet, view.ReviewCartURL, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var transfer ordertypes.Transfer
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &transfer))
+	assert.Equal(t, []ordertypes.TransferItem{{ProductID: "apple", Name: "Apples", AcceptedQuantity: 2}}, transfer.Items)
+	// The global mock has separate state even if it shares the same cache.
+	global := NewFactory(&config.Config{Mocks: config.MockConfig{Enable: true}})
+	view, err = global.NewOrderViewBuilder(options.Cache).OrderView(t.Context(), input)
+	require.NoError(t, err)
+	assert.Equal(t, "/mock/order-transfers", view.TransferURL)
+}
+
+func TestLFMOrderingAbsentInProduction(t *testing.T) {
+	factory := NewFactory(&config.Config{PublicOrigin: "https://careme.cooking/"})
+	options := orderingTestOptions()
+	routes := http.NewServeMux()
+	require.NoError(t, factory.RegisterOrders(routes, options))
+	input := ordertypes.OrderViewInput{UserID: "viewer", ListKey: "list", Location: locationtypes.Location{ID: "lfm_redhills"}}
+	view, err := factory.NewOrderViewBuilder(options.Cache).OrderView(t.Context(), input)
+	require.NoError(t, err)
+	assert.Nil(t, view)
+	w := httptest.NewRecorder()
+	routes.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/lfm/mock/order-transfers", nil))
+	assert.Equal(t, http.StatusNotFound, w.Code)
 }

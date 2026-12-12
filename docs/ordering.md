@@ -302,6 +302,23 @@ are not refreshed or recreated on page load. A different finalized list has its
 own handoff. Legacy `instacart_shopping_links/` records are no longer read; only
 shared transfers are persisted under `instacart_order_transfers/`.
 
+## Local Food Marketplace preview
+
+For known LFM storefronts with public priced inventory, “Add to mock cart”
+opens a local simulation on preview deployments. It rounds purchase quantities
+to whole packages, saves the result for the signed-in shopper and finalized
+list, and opens it at `/lfm/mock/order-transfers/<id>`. The simulation makes
+zero requests to the market. Production has no LFM ordering route.
+
+Real ordering needs an LFM site key with the Customer Orders role, a verified
+link between the shopper and the market customer, and the shopper’s eligible
+distribution day and location. Careme must match each catalog variant to an
+orderable customer unit and verify its current price and availability. LFM
+documents creation of a customer order. Careme needs a partner-supported cart
+that the shopper can review before committing, or a separate flow with explicit
+order confirmation and verified handling of repeated submissions. See the
+[LFM production API reference](https://integration.localfoodmarketplace.com/scalar/).
+
 ## Local development and E2E tests
 
 With `ENABLE_MOCKS=1`, the mock order provider handles every location ID instead
