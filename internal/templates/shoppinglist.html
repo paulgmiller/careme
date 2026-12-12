@@ -24,6 +24,9 @@
           </div>
         </div>
 
+        {{if and .Generating .ServerSignedIn ClerkEnabled}}
+        {{template "shopping_poll_session" .}}
+        {{end}}
         {{template "shopping_content" .}}
       </div>
 
