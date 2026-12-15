@@ -1157,7 +1157,7 @@ func TestHandleRegenerateSingleRecipe_ReplacesSavedRecipeWithoutChangingShopping
 	}
 	originalHash := original.ComputeHash()
 	require.NoError(t, s.SaveParams(t.Context(), params))
-	require.NoError(t, s.SaveRecipe(t.Context(), original))
+	require.NoError(t, s.saveRecipe(t.Context(), original))
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{original}}, shoppingListHash))
 	require.NoError(t, s.saveThread(t.Context(), originalHash, []RecipeThreadEntry{{
 		Question:   "Can I use skirt steak?",

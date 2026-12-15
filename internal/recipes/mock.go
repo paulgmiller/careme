@@ -448,7 +448,7 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 		return nil, err
 	}
 	for i, recipe := range selectedRecipes {
-		if err := m.saver.SaveRecipe(ctx, recipe); err != nil {
+		if err := m.saver.saveRecipe(ctx, recipe); err != nil {
 			return nil, err
 		}
 		if m.critiquer != nil {

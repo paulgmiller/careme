@@ -152,7 +152,7 @@ func (rio recipeio) SaveIngredients(ctx context.Context, hash string, ingredient
 	return rio.Cache.Put(ctx, ingredientsCachePrefix+hash, string(ingredientsJSON), cache.Unconditional())
 }
 
-func (rio recipeio) SaveRecipe(ctx context.Context, r ai.Recipe) error {
+func (rio recipeio) saveRecipe(ctx context.Context, r ai.Recipe) error {
 	// Save each recipe separately by its hash (could skip ones that are saved?)
 	hash := r.ComputeHash()
 	recipeJSON := lo.Must(json.Marshal(r))

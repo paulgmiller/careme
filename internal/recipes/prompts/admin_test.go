@@ -46,6 +46,15 @@ func TestAdminMenuPromptJSON(t *testing.T) {
 	assert.Equal(t, []ai.PromptMessage{{Role: "user", Content: "make three recipes"}}, got.Input)
 }
 
+func seedRecipe(t *testing.T, c cache.Cache, recipe ai.Recipe) string {
+	t.Helper()
+	hash := recipe.ComputeHash()
+	body, err := json.Marshal(recipe)
+	require.NoError(t, err)
+	require.NoError(t, c.Put(t.Context(), "recipe/"+hash, string(body), cache.IfNoneMatch()))
+	return hash
+}
+
 func TestAdminRecipePromptJSON(t *testing.T) {
 	t.Parallel()
 
@@ -54,8 +63,7 @@ func TestAdminRecipePromptJSON(t *testing.T) {
 		Title:      "Tomato Pasta",
 		ResponseID: "resp-recipe-123",
 	}
-	recipeHash := recipe.ComputeHash()
-	require.NoError(t, recipes.IO(cacheStore).SaveRecipe(t.Context(), recipe))
+	recipeHash := seedRecipe(t, cacheStore, recipe)
 	require.NoError(t, NewCacheRecorder(cacheStore).RecordPrompt(t.Context(), &ai.PromptRecord{
 		ResponseID:   "resp-recipe-123",
 		Model:        "gpt-recipe",
@@ -89,8 +97,7 @@ func TestAdminRecipePromptJSONPrependsParentPromptInputs(t *testing.T) {
 		Title:      "Better Tomato Pasta",
 		ResponseID: "resp-child",
 	}
-	recipeHash := recipe.ComputeHash()
-	require.NoError(t, recipes.IO(cacheStore).SaveRecipe(t.Context(), recipe))
+	recipeHash := seedRecipe(t, cacheStore, recipe)
 
 	recorder := NewCacheRecorder(cacheStore)
 	require.NoError(t, recorder.RecordPrompt(t.Context(), &ai.PromptRecord{

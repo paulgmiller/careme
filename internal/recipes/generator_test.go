@@ -493,11 +493,11 @@ func (noopRecipeSaver) saveMenuPlan(_ context.Context, _ string, plan *ai.MenuPl
 	return plan, nil
 }
 
-func (noopRecipeSaver) SaveRecipe(context.Context, ai.Recipe) error {
+func (noopRecipeSaver) saveRecipe(context.Context, ai.Recipe) error {
 	return nil
 }
 
-func (s *captureRecipeSaver) SaveRecipe(_ context.Context, recipe ai.Recipe) error {
+func (s *captureRecipeSaver) saveRecipe(_ context.Context, recipe ai.Recipe) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.recipes = append(s.recipes, recipe)

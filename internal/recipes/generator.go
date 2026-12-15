@@ -36,7 +36,7 @@ type staplesService interface {
 
 type recipeSaver interface {
 	saveMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error)
-	SaveRecipe(ctx context.Context, recipes ai.Recipe) error
+	saveRecipe(ctx context.Context, recipes ai.Recipe) error
 }
 
 type recipeCritiquer interface {
@@ -158,7 +158,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 			recipe.OriginHash = hash
 			recipe.PlanCategory = plan.Category
 			enrichIngredientsMetadata(recipe.Ingredients, ingMap)
-			if err := g.saver.SaveRecipe(ctx, *recipe); err != nil {
+			if err := g.saver.saveRecipe(ctx, *recipe); err != nil {
 				return nil, err
 			}
 			if err := g.statusWriter.RecipeDraft(ctx, hash, index, recipe.ComputeHash()); err != nil {
@@ -256,7 +256,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		recipe.PlanCategory = plan.Category
 
 		enrichIngredientsMetadata(recipe.Ingredients, ingMap)
-		if err := g.saver.SaveRecipe(ctx, *recipe); err != nil {
+		if err := g.saver.saveRecipe(ctx, *recipe); err != nil {
 			return nil, err
 		}
 		if err := g.statusWriter.RecipeDraft(ctx, hash, index, recipe.ComputeHash()); err != nil {
@@ -385,7 +385,7 @@ func (g *generatorService) critiqueAndMaybeRetryRecipe(ctx context.Context, hash
 	retry.OriginHash = hash
 	retry.PlanCategory = recipe.PlanCategory
 	retry.ParentHash = recipe.ComputeHash()
-	if err := g.saver.SaveRecipe(ctx, *retry); err != nil {
+	if err := g.saver.saveRecipe(ctx, *retry); err != nil {
 		return nil, err
 	}
 	g.critiquer.CritiqueRecipeInBackground(ctx, *retry)

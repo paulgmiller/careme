@@ -575,7 +575,7 @@ func (s *server) kickSingleRecipeRegeneration(ctx context.Context, id string, cu
 		replacement.PlanCategory = recipe.PlanCategory
 		oldHash := recipe.ComputeHash()
 		replacement.ParentHash = oldHash
-		if err := s.SaveRecipe(ctx, *replacement); err != nil {
+		if err := s.saveRecipe(ctx, *replacement); err != nil {
 			slog.ErrorContext(ctx, "failed to save", "job", id, "error", err)
 			return
 		}

@@ -79,7 +79,7 @@ func TestRecipeActionsRecordDecisions(t *testing.T) {
 			_, err = s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{ResponseID: "menu"})
 			require.NoError(t, err)
 			recipe := ai.Recipe{Title: "Pasta", Instructions: []string{"Cook."}, OriginHash: p.Hash()}
-			require.NoError(t, s.SaveRecipe(t.Context(), recipe))
+			require.NoError(t, s.saveRecipe(t.Context(), recipe))
 			for _, action := range []string{"save", "dismiss", "save", "dismiss"} {
 				req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipe.ComputeHash()+"/"+action, strings.NewReader(url.Values{"h": {p.Hash()}}.Encode()))
 				req.SetPathValue("hash", recipe.ComputeHash())
@@ -122,7 +122,7 @@ func TestMenuDismissBeforePlanLeavesSelectionAndHistoryAlone(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	recipe := ai.Recipe{Title: "Soup", OriginHash: p.Hash()}
-	require.NoError(t, s.SaveRecipe(t.Context(), recipe))
+	require.NoError(t, s.saveRecipe(t.Context(), recipe))
 	req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipe.ComputeHash()+"/dismiss?h="+p.Hash(), nil)
 	req.SetPathValue("hash", recipe.ComputeHash())
 	req.Header.Set("HX-Request", "true")
