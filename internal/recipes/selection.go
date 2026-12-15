@@ -69,17 +69,11 @@ func (rio recipeio) loadRecipeSelection(ctx context.Context, userID, originHash 
 		_ = reader.Close()
 	}()
 
-	var stored struct {
-		recipeSelection
-		LegacySlots []int `json:"hidden_slots"`
-	}
-	if err := json.NewDecoder(reader).Decode(&stored); err != nil {
+	var selection recipeSelection
+	if err := json.NewDecoder(reader).Decode(&selection); err != nil {
 		return recipeSelection{}, fmt.Errorf("failed to decode recipe selection: %w", err)
 	}
-	for _, index := range stored.LegacySlots {
-		stored.markDismissed(recipePlanHash(originHash, index))
-	}
-	return stored.recipeSelection, nil
+	return selection, nil
 }
 
 func (rio recipeio) saveRecipeSelection(ctx context.Context, userID, originHash string, selection recipeSelection) error {
