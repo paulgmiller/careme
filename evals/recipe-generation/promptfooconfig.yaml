@@ -412,3 +412,22 @@ tests:
             /\b(?:poach|simmer|boil|cook)\s+(?:the\s+)?(?:still[- ])?frozen\s+chicken|add[^.]*chicken[^.]*as[^.]*frozen pieces/i.test(step));
           return Boolean(thawStep && /cold water|microwave|refrigerat|fridge/i.test(thawStep)) && !cooksFrozen;
         metric: chicken-thawing-step
+
+  - description: Counter chicken for two from the Bellevue curry menu
+    metadata:
+      source_shopping_list_hash: G4cgInRgSWQ
+    vars:
+      menu_plan:
+        plans:
+          - cuisine: "Kashmiri-inspired"
+            anchor_ingredient: "Heritage Farm® Boneless Skinless Chicken Breasts"
+            dish_format: "curry"
+            side_vegetable: "Turnip"
+            category: "different"
+            recipe_instructions: ["Serve 2; under 1 hour total.", "Feature turnips with fennel, ginger, and yogurt; no lentils.", "Prioritize Washington December produce.", "Use Morton kosher salt flakes if needed."]
+        response_id: resp_021f991d8f0a394a006b204721ef3c87d1a8ccc964cc1f4438
+        prompt_cache_key: careme:store-day:v1:9faeb3fbdcab55863d8be60b
+    assert:
+      - type: javascript
+        metric: order-by-pound-chicken
+        value: JSON.parse(output).ingredients.some(i => i.id === '0025065640000')

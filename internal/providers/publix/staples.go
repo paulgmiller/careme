@@ -250,6 +250,8 @@ func parseLocationID(locationID string) (string, bool) {
 }
 
 func productToIngredient(product storeProduct, category stapleCategory) ai.InputIngredient {
+	// TODO: Find an order-unit field in the Publix feed before setting SoldBy.
+	// A price per pound and a package size don't establish custom portioning.
 	salePrice := priceFromLine(stringValue(product.PriceLine))
 	regularPrice := priceFromLine(stringValue(product.OriginalPriceLine))
 	return ai.NormalizeInputIngredient(ai.InputIngredient{

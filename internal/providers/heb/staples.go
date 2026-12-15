@@ -193,6 +193,7 @@ func productToIngredient(product product, category stapleCategory) ai.InputIngre
 		ProductID:    product.ID,
 		Description:  product.FullDisplayName,
 		Size:         product.Size,
+		SoldBy:       lo.Ternary(product.PricedByWeight, "weight", ""),
 		Brand:        brand,
 		Categories:   categories,
 		AisleNumber:  location,

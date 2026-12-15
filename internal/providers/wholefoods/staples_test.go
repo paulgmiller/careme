@@ -220,3 +220,10 @@ func TestStaplesProvider_FetchWines_UsesHardcodedWineCategories(t *testing.T) {
 		t.Fatalf("unexpected wine aisles: %+v", aisles)
 	}
 }
+
+func TestSaleMethodFromCategoryUnit(t *testing.T) {
+	for uom, want := range map[string]string{" lb ": "weight", "KG": "weight", "each": "unit", "1 lb": "", "": ""} {
+		got := productToIngredient(product{Name: "Ground Beef", UOM: uom}, "meat")
+		assert.Equal(t, want, got.SoldBy, "uom=%q", uom)
+	}
+}

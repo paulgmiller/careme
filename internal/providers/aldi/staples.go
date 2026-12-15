@@ -175,6 +175,8 @@ func wines() []stapleCategory {
 }
 
 func itemToIngredient(item query.Item, category stapleCategory) ai.InputIngredient {
+	// TODO: Distinguish variable-weight packages from orders by weight before
+	// setting SoldBy. Aldi can show "/ lb" alongside "/pkg (est.)" for one item.
 	productID := strings.TrimSpace(item.ProductID)
 	if productID == "" {
 		productID = strings.TrimSpace(item.ID)

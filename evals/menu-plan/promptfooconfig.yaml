@@ -742,3 +742,44 @@ tests:
           const directions = (plan.recipe_instructions ?? []).join(' ');
           return count.test(directions) && /Thanksgiving|shared meal|six.dish/i.test(directions);
         });
+
+  - description: Counter purchases for two diners avoid oversized packages
+    vars:
+      location: { id: eval-store-bellevue, name: Bellevue Eval Store, state: WA }
+      date: '2026-12-14'
+      count: 3
+      instructions: Serve two. Plan one salmon dinner, one cod dinner and one chicken breast dinner, each with 12 ounces of protein total.
+      ingredients:
+        - { id: salmon-bag, description: Frozen Wild Salmon Fillets, size: 32 oz, soldBy: unit, regularPrice: 15.99 }
+        - { id: salmon, description: Wild Salmon Fillet (Previously Frozen), size: 1 lb, soldBy: weight, regularPrice: 16.99 }
+        - { id: chicken, description: Hand Trimmed Boneless Skinless Fresh Chicken Breast, size: 1 lb (order by the pound), soldBy: weight, regularPrice: 4.99 }
+        - { id: chicken-pack, description: Boneless Skinless Chicken Breast Family Pack, size: 3 lb, soldBy: unit, regularPrice: 8.99 }
+        - { id: cod-pack, description: Wild Alaskan Cod Fillet, size: 8 ounces, soldBy: unit, regularPrice: 7 }
+        - { id: cod, description: Pacific Cod Fillet Wild Caught, size: 1 lb, soldBy: weight, regularPrice: 13.99 }
+        - { id: turnip, description: Turnip }
+        - { id: sprouts, description: Brussels Sprouts }
+        - { id: squash, description: Butternut Squash }
+        - { id: rice, description: Basmati Rice }
+        - { id: potatoes, description: Yukon Gold Potatoes }
+    assert:
+      - type: javascript
+        metric: counter-products
+        value: |
+          const anchors = JSON.parse(output).plans.map(p => p.anchor_ingredient);
+          return context.vars.ingredients.filter(i => i.soldBy === 'weight').every(i => anchors.includes(i.description));
+
+  - description: Counter purchases allow an economical package used in full
+    vars:
+      location: { id: eval-store-bellevue, name: Bellevue Eval Store, state: WA }
+      date: '2026-12-14'
+      count: 1
+      instructions: Make a cod dinner for two with one pound total of cod. Minimize the purchase cost.
+      ingredients:
+        - { id: cod-pack, description: Pacific Cod Fillets Twin Pack, size: 16 oz, soldBy: unit, regularPrice: 8 }
+        - { id: cod, description: Pacific Cod Fillet, size: 1 lb, soldBy: weight, regularPrice: 14 }
+        - { id: sprouts, description: Brussels Sprouts }
+        - { id: rice, description: Basmati Rice }
+    assert:
+      - type: javascript
+        metric: whole-package
+        value: JSON.parse(output).plans[0].anchor_ingredient === 'Pacific Cod Fillets Twin Pack'

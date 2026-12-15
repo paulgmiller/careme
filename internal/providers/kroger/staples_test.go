@@ -194,6 +194,7 @@ func TestInputIngredientFromKrogerIngredientMapsFields(t *testing.T) {
 		Brand:        new(" Orchard Co "),
 		Description:  new(" Honeycrisp Apple "),
 		Size:         new(" 3 lb "),
+		SoldBy:       new(" WEIGHT "),
 		PriceRegular: &regular,
 		PriceSale:    &sale,
 		Categories:   &categories,
@@ -205,6 +206,7 @@ func TestInputIngredientFromKrogerIngredientMapsFields(t *testing.T) {
 	assert.Equal(t, "Orchard Co", ingredient.Brand)
 	assert.Equal(t, "Honeycrisp Apple", ingredient.Description)
 	assert.Equal(t, "3 lb", ingredient.Size)
+	assert.Equal(t, "weight", ingredient.SoldBy)
 	require.NotNil(t, ingredient.PriceRegular)
 	assert.Equal(t, regular, *ingredient.PriceRegular)
 	require.NotNil(t, ingredient.PriceSale)

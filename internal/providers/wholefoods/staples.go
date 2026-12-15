@@ -135,8 +135,17 @@ func productToIngredient(product product, category string) ai.InputIngredient {
 	// dupes for different units of measure?
 	_ = lo.Must(hasher.Write([]byte(product.Slug)))
 	productId := base64.RawURLEncoding.EncodeToString(hasher.Sum(nil))
+	// The category feed uses a bare price unit. A size such as "1 lb" can be a fixed pack.
+	var soldBy string
+	switch strings.ToLower(strings.TrimSpace(product.UOM)) {
+	case "lb", "kg":
+		soldBy = "weight"
+	case "each":
+		soldBy = "unit"
+	}
 	return ai.NormalizeInputIngredient(ai.InputIngredient{
 		ProductID:    productId,
+		SoldBy:       soldBy,
 		Brand:        strings.TrimSpace(product.Brand),
 		Description:  strings.TrimSpace(product.Name),
 		Size:         strings.TrimSpace(product.UOM),

@@ -101,6 +101,7 @@ func TestStaplesProvider_MapsProductsToIngredients(t *testing.T) {
 					ID:                    "pork-1",
 					FullDisplayName:       "H-E-B Pork Shoulder Roast",
 					Size:                  "Avg. 2.0 lbs",
+					PricedByWeight:        true,
 					FullCategoryHierarchy: "Meat & seafood/Meat/Pork",
 					Brand:                 &brand{Name: "H-E-B"},
 					ProductLocation:       &productLocation{Location: "Meat Market"},
@@ -138,6 +139,7 @@ func TestStaplesProvider_MapsProductsToIngredients(t *testing.T) {
 		ProductID:    "pork-1",
 		Description:  "H-E-B Pork Shoulder Roast",
 		Size:         "Avg. 2.0 lbs",
+		SoldBy:       "weight",
 		Brand:        "H-E-B",
 		AisleNumber:  "Meat Market",
 		Categories:   []string{"Meat & seafood", "Meat", "Pork"},
@@ -237,6 +239,7 @@ func assertInputIngredient(t *testing.T, got, want ai.InputIngredient) {
 	if got.ProductID != want.ProductID ||
 		got.Description != want.Description ||
 		got.Size != want.Size ||
+		got.SoldBy != want.SoldBy ||
 		got.Brand != want.Brand ||
 		got.AisleNumber != want.AisleNumber ||
 		!sameFloat32Ptr(got.PriceRegular, want.PriceRegular) ||

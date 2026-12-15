@@ -13,6 +13,7 @@ type ingredient struct {
 	// InventoryStockLevel *string   `json:"stockLevel,omitempty"`
 	PriceSale    *float32 `json:"salePrice,omitempty"`
 	PriceRegular *float32 `json:"regularPrice,omitempty"`
+	SoldBy       *string  `json:"soldBy,omitempty"`
 	Size         *string  `json:"size,omitempty"`
 	// not used by llm.
 	Categories *[]string `json:"categories,omitempty"`

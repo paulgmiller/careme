@@ -129,3 +129,27 @@ tests:
         names: [all-purpose flour]
         buy: [2]
         quantities: [5 cups]
+  - description: Combined cloves across two meals warrant a whole garlic bulb
+    vars:
+      ingredients:
+        - { id: "0000000004608", name: Garlic, quantity: 3 cloves }
+        - { id: "0000000004608", name: Garlic, quantity: 4 cloves }
+      catalog:
+        - { id: "0000000004608", description: Garlic, size: 1 ct, categories: [Produce] }
+      expected:
+        product_id: "0000000004608"
+        names: [garlic]
+        buy: [1]
+        quantities: [7 cloves]
+  - description: Combined fresh juice requires multiple whole lemons
+    vars:
+      ingredients:
+        - { id: lemon, name: Lemon, quantity: 3 tablespoons fresh juice }
+        - { id: lemon, name: Lemon, quantity: 3 tablespoons fresh juice }
+      catalog:
+        - { id: lemon, description: Fresh lemon, size: 1 each, categories: [Produce] }
+      expected:
+        product_id: lemon
+        names: [lemon]
+        buy: [2, 3]
+        quantities: [6 tablespoons fresh juice, 6 tablespoons juice, 6 tablespoons fresh lemon juice, 6 tablespoons lemon juice, 6 tablespoons, 6 tbsp fresh juice, 6 tbsp juice, 6 tbsp]

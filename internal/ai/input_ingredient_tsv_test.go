@@ -34,3 +34,22 @@ func TestInputIngredientsToTSV_UsesRegularPriceWhenSaleMissing(t *testing.T) {
 		t.Fatalf("expected regular price copied into sale column, got %q", got)
 	}
 }
+
+func TestInputIngredientsToTSVSaleMethod(t *testing.T) {
+	var buf strings.Builder
+	err := InputIngredientsToTSV([]InputIngredient{
+		{ProductID: "unknown", Description: "Chicken", Size: "1 lb"},
+		{ProductID: "counter", Description: "Chicken", Size: "1 lb", SoldBy: "weight"},
+		{ProductID: "pack", Description: "Chicken", Size: "1 lb", SoldBy: "unit"},
+	}, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "ProductId\tBrand\tDescription\tSize\tPriceRegular\tPriceSale\tSoldBy\n" +
+		"unknown\t\tChicken\t1 lb\t\t\t\n" +
+		"counter\t\tChicken\t1 lb\t\t\tweight\n" +
+		"pack\t\tChicken\t1 lb\t\t\tunit\n"
+	if buf.String() != want {
+		t.Fatalf("unexpected catalog: %q", buf.String())
+	}
+}

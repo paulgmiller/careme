@@ -79,6 +79,7 @@ type InputIngredient struct {
 	Brand        string              `json:"brand,omitempty"`
 	Description  string              `json:"description,omitempty"`
 	Size         string              `json:"size,omitempty"`
+	SoldBy       string              `json:"soldBy,omitempty"`
 	PriceRegular *float32            `json:"regularPrice,omitempty"`
 	PriceSale    *float32            `json:"salePrice,omitempty"`
 	Categories   []string            `json:"categories,omitempty"`

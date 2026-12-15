@@ -162,6 +162,13 @@ func productToIngredient(product query.PathwaySearchProduct, _ int) ai.InputIngr
 	productID := strings.TrimSpace(product.ID)
 	description := strings.TrimSpace(product.Name)
 	size := sizeText(product)
+	var soldBy string
+	switch product.SellByWeight {
+	case "P":
+		soldBy = "weight"
+	case "I":
+		soldBy = "unit"
+	}
 	regularPrice := float32Ptr(product.BasePrice)
 	salePrice := float32Ptr(product.Price)
 	// how does shelf relate to aisle?
@@ -169,6 +176,7 @@ func productToIngredient(product query.PathwaySearchProduct, _ int) ai.InputIngr
 
 	return ai.NormalizeInputIngredient(ai.InputIngredient{
 		ProductID:    productID,
+		SoldBy:       soldBy,
 		Description:  description,
 		Size:         size, // will product id smash this as a dedupe?
 		PriceRegular: regularPrice,

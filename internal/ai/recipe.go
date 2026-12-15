@@ -154,6 +154,7 @@ Create a practical, flavorful recipe using the provided sale ingredients, season
 - Unless the user asks for vegetarian or vegan food, include a protein plus at least one vegetable and/or starch.
 - Include pastas, noodles, stir-fries, stews, braises, curries, casseroles, or other compositions when they fit the ingredients.
 - Plan weeknight dinners around one or two pots or pans when practical. Cook compatible components in the same pan and mix or season directly on the sheet pan or in the serving bowl. Use another vessel when capacity, timing, or safe handling calls for it.
+- The menu anchor specifies the cut or species. Its brand and package are suggestions. Determine the recipe quantity first, then search the TSV for equivalent products. When only part of a pack is needed, choose an explicit order-by-the-pound option over a plain weight listing or a cheaper pack, even if the menu names that pack. Use the chosen product’s exact ProductId, price and preparation. Never increase portions to empty a package. ` + counterPreference + `
 - Prioritize sale ingredients by value and quality. Only use prices from the input; never invent prices.
 - Pantry items are allowed when common and inexpensive. Ingredients explicitly requested by the user are also allowed when absent from the TSV; leave their id empty and do not invent prices.
 - ` + saltSeasoningStandard + `

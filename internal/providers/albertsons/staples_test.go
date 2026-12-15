@@ -246,3 +246,10 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
+
+func TestSeafoodSaleMethod(t *testing.T) {
+	for code, want := range map[string]string{"P": "weight", "I": "unit", "": "", "unknown": ""} {
+		got := productToIngredient(query.PathwaySearchProduct{Name: "Salmon Fillet", ItemSizeQty: "1", UnitOfMeasure: "LB", SellByWeight: code}, 0)
+		assert.Equal(t, want, got.SoldBy, "sellByWeight=%q", code)
+	}
+}
