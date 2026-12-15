@@ -40,6 +40,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 		return rr.Body.String()
 	}
 	body := poll(false)
+	assert.NotContains(t, body, `id="regenerateForm"`)
 	assert.NotContains(t, body, `href="/admin/mealplan/`)
 	assert.Contains(t, body, "Your meals are taking shape. You can add finished recipes as they arrive.")
 	assert.Contains(t, body, `hx-get="" hx-trigger="every 1s"`)
@@ -63,6 +64,9 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.NotContains(t, body, "<!doctype html>")
 	assert.Contains(t, body, `id="shopping-recipe-`+plans[0].ComputeHash()+`"`)
 	assert.Contains(t, body, `id="shopping-recipe-`+plans[1].ComputeHash()+`"`)
+	assert.Contains(t, body, `hx-post="/recipes/`+hash+`/regenerate"`)
+	assert.Equal(t, 1, strings.Count(body, `name="instructions"`))
+	assert.Contains(t, body, `id="instructions" hx-preserve`)
 	assert.NotContains(t, body, `/save"`)
 	assert.Contains(t, body, "/recipe/"+plans[0].ComputeHash()+"/dismiss?pending")
 	assert.NotContains(t, body, `href="/recipe/`)

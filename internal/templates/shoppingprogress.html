@@ -1,6 +1,7 @@
 {{define "shopping_progress"}}
 <div id="shopping-content" class="p-8"
      hx-get="" hx-trigger="every 1s" hx-target="this" hx-swap="outerHTML">
+  {{if .HasMenuPlan}}{{template "shopping_regenerate" .}}{{end}}
   <div class="mb-6 rounded-2xl border border-brand-200 bg-brand-50 p-4" role="status" aria-live="polite">
     <div class="flex items-center gap-3">
       <!-- Keep the animation running across progress polls. -->
