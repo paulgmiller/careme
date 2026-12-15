@@ -377,11 +377,13 @@ func TestMenuPlanSystemMessageIsSpecific(t *testing.T) {
 	}
 }
 
-func TestMenuPlanSchemaExcludesResponseID(t *testing.T) {
+func TestMenuPlanSchemaExcludesAppIDs(t *testing.T) {
 	client := NewClient(testAIConfig(config.DefaultRecipeModel), nil, nil)
 	body := mustJSON(t, client.menuSchema)
-	if strings.Contains(body, "response_id") {
-		t.Fatalf("menu plan schema should not expose response_id to the model: %s", body)
+	for _, key := range []string{"response_id", "meal_id"} {
+		if strings.Contains(body, key) {
+			t.Fatalf("menu plan schema contains %s: %s", key, body)
+		}
 	}
 }
 

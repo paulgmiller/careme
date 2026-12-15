@@ -159,7 +159,7 @@ func TestMockUsesStoredMenu(t *testing.T) {
 	c := cache.NewInMemoryCache()
 	rio := IO(c)
 	p := DefaultParams(&locations.Location{ID: "70000002"}, time.Now())
-	menu := &ai.MenuPlan{Plans: []ai.RecipePlan{{Cuisine: mockRecipes[7].Title, Category: ai.MealCategoryLocal}}}
+	menu := &ai.MenuPlan{Plans: []ai.RecipePlan{{MealID: "existing-meal", Cuisine: mockRecipes[7].Title, Category: ai.MealCategoryLocal}}}
 	_, err := rio.saveMenuPlan(ctx, p.Hash(), menu)
 	require.NoError(t, err)
 	m := NewMockGenerator(rio, critique.NewMock(c), noopstatuswriter{}, noopRecipeImages{})
