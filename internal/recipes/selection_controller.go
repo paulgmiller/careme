@@ -25,6 +25,7 @@ import (
 func (s *server) registerSelectionRoutes(mux routing.Registrar) {
 	mux.HandleFunc("POST /recipe/{hash}/save", s.handleSaveRecipe)
 	mux.HandleFunc("POST /recipe/{hash}/dismiss", s.handleDismissRecipe)
+	mux.HandleFunc("POST /recipe/{hash}/restore", s.handleRestorePendingMeal)
 }
 
 func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
@@ -128,6 +129,35 @@ func (s *server) planHashForRecipe(ctx context.Context, hash, recipeHash string)
 		}
 	}
 	return "", nil
+}
+
+func (s *server) handleRestorePendingMeal(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	hash := strings.TrimSpace(r.PathValue("hash"))
+	listHash := strings.TrimSpace(r.FormValue(queryArgHash))
+	if !httpx.IsHTMX(r) || hash == "" || listHash == "" {
+		http.Error(w, "invalid restore request", http.StatusBadRequest)
+		return
+	}
+	target := shoppingListArgs(map[string]string{queryArgHash: listHash})
+	userID, ok := s.clerk.GetUserIDFromRequest(r)
+	if !ok {
+		redirectHTMXToSignIn(w, r, target)
+		return
+	}
+	selection, err := s.loadRecipeSelection(ctx, userID, listHash)
+	if err != nil {
+		httpx.InternalError(ctx, w, err, "failed to load recipe selection")
+		return
+	}
+	if selection.isDismissed(hash) {
+		selection.DismissedHashes = slices.DeleteFunc(selection.DismissedHashes, func(v string) bool { return v == hash })
+		if err := s.saveRecipeSelection(ctx, userID, listHash, selection); err != nil {
+			httpx.InternalError(ctx, w, err, "failed to restore meal")
+			return
+		}
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {

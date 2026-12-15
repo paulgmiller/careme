@@ -217,14 +217,19 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_recipe_actions"}}
-{{if or .Ready (and .ServerSignedIn .CanDismiss (not .Dismissed))}}
+{{if or .Ready (and .ServerSignedIn .CanDismiss)}}
 <div class="shopping-recipe-actions flex flex-wrap items-center gap-3"
      hx-vals='{"h":"{{.ShoppingListHash}}"}'>
   {{if .Dismissed}}
   {{if .ServerSignedIn}}
   <button type="button"
+          {{if .Ready}}
           hx-post="/recipe/{{.Hash}}/save"
           hx-target="closest .shopping-recipe-card"
+          {{else}}
+          hx-post="/recipe/{{.Hash}}/restore"
+          hx-target="#shopping-content"
+          {{end}}
           hx-swap="outerHTML"
           hx-disabled-elt="this"
           class="inline-flex items-center justify-center rounded-lg border-2 border-action-green-500 bg-action-green-50 px-4 py-2 text-sm font-medium text-action-green-700 transition hover:bg-action-green-100 focus:outline-none focus:ring-2 focus:ring-action-green-300 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70">
