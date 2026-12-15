@@ -57,10 +57,14 @@ func TestMealReplacementHTTP(t *testing.T) {
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	hash := p.Hash()
 	progress := s.generationStatuses.(*status.Store)
-	menu := ai.MenuPlan{ResponseID: "parent-response", Plans: []ai.RecipePlan{{Cuisine: "Tacos"}, {Cuisine: "Curry"}}}
+	menu := ai.MenuPlan{ResponseID: "parent-response", PromptCacheKey: "parent-prompt", Plans: []ai.RecipePlan{{Cuisine: "Tacos"}, {Cuisine: "Curry"}}}
 	require.NoError(t, progress.Start(t.Context(), hash, status.InitialMessage))
 	require.NoError(t, progress.Plan(t.Context(), hash, menu))
 	path := "/recipes/" + hash + "/slots/1/replace"
+	// Old in-flight runs have placeholders but no standalone menu yet.
+	require.Equal(t, http.StatusConflict, mealPost(mux, path, "", false).Code)
+	_, err := s.saveMenuPlan(t.Context(), hash, &menu)
+	require.NoError(t, err)
 
 	// Two replicas receive the same form from a live menu before either recipe finishes.
 	var replies [2]*httptest.ResponseRecorder
@@ -74,6 +78,7 @@ func TestMealReplacementHTTP(t *testing.T) {
 	require.Equal(t, int32(1), g.count.Load())
 	fork := g.LastParams()
 	require.NotNil(t, fork.Fork)
+	assert.Equal(t, menu.ResponseRef(), fork.Fork.Menu.ResponseRef())
 	assert.Equal(t, "make it vegetarian", fork.Fork.Note)
 	assert.Equal(t, p.Instructions, fork.Instructions)
 	assert.NotEqual(t, hash, fork.Hash())

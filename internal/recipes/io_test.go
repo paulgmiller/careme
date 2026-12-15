@@ -17,6 +17,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMenuPlanFirstWriteWins(t *testing.T) {
+	t.Parallel()
+	rio := IO(cache.NewInMemoryCache())
+	original := &ai.MenuPlan{ResponseID: "first", PromptCacheKey: "routing-key", Plans: []ai.RecipePlan{{Cuisine: "Thai"}}}
+	for _, candidate := range []*ai.MenuPlan{original, {ResponseID: "later"}} {
+		got, err := rio.saveMenuPlan(t.Context(), "generation", candidate)
+		require.NoError(t, err)
+		assert.Equal(t, original, got)
+	}
+}
+
 func TestSaveParams_IsAtomic(t *testing.T) {
 	t.Parallel()
 	tmpDir, err := os.MkdirTemp("", "careme-test-saveparams-*")

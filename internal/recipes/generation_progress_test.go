@@ -221,3 +221,48 @@ func TestBackgroundGenerationIgnoresInteractiveStatusTimeout(t *testing.T) {
 		assert.Contains(t, assertHTTPSuccess(t, w), recipe.Title)
 	})
 }
+
+type failedMenuPlanSaver struct{ noopRecipeSaver }
+
+func (failedMenuPlanSaver) saveMenuPlan(context.Context, string, *ai.MenuPlan) (*ai.MenuPlan, error) {
+	return nil, errors.New("plan storage unavailable")
+}
+
+func TestGenerationRequiresStoredPlanBeforePublishingSlots(t *testing.T) {
+	t.Parallel()
+	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+	progress := status.NewStore(cache.NewInMemoryCache())
+	require.NoError(t, progress.Start(t.Context(), p.Hash(), ""))
+	client := &captureGenerateAIClient{menuPlan: &ai.MenuPlan{Plans: []ai.RecipePlan{{Cuisine: "Soup"}}}}
+	g := newTestGenerator(t, client, &captureCritiqueService{}, fixedStaplesService{}, progress, failedMenuPlanSaver{})
+	list, err := g.GenerateRecipes(t.Context(), p)
+	require.ErrorContains(t, err, "save menu plan: plan storage unavailable")
+	require.Nil(t, list)
+	published, err := progress.Load(t.Context(), p.Hash())
+	require.NoError(t, err)
+	assert.Empty(t, published.Slots)
+	assert.Empty(t, client.generateInstructions)
+}
+
+func TestBackgroundGenerationUsesWinningMenuPlan(t *testing.T) {
+	t.Parallel()
+	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+	rio := IO(cache.NewInMemoryCache())
+	winner := &ai.MenuPlan{
+		ResponseID: "winner", ChefNoteSuggestion: "More beans", PromptCacheKey: "route",
+		Plans: []ai.RecipePlan{{AnchorIngredient: "Soup", Cuisine: "French"}},
+	}
+	_, err := rio.saveMenuPlan(t.Context(), p.Hash(), winner)
+	require.NoError(t, err)
+	client := &captureGenerateAIClient{
+		menuPlan:     &ai.MenuPlan{ResponseID: "second", Plans: []ai.RecipePlan{{AnchorIngredient: "Pizza"}}},
+		shoppingList: &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Soup"}}},
+	}
+	g := newTestGenerator(t, client, &captureCritiqueService{}, fixedStaplesService{}, NoProgress{}, rio)
+	list, err := g.GenerateRecipes(t.Context(), p)
+	require.NoError(t, err)
+	assert.Equal(t, winner, list.Plan)
+	assert.Equal(t, []string{"winner"}, client.generateMenuResponseIDs)
+	require.Len(t, list.Recipes, 1)
+	assert.Equal(t, "Soup", list.Recipes[0].Title)
+}

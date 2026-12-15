@@ -34,6 +34,7 @@ type staplesService interface {
 }
 
 type recipeSaver interface {
+	saveMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error)
 	SingleFromCache(context.Context, string) (*ai.Recipe, error)
 	SaveRecipe(ctx context.Context, recipes ai.Recipe) error
 }
@@ -138,22 +139,12 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		if err != nil {
 			return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
 		}
-		g.writeStatus(ctx, hash, plan.String())
-		if err := g.statusWriter.Plan(ctx, hash, *plan); err != nil {
-			return nil, fmt.Errorf("publish replacement plan: %w", err)
-		}
-		results, err := g.generatePlannedRecipes(ctx, p, plan, ingMap)
+		list, err := g.generatePlannedRecipes(ctx, p, plan, ingMap)
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate replacement recipes with AI: %w", err)
 		}
-
-		recipes := append(results, p.Saved...)
-
 		slog.InfoContext(ctx, "regenerated chat", "location", p.String(), "duration", time.Since(start), "hash", hash)
-		return &ai.ShoppingList{
-			Recipes: recipes,
-			Plan:    plan, // should we append to last plan? only saved ones?
-		}, nil
+		return list, nil
 	}
 
 	ctx, span := tracer.Start(ctx, "recipes.generate")
@@ -193,23 +184,12 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		return nil, fmt.Errorf("failed to plan recipe variety: %w", err)
 	}
 
-	g.writeStatus(ctx, hash, menuPlan.String())
-	// TODO: Cache initial and replacement menu plans separately before recipe generation
-	// so pending cards can read the plan without copying it into generation status.
-	if err := g.statusWriter.Plan(ctx, hash, *menuPlan); err != nil {
-		return nil, fmt.Errorf("publish meal plan: %w", err)
-	}
-
-	results, err := g.generatePlannedRecipes(ctx, p, menuPlan, ingMap)
+	list, err := g.generatePlannedRecipes(ctx, p, menuPlan, ingMap)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate recipes with AI: %w", err)
 	}
-
 	slog.InfoContext(ctx, "generated chat", "location", p.String(), "duration", time.Since(start), "hash", hash)
-	return &ai.ShoppingList{
-		Recipes: results,
-		Plan:    menuPlan,
-	}, nil
+	return list, nil
 }
 
 func (p *generatorParams) isRegeneration() bool {

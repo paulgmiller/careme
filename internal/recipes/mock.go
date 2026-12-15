@@ -441,33 +441,14 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 			toGenerate--
 		}
 	}
-	// not presisting dimissed as
-	for _, s := range p.Saved {
-		slog.InfoContext(ctx, "keeping", "title", s.Title)
-		selectedRecipes = append(selectedRecipes, s)
-	}
-
 	plan := &ai.MenuPlan{ResponseID: uuid.NewString()}
 	categories := []ai.MealCategory{ai.MealCategoryHealthy, ai.MealCategoryFancy, ai.MealCategoryLocal, ai.MealCategoryDifferent}
-	for i := range selectedRecipes[:len(selectedRecipes)-len(p.Saved)] {
+	for i := range selectedRecipes {
 		recipe := &selectedRecipes[i]
 		recipe.PlanCategory = categories[i%len(categories)]
 		plan.Plans = append(plan.Plans, ai.RecipePlan{Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: recipe.PlanCategory})
 	}
-	if err := m.statuses.Plan(ctx, originHash, *plan); err != nil {
-		return nil, err
-	}
-
-	generated, err := g.generatePlannedRecipes(ctx, p, plan, map[string]ai.InputIngredient{})
-	if err != nil {
-		return nil, err
-	}
-	selectedRecipes = append(generated, p.Saved...)
-
-	return &ai.ShoppingList{
-		Recipes: selectedRecipes,
-		Plan:    plan,
-	}, nil
+	return g.generatePlannedRecipes(ctx, p, plan, nil)
 }
 
 func (m mock) RegenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {

@@ -489,6 +489,10 @@ func (panicStaplesService) FetchWines(context.Context, string, []string, time.Ti
 	panic("unexpected call to FetchWines")
 }
 
+func (noopRecipeSaver) saveMenuPlan(_ context.Context, _ string, menu *ai.MenuPlan) (*ai.MenuPlan, error) {
+	return menu, nil
+}
+
 func (noopRecipeSaver) SingleFromCache(context.Context, string) (*ai.Recipe, error) {
 	panic("unexpected parent recipe lookup")
 }

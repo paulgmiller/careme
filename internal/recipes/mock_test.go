@@ -60,12 +60,13 @@ func TestMockGenerateRecipes_ReturnsRandomRecipes(t *testing.T) {
 	cacheStore := cache.NewFileCache(t.TempDir())
 	m := NewMockGenerator(IO(cacheStore), critique.NewMock(cacheStore), noopstatuswriter{}, noopRecipeImages{})
 	loc := &locations.Location{ID: "70000002", Name: "Test Location", Address: "123 Test St", State: "TS"}
-	params := DefaultParams(loc, time.Now())
+	date := time.Now()
 
 	// Generate recipes multiple times and check that we get different combinations
 	// With 20 recipes choosing 3, it's very unlikely to get the same 3 in the same order multiple times
 	results := make([]string, 10)
 	for i := range 10 {
+		params := DefaultParams(loc, date.AddDate(0, 0, 7*i))
 		result, err := m.GenerateRecipes(t.Context(), params)
 		if err != nil {
 			t.Fatalf("expected no error on iteration %d, got %v", i, err)

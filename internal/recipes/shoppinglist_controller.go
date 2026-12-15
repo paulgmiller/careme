@@ -605,6 +605,8 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 	redirectToHashWithConversion(w, r, newHash, templates.RecipeGenerationConversion)
 }
 
+var errPendingPlanUnavailable = errors.New("menu plan unavailable until generation finishes")
+
 func (s *server) handleReplaceMeal(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	hash := r.PathValue("hash")
@@ -629,6 +631,8 @@ func (s *server) handleReplaceMeal(w http.ResponseWriter, r *http.Request) {
 	fork, err := s.paramsForReplacement(ctx, hash, index, strings.TrimSpace(r.PostForm.Get(queryArgInstructions)), userID)
 	if err != nil {
 		switch {
+		case errors.Is(err, errPendingPlanUnavailable):
+			http.Error(w, err.Error(), http.StatusConflict)
 		case errors.Is(err, cache.ErrNotFound):
 			http.Error(w, "meal plan not found", http.StatusNotFound)
 		case errors.Is(err, status.ErrInvalidSlot):
@@ -711,9 +715,9 @@ func (p *generatorParams) baseSelection() recipeSelection {
 }
 
 func (s *server) forkFromMenu(ctx context.Context, parent *generatorParams, hash string, index int, note string) (*generatorParams, error) {
-	var menu ai.MenuPlan
 	list, err := s.FromCache(ctx, hash)
 	if err == nil {
+		var menu ai.MenuPlan
 		if list.Plan != nil {
 			menu = *list.Plan
 			// Finalization stores the selected recipes alongside the original full plan.
@@ -735,12 +739,17 @@ func (s *server) forkFromMenu(ctx context.Context, parent *generatorParams, hash
 	if len(progress.Slots) == 0 {
 		return nil, status.ErrInvalidSlot
 	}
-	menu.ResponseID = progress.Response.ID
-	menu.PromptCacheKey = progress.Response.PromptCacheKey
+	menu, err := s.menuPlanFromCache(ctx, hash)
+	if errors.Is(err, cache.ErrNotFound) {
+		// A run started before menu plans were cached can be replaced once it finishes.
+		return nil, errPendingPlanUnavailable
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load menu plan for replacement: %w", err)
+	}
 	// A nil entry follows the original run until that meal is reviewed.
 	recipes := make([]*ai.Recipe, len(progress.Slots))
 	for i, slot := range progress.Slots {
-		menu.Plans = append(menu.Plans, slot.Plan)
 		if slot.Reviewed {
 			recipes[i], err = s.SingleFromCache(ctx, slot.RecipeHash)
 			if err != nil {
@@ -751,7 +760,7 @@ func (s *server) forkFromMenu(ctx context.Context, parent *generatorParams, hash
 		}
 	}
 	recipes = append(recipes, recipePointers(parent.Saved)...)
-	return forkParams(parent, hash, index, note, menu, recipes)
+	return forkParams(parent, hash, index, note, *menu, recipes)
 }
 
 func recipePointers(recipes []ai.Recipe) []*ai.Recipe {

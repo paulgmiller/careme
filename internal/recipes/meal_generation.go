@@ -10,7 +10,17 @@ import (
 
 // Each worker owns one index. A fork can reuse a reviewed recipe while the
 // replacement worker prepares the new meal.
-func (g *generatorService) generatePlannedRecipes(ctx context.Context, p *generatorParams, menu *ai.MenuPlan, ingredients map[string]ai.InputIngredient) ([]ai.Recipe, error) {
+func (g *generatorService) generatePlannedRecipes(ctx context.Context, p *generatorParams, proposed *ai.MenuPlan, ingredients map[string]ai.InputIngredient) (*ai.ShoppingList, error) {
+	hash := p.Hash()
+	menu, err := g.saver.saveMenuPlan(ctx, hash, proposed)
+	if err != nil {
+		return nil, fmt.Errorf("save menu plan: %w", err)
+	}
+	if err := g.statusWriter.Plan(ctx, hash, *menu); err != nil {
+		return nil, fmt.Errorf("publish meal plan: %w", err)
+	}
+	g.writeStatus(ctx, hash, menu.String())
+
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	recipes := make([]ai.Recipe, len(menu.Plans))
@@ -19,7 +29,7 @@ func (g *generatorService) generatePlannedRecipes(ctx context.Context, p *genera
 		workers.Go(func() {
 			recipe, err := g.resolveMeal(ctx, p, i, plan, menu.ResponseRef(), ingredients)
 			if err == nil {
-				err = g.statusWriter.RecipeReady(ctx, p.Hash(), i, recipe.ComputeHash())
+				err = g.statusWriter.RecipeReady(ctx, hash, i, recipe.ComputeHash())
 			}
 			if err != nil {
 				cancel(fmt.Errorf("finish meal %d: %w", i, err))
@@ -32,7 +42,7 @@ func (g *generatorService) generatePlannedRecipes(ctx context.Context, p *genera
 	if err := context.Cause(ctx); err != nil {
 		return nil, err
 	}
-	return recipes, nil
+	return &ai.ShoppingList{Plan: menu, Recipes: append(recipes, p.Saved...)}, nil
 }
 
 func (g *generatorService) resolveMeal(ctx context.Context, p *generatorParams, index int, plan ai.RecipePlan, response ai.ResponseRef, ingredients map[string]ai.InputIngredient) (*ai.Recipe, error) {

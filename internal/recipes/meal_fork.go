@@ -81,14 +81,7 @@ func (g *generatorService) generateFork(ctx context.Context, p *generatorParams,
 		idea.RecipeInstructions = append(slices.Clone(idea.RecipeInstructions), f.Note)
 	}
 	menu.Plans[f.Index] = idea
-	if err := g.statusWriter.Plan(ctx, p.Hash(), menu); err != nil {
-		return nil, fmt.Errorf("publish replacement menu: %w", err)
-	}
-	recipes, err := g.generatePlannedRecipes(ctx, p, &menu, inputIngredientMap(ingredients))
-	if err != nil {
-		return nil, err
-	}
-	return &ai.ShoppingList{Plan: &menu, Recipes: recipes}, nil
+	return g.generatePlannedRecipes(ctx, p, &menu, inputIngredientMap(ingredients))
 }
 
 // A nil result means the parent failed before reviewing this slot.
