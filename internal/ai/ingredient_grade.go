@@ -72,6 +72,10 @@ Important calibration:
 
 const ingredientGradeSystemInstruction = ingredientGradeRubric + "\n\nReturn JSON only. Preserve each input id/index exactly. Be concise."
 
+// TODO: Use other products in the same store aisle to estimate whether an item
+// is frozen. Keep store-specific evidence out of grades shared across stores.
+// TODO: Check product photos for storage labels such as "keep frozen" when
+// the catalog description leaves storage conditions unclear.
 type InputIngredient struct {
 	ProductID    string              `json:"id,omitempty"`
 	VariantID    string              `json:"variant_id,omitempty"` // Selected provider variant, retained for ordering.
