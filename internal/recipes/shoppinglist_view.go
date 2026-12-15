@@ -184,7 +184,7 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 		if !slot.Reviewed {
 			hash = "pending-" + strconv.Itoa(index)
 		}
-		input.selection.resolveHiddenSlot(index, hash)
+		input.selection.resolvePlanHash(input.hash, index, hash)
 		if slot.RecipeHash == "" {
 			views = append(views, shoppingRecipeView{
 				Recipe: ai.Recipe{
@@ -207,7 +207,7 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 	for index, recipe := range recipes {
 		hash := recipe.ComputeHash()
 		if !progress.Generating {
-			input.selection.resolveHiddenSlot(index, hash)
+			input.selection.resolvePlanHash(input.hash, index, hash)
 		}
 		if err := appendRecipe(recipe, hash, true); err != nil {
 			return nil, err

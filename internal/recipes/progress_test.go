@@ -200,6 +200,11 @@ func TestHideBeforeReview(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, post(s.handleDismissRecipe, "pending-1"))
 	require.Equal(t, http.StatusConflict, post(s.handleSaveRecipe, "pending-0"))
 	require.Equal(t, http.StatusNoContent, post(s.handleDismissRecipe, "pending-0"))
+	selection, err := s.loadRecipeSelection(ctx, "mock-clerk-user-id", hash)
+	require.NoError(t, err)
+	require.Equal(t, []string{recipePlanHash(hash, 0)}, selection.DismissedHashes)
+	assert.NotEqual(t, recipePlanHash(hash, 0), recipePlanHash(hash, 1))
+	assert.NotEqual(t, recipePlanHash(hash, 0), recipePlanHash("another-menu", 0))
 	assert.Contains(t, poll(), "Soup (hidden)")
 	draft := ai.Recipe{Title: "Draft soup", OriginHash: hash}
 	require.NoError(t, s.saveRecipe(ctx, draft))
@@ -216,7 +221,12 @@ func TestHideBeforeReview(t *testing.T) {
 	updated, err := paramsForAction(ctx, hash, "mock-clerk-user-id", "", s.recipeio, list.Recipes)
 	require.NoError(t, err)
 	require.Equal(t, list.Recipes, updated.Dismissed)
+	require.NoError(t, statuses.Start(ctx, hash, ""))
 	require.Equal(t, http.StatusOK, post(s.handleSaveRecipe, final.ComputeHash()))
+	selection, err = s.loadRecipeSelection(ctx, "mock-clerk-user-id", hash)
+	require.NoError(t, err)
+	assert.Empty(t, selection.DismissedHashes)
+	assert.Equal(t, []string{final.ComputeHash()}, selection.SavedHashes)
 	assert.Contains(t, poll(), "Recipe added")
 }
 

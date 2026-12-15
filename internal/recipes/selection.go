@@ -2,6 +2,8 @@ package recipes
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,12 +19,15 @@ import (
 
 const recipeSelectionCachePrefix = "recipe_selection/"
 
-// recipeSelection tracks which recipes have been saved and dismisse by a user between regeneration/finalization.
-// After that they are merged back into params.
+// A plan slot has a stable identity before its reviewed recipe has a hash.
+func recipePlanHash(generation string, index int) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%d", generation, index)))
+	return "plan-" + base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
 type recipeSelection struct {
 	SavedHashes     []string  `json:"saved_hashes,omitempty"`
 	DismissedHashes []string  `json:"dismissed_hashes,omitempty"`
-	HiddenSlots     []int     `json:"hidden_slots,omitempty"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
@@ -36,7 +41,7 @@ func (s *recipeSelection) markSaved(recipeHash string) {
 }
 
 func (s *recipeSelection) empty() bool {
-	return len(s.SavedHashes) == 0 && len(s.DismissedHashes) == 0 && len(s.HiddenSlots) == 0
+	return len(s.SavedHashes) == 0 && len(s.DismissedHashes) == 0
 }
 
 func (s *recipeSelection) markDismissed(recipeHash string) {
@@ -64,11 +69,17 @@ func (rio recipeio) loadRecipeSelection(ctx context.Context, userID, originHash 
 		_ = reader.Close()
 	}()
 
-	var selection recipeSelection
-	if err := json.NewDecoder(reader).Decode(&selection); err != nil {
+	var stored struct {
+		recipeSelection
+		LegacySlots []int `json:"hidden_slots"`
+	}
+	if err := json.NewDecoder(reader).Decode(&stored); err != nil {
 		return recipeSelection{}, fmt.Errorf("failed to decode recipe selection: %w", err)
 	}
-	return selection, nil
+	for _, index := range stored.LegacySlots {
+		stored.markDismissed(recipePlanHash(originHash, index))
+	}
+	return stored.recipeSelection, nil
 }
 
 func (rio recipeio) saveRecipeSelection(ctx context.Context, userID, originHash string, selection recipeSelection) error {
@@ -93,7 +104,6 @@ func selectionFromSaved(saved []ai.Recipe) recipeSelection {
 }
 
 func (selection recipeSelection) override(new recipeSelection) recipeSelection {
-	selection.HiddenSlots = new.HiddenSlots
 	for _, hash := range new.SavedHashes {
 		selection.markSaved(hash)
 	}
@@ -103,11 +113,27 @@ func (selection recipeSelection) override(new recipeSelection) recipeSelection {
 	return selection
 }
 
-// Generated recipes keep plan order, followed by previously saved recipes.
-// Restore explicitly saves the finished hash and takes precedence over an early Hide.
-func (s *recipeSelection) resolveHiddenSlot(index int, hash string) {
-	if slices.Contains(s.HiddenSlots, index) && !s.isSaved(hash) {
-		s.markDismissed(hash)
+func (s recipeSelection) hasPlanDismissal() bool {
+	return slices.ContainsFunc(s.DismissedHashes, func(hash string) bool { return strings.HasPrefix(hash, "plan-") })
+}
+
+func (s *recipeSelection) resolvePlanHashes(generation string, recipes []ai.Recipe) {
+	for index, recipe := range recipes {
+		s.resolvePlanHash(generation, index, recipe.ComputeHash())
+	}
+}
+
+// Replace a pending dismissal once the corresponding recipe hash is known.
+func (s *recipeSelection) resolvePlanHash(generation string, index int, hash string) {
+	if len(s.DismissedHashes) == 0 {
+		return
+	}
+	planHash := recipePlanHash(generation, index)
+	if s.isDismissed(planHash) {
+		s.DismissedHashes = slices.DeleteFunc(s.DismissedHashes, func(v string) bool { return v == planHash })
+		if !s.isSaved(hash) {
+			s.markDismissed(hash)
+		}
 	}
 }
 
