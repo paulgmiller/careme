@@ -105,9 +105,11 @@ hx-sync="this:drop"
 <article id="{{.DOMID}}" class="shopping-recipe-card rounded-2xl border border-gray-200 bg-gray-50/90 p-4 shadow-sm">
   <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
     <div class="min-w-0">
+      {{if .Ready}}
       <a href="/recipe/{{.Hash}}" class="block truncate text-lg font-semibold text-brand-700 hover:text-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
         {{.Title}}
       </a>
+      {{else}}<span>{{.Title}} (hidden)</span>{{end}}
     </div>
     {{template "shopping_recipe_actions" .}}
   </div>
@@ -134,7 +136,7 @@ hx-sync="this:drop"
         {{end}}
       </div>
       {{$hasDetails := or .Ingredients .Instructions}}
-      {{if or .Ready $hasDetails}}
+      {{if or .Ready $hasDetails (and .ServerSignedIn .CanDismiss)}}
       <div class="flex flex-wrap items-center gap-3 sm:col-start-1 sm:row-start-2">
         {{template "shopping_recipe_actions" .}}
         {{if $hasDetails}}
@@ -215,7 +217,7 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_recipe_actions"}}
-{{if .Ready}}
+{{if or .Ready (and .ServerSignedIn .CanDismiss (not .Dismissed))}}
 <div class="shopping-recipe-actions flex flex-wrap items-center gap-3"
      hx-vals='{"h":"{{.ShoppingListHash}}"}'>
   {{if .Dismissed}}
@@ -230,6 +232,7 @@ hx-sync="this:drop"
   </button>
   {{end}}
   {{else}}
+  {{if .Ready}}
   {{if not .Saved}}
   <button type="button"
           hx-post="/recipe/{{.Hash}}/save"
@@ -244,6 +247,7 @@ hx-sync="this:drop"
         class="inline-flex items-center text-sm font-semibold text-action-green-700">
     ✓ Added
   </span>
+  {{end}}
   {{end}}
   {{if and .ServerSignedIn .CanDismiss}}
   <button type="button"

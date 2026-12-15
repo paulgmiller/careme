@@ -240,6 +240,9 @@ func paramsForAction(ctx context.Context, hash, userID, instructions string, io 
 	params.PriorSavedHashes = lo.Map(baseParams.Saved, func(r ai.Recipe, _ int) string { return r.ComputeHash() })
 	originalSelection := selectionFromSaved(baseParams.Saved)
 	selection = originalSelection.override(selection)
+	for index, recipe := range recipes {
+		selection.resolveHiddenSlot(index, recipe.ComputeHash())
+	}
 	all := append(params.Saved, params.Dismissed...)
 	all = append(all, recipes...)
 	localRecipes := lo.SliceToMap(all,

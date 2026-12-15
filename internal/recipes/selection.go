@@ -22,6 +22,7 @@ const recipeSelectionCachePrefix = "recipe_selection/"
 type recipeSelection struct {
 	SavedHashes     []string  `json:"saved_hashes,omitempty"`
 	DismissedHashes []string  `json:"dismissed_hashes,omitempty"`
+	HiddenSlots     []int     `json:"hidden_slots,omitempty"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
@@ -35,7 +36,7 @@ func (s *recipeSelection) markSaved(recipeHash string) {
 }
 
 func (s *recipeSelection) empty() bool {
-	return len(s.SavedHashes) == 0 && len(s.DismissedHashes) == 0
+	return len(s.SavedHashes) == 0 && len(s.DismissedHashes) == 0 && len(s.HiddenSlots) == 0
 }
 
 func (s *recipeSelection) markDismissed(recipeHash string) {
@@ -92,6 +93,7 @@ func selectionFromSaved(saved []ai.Recipe) recipeSelection {
 }
 
 func (selection recipeSelection) override(new recipeSelection) recipeSelection {
+	selection.HiddenSlots = new.HiddenSlots
 	for _, hash := range new.SavedHashes {
 		selection.markSaved(hash)
 	}
@@ -99,6 +101,14 @@ func (selection recipeSelection) override(new recipeSelection) recipeSelection {
 		selection.markDismissed(hash)
 	}
 	return selection
+}
+
+// Generated recipes keep plan order, followed by previously saved recipes.
+// Restore explicitly saves the finished hash and takes precedence over an early Hide.
+func (s *recipeSelection) resolveHiddenSlot(index int, hash string) {
+	if slices.Contains(s.HiddenSlots, index) && !s.isSaved(hash) {
+		s.markDismissed(hash)
+	}
 }
 
 func (selection recipeSelection) isSaved(hash string) bool {

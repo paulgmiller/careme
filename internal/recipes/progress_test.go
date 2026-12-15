@@ -63,7 +63,8 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.NotContains(t, body, "<!doctype html>")
 	assert.Contains(t, body, `id="shopping-recipe-pending-0"`)
 	assert.Contains(t, body, `id="shopping-recipe-pending-1"`)
-	assert.NotContains(t, body, `hx-post="/recipe/`)
+	assert.Contains(t, body, `hx-post="/recipe/pending-0/dismiss"`)
+	assert.NotContains(t, body, `/save"`)
 	assert.NotContains(t, body, `href="/recipe/`)
 
 	ready := ai.Recipe{Title: "Thai tofu", PlanCategory: plans[1].Category, Properties: ai.RecipeProperties{TotalMinutes: 35}, Ingredients: []ai.Ingredient{{Name: "Tofu"}}, Instructions: []string{"Cook."}, OriginHash: hash}
@@ -167,6 +168,56 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 		assert.NotContains(t, body, `"category":`)
 	}
 	s.Wait()
+}
+
+func TestHideBeforeReview(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := newTestServer(t)
+	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
+	hash := p.Hash()
+	require.NoError(t, s.SaveParams(ctx, p))
+	plan, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{Plans: []ai.RecipePlan{{DishFormat: "Soup"}}})
+	require.NoError(t, err)
+	statuses := s.generationStatuses.(*status.Store)
+	require.NoError(t, statuses.Start(ctx, hash, ""))
+	require.NoError(t, statuses.Plan(ctx, hash, plan.Plans))
+	poll := func() string {
+		rr := httptest.NewRecorder()
+		s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, "/recipes?h="+hash, nil))
+		require.Equal(t, http.StatusOK, rr.Code)
+		return rr.Body.String()
+	}
+	post := func(action http.HandlerFunc, id string) int {
+		req := httptest.NewRequest(http.MethodPost, "/recipe/"+id, strings.NewReader("h="+url.QueryEscape(hash)))
+		req.SetPathValue("hash", id)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("HX-Request", "true")
+		rr := httptest.NewRecorder()
+		action(rr, req)
+		return rr.Code
+	}
+	require.Equal(t, http.StatusNotFound, post(s.handleDismissRecipe, "pending-1"))
+	require.Equal(t, http.StatusConflict, post(s.handleSaveRecipe, "pending-0"))
+	require.Equal(t, http.StatusNoContent, post(s.handleDismissRecipe, "pending-0"))
+	assert.Contains(t, poll(), "Soup (hidden)")
+	draft := ai.Recipe{Title: "Draft soup", OriginHash: hash}
+	require.NoError(t, s.saveRecipe(ctx, draft))
+	require.NoError(t, statuses.RecipeDraft(ctx, hash, 0, draft.ComputeHash()))
+	require.Equal(t, http.StatusConflict, post(s.handleSaveRecipe, draft.ComputeHash()))
+	assert.Contains(t, poll(), "Draft soup (hidden)")
+	final := ai.Recipe{Title: "Final soup", OriginHash: hash}
+	require.NoError(t, s.saveRecipe(ctx, final))
+	require.NoError(t, statuses.RecipeReady(ctx, hash, 0, final.ComputeHash()))
+	assert.Contains(t, poll(), "Restore")
+	list := &ai.ShoppingList{Plan: plan, Recipes: []ai.Recipe{final}}
+	require.NoError(t, s.SaveShoppingList(ctx, list, hash))
+	assert.Contains(t, poll(), "Restore")
+	updated, err := paramsForAction(ctx, hash, "mock-clerk-user-id", "", s.recipeio, list.Recipes)
+	require.NoError(t, err)
+	require.Equal(t, list.Recipes, updated.Dismissed)
+	require.Equal(t, http.StatusOK, post(s.handleSaveRecipe, final.ComputeHash()))
+	assert.Contains(t, poll(), "Recipe added")
 }
 
 func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
