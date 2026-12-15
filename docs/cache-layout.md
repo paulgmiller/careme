@@ -89,14 +89,6 @@ existing hashes stay unchanged. Concurrent retries of the same parent share one
 successor, selected by the existing create-only parameter write. The successor
 has its own status and shopping list. Each URL remains independently shareable.
 
-Web, mail, and advertised-recipe jobs all require a successful create-only
-parameter write before starting generation. A background job that encounters
-existing parameters reuses the completed list if available; otherwise it returns
-a contextual not-ready error without resetting the owner's status. Failed or
-abandoned runs require the explicit web retry above. New background generations
-complete required recipe images before persisting their list; cached lists are
-reused without starting image work again.
-
 New recipe parameters retain the actual store-local timestamp, including its time
 of day. Timezone resolution preserves the instant; it does not select a shopping
 day. Each provider registers its cache hashing implementation with `cachekey`.
