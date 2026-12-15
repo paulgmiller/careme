@@ -843,7 +843,7 @@ func TestGenerateRecipes_UsesMenuPlanRecipeInstructionsInsteadOfSendingUserDirec
 
 	for _, instructions := range aiStub.generateInstructions {
 		assert.NotContains(t, instructions, "I have some anise.")
-		assert.Contains(t, instructions, "Use sale ingredients.")
+		assert.NotContains(t, instructions, params.Directive)
 	}
 
 	aniseInstructions := instructionsForAnchor(t, aiStub.generateInstructions, aniseRecipe.Title)
@@ -1654,11 +1654,7 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			instructions := instructionsForAnchor(t, client.generateInstructions, "Soup")
 			require.Len(t, list.Recipes[1].Ingredients, 1)
 			assert.Equal(t, "7", list.Recipes[1].Ingredients[0].AisleNumber)
-			if action == "regenerate" {
-				assert.NotContains(t, instructions, p.Directive)
-			} else {
-				assert.Contains(t, instructions, p.Directive)
-			}
+			assert.Equal(t, winner.Plans[1].Instructions(), instructions)
 		})
 	}
 }

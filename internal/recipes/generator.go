@@ -150,16 +150,12 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	results, err := parallelism.MapWithErrorsI(menuPlan.Plans, func(plan ai.RecipePlan, index int) (*ai.Recipe, error) {
 		ctx, span := tracer.Start(ctx, "recipes.generate.single")
 		defer span.End()
-		recipeInstructions := plan.Instructions()
-		if !regenerating {
-			recipeInstructions = append([]string{p.Directive}, recipeInstructions...)
-		}
 		// TODO(ingredient-neighbors): Look up the nearest 20 neighbors for each of
 		// plan.AnchorIngredient and plan.SideVegetable in p.Location.ID's catalog.
 		// Merge by ProductID, append their InputIngredientsToTSV output to these
 		// instructions, and use a per-recipe metadata map for enrichment/critique
 		// below; do not mutate the shared ingMap from these parallel callbacks.
-		recipe, err := g.aiClient.GenerateRecipe(ctx, recipeInstructions, menuResponse)
+		recipe, err := g.aiClient.GenerateRecipe(ctx, plan.Instructions(), menuResponse)
 		if err != nil {
 			return nil, err
 		}
