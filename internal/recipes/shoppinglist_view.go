@@ -27,7 +27,8 @@ type shoppingRecipeView struct {
 	ai.Recipe
 	// Hash identifies the card. Generated recipes use their recipe hash for
 	// links and HTMX endpoints; pending plan slots use a temporary ID.
-	Hash string
+	Hash     string
+	PlanHash string // used for unfinished meals and dismissals made before review
 	// ShoppingListHash identifies the surrounding /recipes?h=... page and is
 	// used anywhere the card needs to refer back to the full list state.
 	ShoppingListHash   string
@@ -39,7 +40,7 @@ type shoppingRecipeView struct {
 	Dismissed          bool
 	HasImage           bool
 	WineRecommendation *ai.WineSelection
-	Ready              bool // enables saving, dismissing, and links to the recipe
+	Ready              bool // enables saving and links to the recipe
 }
 
 // DOMID is a CSS-safe identifier; recipe URLs and cache keys keep their full hash.
@@ -157,7 +158,7 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, error) {
 	progress, recipes := input.progress, input.list.Recipes
 	views := make([]shoppingRecipeView, 0, len(progress.Slots)+len(recipes))
-	appendRecipe := func(recipe ai.Recipe, ready bool) error {
+	appendRecipe := func(recipe ai.Recipe, ready bool, planHash string) error {
 		hash := recipe.ComputeHash()
 		view, err := newShoppingRecipeView(recipe, shoppingRecipeInput{
 			ShoppingListHash:   input.hash,
@@ -171,25 +172,34 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 		if err != nil {
 			return fmt.Errorf("render recipe %s: %w", hash, err)
 		}
+		if !ready || input.selection.isDismissed(planHash) {
+			view.PlanHash = planHash
+			view.Dismissed = input.selection.isDismissed(planHash)
+		}
 		views = append(views, view)
 		return nil
 	}
 	for index, slot := range progress.Slots {
+		planHash := slot.Plan.ComputeHash()
 		if slot.RecipeHash == "" {
 			views = append(views, shoppingRecipeView{
 				Recipe: ai.Recipe{
 					Title:       slot.Plan.Cuisine + "  " + slot.Plan.DishFormat,
 					Description: "using " + slot.Plan.AnchorIngredient + " and " + slot.Plan.SideVegetable,
 				},
-				Badges: categoryBadges(slot.Plan.Category),
-				Hash:   "pending-" + strconv.Itoa(index),
+				Badges:           categoryBadges(slot.Plan.Category),
+				ShoppingListHash: input.hash,
+				ServerSignedIn:   input.currentUser != nil,
+				PlanHash:         planHash,
+				Dismissed:        input.selection.isDismissed(planHash),
+				Hash:             "pending-" + strconv.Itoa(index),
 			})
-		} else if err := appendRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed); err != nil {
+		} else if err := appendRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed, planHash); err != nil {
 			return nil, err
 		}
 	}
 	for _, recipe := range recipes {
-		if err := appendRecipe(recipe, true); err != nil {
+		if err := appendRecipe(recipe, true, recipe.PlanHash); err != nil {
 			return nil, err
 		}
 	}

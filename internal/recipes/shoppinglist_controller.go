@@ -228,6 +228,12 @@ func paramsForAction(ctx context.Context, hash, userID, instructions string, io 
 		params.Saved = append(params.Saved, *r)
 
 	}
+	// A meal hidden before review stays keyed by its plan even after it finishes.
+	if currentList.Plan != nil {
+		for _, plan := range currentList.Plan.Plans {
+			localRecipes[plan.ComputeHash()] = &ai.Recipe{Title: strings.TrimSpace(plan.Cuisine + " " + plan.DishFormat), Description: plan.AnchorIngredient + " and " + plan.SideVegetable}
+		}
+	}
 	params.Dismissed = make([]ai.Recipe, 0, len(selection.DismissedHashes))
 	for _, hash := range selection.DismissedHashes {
 		r, found := localRecipes[hash]

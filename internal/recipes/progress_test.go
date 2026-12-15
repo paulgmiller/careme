@@ -56,12 +56,15 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 		{Cuisine: "Italian", DishFormat: "stew", AnchorIngredient: "beans", SideVegetable: "kale"},
 		{Cuisine: "Thai", DishFormat: "stir-fry", AnchorIngredient: "tofu", SideVegetable: "broccoli", Category: ai.MealCategoryLocal},
 	}
+	_, err := s.saveMenuPlan(t.Context(), hash, &ai.MenuPlan{Plans: plans})
+	require.NoError(t, err)
 	require.NoError(t, statuses.Plan(t.Context(), hash, plans))
 	body = poll(true)
 	assert.NotContains(t, body, "<!doctype html>")
 	assert.Contains(t, body, `id="shopping-recipe-pending-0"`)
 	assert.Contains(t, body, `id="shopping-recipe-pending-1"`)
 	assert.NotContains(t, body, `hx-post="/recipe/`)
+	assert.Contains(t, body, "/meal/"+plans[0].ComputeHash()+"/dismiss?h="+hash)
 	assert.NotContains(t, body, `href="/recipe/`)
 
 	ready := ai.Recipe{Title: "Thai tofu", PlanCategory: plans[1].Category, Properties: ai.RecipeProperties{TotalMinutes: 35}, Ingredients: []ai.Ingredient{{Name: "Tofu"}}, Instructions: []string{"Cook."}, OriginHash: hash}
@@ -309,4 +312,70 @@ func TestFinalizedRecipesKeepTheirOwnCategories(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, views, 1)
 	assert.Contains(t, views[0].Badges, recipeBadge{"Meal category", "🥗", "Healthy"})
+}
+
+func TestPlanDismissalSurvivesCompletion(t *testing.T) {
+	s := newTestServer(t)
+	ctx := t.Context()
+	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+	require.NoError(t, s.SaveParams(ctx, p))
+	meal := ai.RecipePlan{Cuisine: "Thai", DishFormat: "soup"}
+	recipe := ai.Recipe{Title: "Final soup", PlanHash: meal.ComputeHash()}
+	list := ai.ShoppingList{Recipes: []ai.Recipe{recipe}, Plan: &ai.MenuPlan{Plans: []ai.RecipePlan{meal}}}
+	selection := recipeSelection{DismissedHashes: []string{meal.ComputeHash()}}
+	require.NoError(t, s.saveRecipeSelection(ctx, "user", p.Hash(), selection))
+	require.NoError(t, s.SaveShoppingList(ctx, &list, p.Hash()))
+	views, err := shoppingRecipeViews(shoppingListViewInput{list: list, selection: selection})
+	require.NoError(t, err)
+	require.True(t, views[0].Dismissed)
+	require.Equal(t, meal.ComputeHash(), views[0].PlanHash)
+	next, err := paramsForAction(ctx, p.Hash(), "user", "", s.recipeio)
+	require.NoError(t, err)
+	require.Len(t, next.Dismissed, 1)
+	assert.Equal(t, "Thai soup", next.Dismissed[0].Title)
+}
+
+func TestHidePlannedMeal(t *testing.T) {
+	s := newTestServer(t)
+	ctx := t.Context()
+	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+	hash := p.Hash()
+	require.NoError(t, s.SaveParams(ctx, p))
+	meal := ai.RecipePlan{DishFormat: "soup"}
+	plan, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{Plans: []ai.RecipePlan{meal}})
+	require.NoError(t, err)
+	statuses := s.generationStatuses.(*status.Store)
+	require.NoError(t, statuses.Start(ctx, hash, ""))
+	require.NoError(t, statuses.Plan(ctx, hash, plan.Plans))
+	post := func(id, action string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/meal/"+id+"/dismiss?h="+hash+action, nil)
+		req.SetPathValue("hash", id)
+		req.Header.Set("HX-Request", "true")
+		req.Header.Set("HX-Target", "shopping-content")
+		rr := httptest.NewRecorder()
+		s.handleMealSelection(rr, req)
+		return rr
+	}
+	require.Equal(t, http.StatusNotFound, post("unknown", "").Code)
+	rr := post(meal.ComputeHash(), "")
+	assert.Contains(t, rr.Body.String(), "&amp;restore")
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	assert.NotContains(t, rr.Body.String(), "/save")
+	selection, err := s.loadRecipeSelection(ctx, "mock-clerk-user-id", hash)
+	require.NoError(t, err)
+	assert.Equal(t, []string{meal.ComputeHash()}, selection.DismissedHashes)
+	assert.Empty(t, selection.SavedHashes)
+
+	restore := func() {
+		rr := post(meal.ComputeHash(), "&restore")
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		selection, err := s.loadRecipeSelection(ctx, "mock-clerk-user-id", hash)
+		require.NoError(t, err)
+		assert.True(t, selection.empty())
+		assert.NotContains(t, rr.Body.String(), "Recipe added")
+	}
+	restore()
+	require.Equal(t, http.StatusOK, post(meal.ComputeHash(), "").Code)
+	require.NoError(t, s.SaveShoppingList(ctx, &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Soup", PlanHash: meal.ComputeHash()}}, Plan: plan}, hash))
+	restore()
 }
