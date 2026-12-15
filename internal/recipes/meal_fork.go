@@ -48,23 +48,23 @@ func forkParams(parent *generatorParams, parentHash string, index int, note stri
 func (g *generatorService) generateFork(ctx context.Context, p *generatorParams, ingredients []ai.InputIngredient) (*ai.ShoppingList, error) {
 	f := p.Fork
 	current, _ := json.Marshal(f.Menu.Plans)
-	target, _ := json.Marshal(f.Menu.Plans[f.Index])
+	var dismissed string
+	if recipe := f.Recipes[f.Index]; recipe != nil {
+		dismissed = recipe.Title
+	} else {
+		plan, _ := json.Marshal(f.Menu.Plans[f.Index])
+		dismissed = string(plan)
+	}
 	instructions := []string{
 		p.Directive, p.Instructions,
 		"Current menu: " + string(current),
-		"Replace this meal: " + string(target),
-		"Return one different meal, keeping the other meals and the original dietary and ingredient constraints.",
-	}
-	if r := f.Recipes[f.Index]; r != nil {
-		instructions = append(instructions, "The meal being replaced was "+r.Title+".")
-	}
-	if f.Note != "" {
-		instructions = append(instructions, "Chef note for this replacement only: "+f.Note)
+		passedOn(dismissed), f.Note,
+		"Give the user one different meal. Keep the other meals and the original dietary and ingredient constraints.",
 	}
 	var replacement *ai.MenuPlan
 	var err error
 	if previous := f.Menu.ResponseRef(); previous.ID != "" {
-		replacement, err = g.aiClient.RegenerateMenuPlan(ctx, instructions, previous, 1)
+		replacement, err = g.replacementMenuPlan(ctx, previous, instructions, 1)
 	} else {
 		replacement, err = g.aiClient.CreateMenuPlan(ctx, p.Location, ingredients, instructions, p.Date, p.LastRecipes, 1)
 	}

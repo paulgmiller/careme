@@ -135,7 +135,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		regenInstructions := regenerateInstructions(p)
 		ingMap := inputIngredientMap(ingredients)
 		replacmentCount := max(len(p.Dismissed), 1) // if no dismissed then just regenerate one and hope for better, if dismissed then regenerate all dismissed
-		plan, err := g.replacementMenuPlan(ctx, p, regenInstructions, replacmentCount)
+		plan, err := g.replacementMenuPlan(ctx, p.previousMenuPlanResponse(), regenInstructions, replacmentCount)
 		if err != nil {
 			return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
 		}
@@ -196,11 +196,11 @@ func (p *generatorParams) isRegeneration() bool {
 	return len(p.Dismissed) > 0 || len(p.Saved) > 0 || strings.TrimSpace(p.previousMenuPlanResponse().ID) != ""
 }
 
-func (g *generatorService) replacementMenuPlan(ctx context.Context, p *generatorParams, instructions []string, count int) (*ai.MenuPlan, error) {
-	if strings.TrimSpace(p.previousMenuPlanResponse().ID) == "" {
+func (g *generatorService) replacementMenuPlan(ctx context.Context, previous ai.ResponseRef, instructions []string, count int) (*ai.MenuPlan, error) {
+	if strings.TrimSpace(previous.ID) == "" {
 		return nil, fmt.Errorf("missing previous menu plan response ID for menu")
 	}
-	plan, err := g.aiClient.RegenerateMenuPlan(ctx, instructions, p.previousMenuPlanResponse(), count)
+	plan, err := g.aiClient.RegenerateMenuPlan(ctx, instructions, previous, count)
 	if err != nil {
 		return nil, err
 	}
@@ -256,11 +256,13 @@ func regenerateInstructions(p *generatorParams) []string {
 	}
 	for _, recipe := range p.Dismissed {
 		if title := strings.TrimSpace(recipe.Title); title != "" {
-			instructions = append(instructions, "Passed on "+title)
+			instructions = append(instructions, passedOn(title))
 		}
 	}
 	return instructions
 }
+
+func passedOn(meal string) string { return "Passed on " + meal }
 
 func (g *generatorService) critiqueAndMaybeRetryRecipe(ctx context.Context, hash string, recipe *ai.Recipe, ingMap map[string]ai.InputIngredient) (*ai.Recipe, error) {
 	ctx, span := tracer.Start(ctx, "recipes.critique.recipe")

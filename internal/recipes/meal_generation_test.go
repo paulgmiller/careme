@@ -85,7 +85,7 @@ func TestMealFork(t *testing.T) {
 				menu = ai.MenuPlan{}
 			}
 			if mode == "completed" || mode == "legacy completed" {
-				recipes[0] = &ai.Recipe{Title: "curry"}
+				recipes[0] = &ai.Recipe{Title: "Chickpea curry"}
 				recipes[1] = tacos
 			}
 			fork, err := forkParams(parent, parent.Hash(), 0, "  vegetarian  ", menu, recipes)
@@ -100,7 +100,12 @@ func TestMealFork(t *testing.T) {
 				replace: func(_ context.Context, in []string, ref ai.ResponseRef, count int) (*ai.MenuPlan, error) {
 					assert.Equal(t, menu.ResponseRef(), ref)
 					assert.Equal(t, 1, count)
-					assert.Contains(t, strings.Join(in, "\n"), "vegetarian")
+					assert.Contains(t, in, "vegetarian")
+					if recipes[0] != nil {
+						assert.Contains(t, in, "Passed on Chickpea curry")
+					} else {
+						assert.Contains(t, strings.Join(in, "\n"), `Passed on {"cuisine":"curry"`)
+					}
 					return replacement, nil
 				},
 				generate: func(_ context.Context, in []string, ref ai.ResponseRef) (*ai.Recipe, error) {
@@ -140,6 +145,11 @@ func TestMealFork(t *testing.T) {
 			}
 			got := <-done
 			require.NoError(t, got.err)
+			if mode == "legacy completed" {
+				require.Len(t, client.instructions, 1)
+				assert.Contains(t, client.instructions[0], "Passed on Chickpea curry")
+				assert.Contains(t, client.instructions[0], "vegetarian")
+			}
 			require.Len(t, got.list.Recipes, 3)
 			assert.Equal(t, "risotto", got.list.Recipes[0].Title)
 			assert.Equal(t, *soup, got.list.Recipes[2])

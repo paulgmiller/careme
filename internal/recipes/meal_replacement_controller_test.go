@@ -66,6 +66,10 @@ func TestMealReplacementHTTP(t *testing.T) {
 	_, err := s.saveMenuPlan(t.Context(), hash, &menu)
 	require.NoError(t, err)
 
+	// The visible draft title is the dish the user passed on, even during review.
+	draft := ai.Recipe{Title: "Chickpea curry"}
+	require.NoError(t, s.SaveRecipe(t.Context(), draft))
+	require.NoError(t, progress.RecipeDraft(t.Context(), hash, 1, draft.ComputeHash()))
 	// Two replicas receive the same form from a live menu before either recipe finishes.
 	var replies [2]*httptest.ResponseRecorder
 	var wg sync.WaitGroup
@@ -78,6 +82,7 @@ func TestMealReplacementHTTP(t *testing.T) {
 	require.Equal(t, int32(1), g.count.Load())
 	fork := g.LastParams()
 	require.NotNil(t, fork.Fork)
+	require.Equal(t, &draft, fork.Fork.Recipes[1])
 	assert.Equal(t, menu.ResponseRef(), fork.Fork.Menu.ResponseRef())
 	assert.Equal(t, "make it vegetarian", fork.Fork.Note)
 	assert.Equal(t, p.Instructions, fork.Instructions)

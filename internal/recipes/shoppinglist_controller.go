@@ -750,10 +750,10 @@ func (s *server) forkFromMenu(ctx context.Context, parent *generatorParams, hash
 	// A nil entry follows the original run until that meal is reviewed.
 	recipes := make([]*ai.Recipe, len(progress.Slots))
 	for i, slot := range progress.Slots {
-		if slot.Reviewed {
+		if slot.Reviewed || (i == index && slot.RecipeHash != "") {
 			recipes[i], err = s.SingleFromCache(ctx, slot.RecipeHash)
 			if err != nil {
-				return nil, fmt.Errorf("load reviewed meal: %w", err)
+				return nil, fmt.Errorf("load meal %d for replacement: %w", i, err)
 			}
 		} else if parent.Fork != nil && i != parent.Fork.Index && i < len(parent.Fork.Recipes) {
 			recipes[i] = parent.Fork.Recipes[i]
