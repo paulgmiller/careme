@@ -32,28 +32,8 @@
   </main>
   <!-- Outside the polling fragment so a refresh cannot interrupt editing. -->
   <dialog id="meal-replacement" aria-labelledby="meal-replacement-title"
-          class="m-auto w-full max-w-md rounded-2xl border border-brand-100 p-6 text-ink-700 shadow-xl backdrop:bg-black/40">
-    <form method="post" class="space-y-4">
-      <h2 id="meal-replacement-title" class="text-2xl font-semibold text-brand-700"></h2>
-      <label class="block text-sm font-medium text-ink-700" for="meal-replacement-note">Note to chef</label>
-      <input id="meal-replacement-note" name="instructions" type="text" autofocus placeholder="e.g. make it vegetarian"
-             class="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400">
-      <div class="flex flex-wrap justify-end gap-3">
-        <button type="button" onclick="this.closest('dialog').close()" class="rounded-lg px-4 py-2 font-medium text-ink-700">Cancel</button>
-        <button type="submit" class="rounded-lg bg-brand-600 px-4 py-2 font-semibold text-white hover:bg-brand-700">Try again, chef</button>
-      </div>
-    </form>
-  </dialog>
-  <script>
-    function openMealReplacement(button) {
-      const dialog = document.getElementById("meal-replacement");
-      const form = dialog.querySelector("form");
-      form.reset();
-      form.action = button.dataset.replaceUrl;
-      dialog.querySelector("h2").textContent = "Replace " + button.dataset.mealTitle + "?";
-      dialog.showModal();
-    }
-  </script>
+          class="m-auto w-full max-w-md rounded-2xl border border-brand-100 p-6 text-ink-700 shadow-xl backdrop:bg-black/40"></dialog>
+  <script src="{{AssetPath}}meal-replacement.js"></script>
   <script src="/static/htmx@2.0.10.js"></script>
   <script src="{{AssetPath}}share.js"></script>
   {{template "clerk_refresh.html" .}}
@@ -241,11 +221,22 @@ hx-sync="this:drop"
 {{define "shopping_recipe_actions"}}
 {{if .ReplaceIndex}}
 <button type="button" aria-haspopup="dialog" aria-controls="meal-replacement"
-        data-replace-url="/recipes/{{.ShoppingListHash}}/slots/{{.ReplaceIndex}}/replace" data-meal-title="{{.Title}}"
-        onclick="openMealReplacement(this)"
+        data-replacement-form="replacement-form-{{.ReplaceIndex}}"
         class="inline-flex items-center justify-center rounded-lg border-2 border-action-red-500 bg-action-red-50 px-4 py-2 text-sm font-medium text-action-red-700 transition hover:bg-action-red-100 focus:outline-none focus:ring-2 focus:ring-action-red-300 focus:ring-offset-2">
   Replace
 </button>
+<template id="replacement-form-{{.ReplaceIndex}}">
+  <form method="post" action="/recipes/{{.ShoppingListHash}}/slots/{{.ReplaceIndex}}/replace" class="space-y-4">
+    <h2 id="meal-replacement-title" class="text-2xl font-semibold text-brand-700">Replace {{.Title}}?</h2>
+    <label class="block text-sm font-medium text-ink-700" for="meal-replacement-note">Note to chef</label>
+    <input id="meal-replacement-note" name="instructions" type="text" autofocus placeholder="e.g. make it vegetarian"
+           class="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400">
+    <div class="flex flex-wrap justify-end gap-3">
+      <button type="submit" class="rounded-lg bg-brand-600 px-4 py-2 font-semibold text-white hover:bg-brand-700">Try again, chef</button>
+      <button type="submit" formmethod="dialog" class="rounded-lg px-4 py-2 font-medium text-ink-700">Cancel</button>
+    </div>
+  </form>
+</template>
 {{end}}
 {{if .Ready}}
 <div class="shopping-recipe-actions flex flex-wrap items-center gap-3"
