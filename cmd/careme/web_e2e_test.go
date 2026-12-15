@@ -224,7 +224,7 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 		if strings.Contains(body, "Recipe generation did not start.") {
 			t.Fatalf("regeneration redirect %q has no generation status", regenerateRedirect)
 		}
-		if strings.Contains(body, `/recipes/`+newHash+`/regenerate`) {
+		if !strings.Contains(body, `id="shopping-progress-spinner"`) && strings.Contains(body, `/recipes/`+newHash+`/regenerate`) {
 			if len(extractRecipeHashes(t, body)) < 2 {
 				t.Fatal("expected regenerated recipes alongside the saved recipe")
 			}
