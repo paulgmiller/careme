@@ -2,8 +2,6 @@ package recipes
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,12 +17,8 @@ import (
 
 const recipeSelectionCachePrefix = "recipe_selection/"
 
-// A plan slot has a stable identity before its reviewed recipe has a hash.
-func recipePlanHash(generation string, index int) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%d", generation, index)))
-	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
+// recipeSelection tracks which recipes have been saved and dismisse by a user between regeneration/finalization.
+// After that they are merged back into params.
 type recipeSelection struct {
 	SavedHashes     []string  `json:"saved_hashes,omitempty"`
 	DismissedHashes []string  `json:"dismissed_hashes,omitempty"`

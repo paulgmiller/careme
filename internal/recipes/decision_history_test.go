@@ -76,8 +76,6 @@ func TestRecipeActionsRecordDecisions(t *testing.T) {
 			}
 			p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 			require.NoError(t, s.SaveParams(t.Context(), p))
-			_, err = s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{ResponseID: "menu"})
-			require.NoError(t, err)
 			recipe := ai.Recipe{Title: "Pasta", Instructions: []string{"Cook."}, OriginHash: p.Hash()}
 			require.NoError(t, s.saveRecipe(t.Context(), recipe))
 			for _, action := range []string{"save", "dismiss", "save", "dismiss"} {
@@ -115,24 +113,4 @@ func TestRecipeActionsRecordDecisions(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestMenuDismissBeforePlanLeavesSelectionAndHistoryAlone(t *testing.T) {
-	s := newTestServer(t)
-	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
-	require.NoError(t, s.SaveParams(t.Context(), p))
-	recipe := ai.Recipe{Title: "Soup", OriginHash: p.Hash()}
-	require.NoError(t, s.saveRecipe(t.Context(), recipe))
-	req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipe.ComputeHash()+"/dismiss?h="+p.Hash(), nil)
-	req.SetPathValue("hash", recipe.ComputeHash())
-	req.Header.Set("HX-Request", "true")
-	rr := httptest.NewRecorder()
-	s.handleDismissRecipe(rr, req)
-	assert.Equal(t, http.StatusConflict, rr.Code)
-	selection, err := s.loadRecipeSelection(t.Context(), "mock-clerk-user-id", p.Hash())
-	require.NoError(t, err)
-	assert.True(t, selection.empty())
-	user, err := s.storage.GetByID("mock-clerk-user-id")
-	require.NoError(t, err)
-	assert.Empty(t, user.DismissedRecipes)
 }

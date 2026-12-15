@@ -51,26 +51,6 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	instructions := strings.TrimSpace(r.FormValue(queryArgInstructions))
 
-	currentList, plan, err := s.shoppingListAndMenuPlan(ctx, hash)
-	if errors.Is(err, cache.ErrNotFound) {
-		http.Error(w, "A saved menu plan is required to try again.", http.StatusConflict)
-		return
-	}
-	if err != nil {
-		httpx.InternalError(ctx, w, err, "failed to load menu for regeneration")
-		return
-	}
-
-	var recipes []ai.Recipe
-	if currentList != nil {
-		recipes = currentList.Recipes
-	} else {
-		// TODO: Once selection and generation support pending slot indexes:
-		// recipes, err = s.reviewedRecipesFromProgress(ctx, hash)
-		http.Error(w, "Wait for the recipes to finish before trying again.", http.StatusConflict)
-		return
-	}
-
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil {
 		if errors.Is(err, auth.ErrNoSession) {
@@ -93,18 +73,19 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	p, err := paramsForAction(ctx, hash, currentUser.ID, instructions, s.recipeio, recipes)
+	p, err := paramsForAction(ctx, hash, currentUser.ID, instructions, s.recipeio)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
 	}
-	p.PreviousMenuPlanResponseID = plan.ResponseID
-	p.PreviousMenuPlanPromptCacheKey = plan.PromptCacheKey
-	if currentList != nil && len(p.Dismissed) == 0 {
-		p.Dismissed = recipesNotSaved(recipes, p.Saved)
+	if len(p.Dismissed) == 0 {
+		currentList, err := s.FromCache(ctx, hash)
+		if err != nil {
+			httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "load recipe list for regeneration", "hash", hash)
+			return
+		}
+		p.Dismissed = recipesNotSaved(currentList.Recipes, p.Saved)
 	}
-	// TODO: Use the original hash and slot indexes to replace dismissed
-	// meals and reuse the others still cooking.
 	AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
 	newHash := p.Hash()
 
@@ -117,22 +98,6 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectToHashWithConversion(w, r, newHash, templates.RecipeGenerationConversion)
-}
-
-// The menu plan is available before the completed shopping list is written.
-func (s *server) shoppingListAndMenuPlan(ctx context.Context, hash string) (*ai.ShoppingList, *ai.MenuPlan, error) {
-	list, err := s.FromCache(ctx, hash)
-	if errors.Is(err, cache.ErrNotFound) {
-		plan, err := s.menuPlanFromCache(ctx, hash)
-		return nil, plan, err
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	if list.Plan == nil {
-		return nil, nil, cache.ErrNotFound
-	}
-	return list, list.Plan, nil
 }
 
 func shoppingListArgs(args map[string]string) string {
@@ -174,19 +139,15 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	currentList, err := s.FromCache(ctx, hash)
-	if err != nil {
-		http.Error(w, "failed to load recipe list", http.StatusBadRequest)
-		return
-	}
-	p, err := paramsForAction(ctx, hash, userid, "", s.recipeio, currentList.Recipes)
+	p, err := paramsForAction(ctx, hash, userid, "", s.recipeio)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if currentList.Plan != nil {
-		p.PreviousMenuPlanResponseID = currentList.Plan.ResponseID
-		p.PreviousMenuPlanPromptCacheKey = currentList.Plan.PromptCacheKey
+	currentList, err := s.FromCache(ctx, hash)
+	if err != nil {
+		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "load shopping list for finalize", "hash", hash)
+		return
 	}
 	if len(p.Saved) == 0 {
 		// ui does not allow this
@@ -224,11 +185,17 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 }
 
 // paramsForAction merges old params saved recipes with current saved/dismissed selection into new params.
-func paramsForAction(ctx context.Context, hash, userID, instructions string, io recipeio, recipes []ai.Recipe) (*generatorParams, error) {
+func paramsForAction(ctx context.Context, hash, userID, instructions string, io recipeio) (*generatorParams, error) {
 	baseParams, err := io.ParamsFromCache(ctx, hash)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load recipe parameters")
 	}
+	// good place to fetch meal plan? except we want to kill paramsForAction?
+	currentList, err := io.FromCache(ctx, hash)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load recipe list")
+	}
+
 	selection, err := io.loadRecipeSelection(ctx, userID, hash)
 	if err != nil {
 		// should we just fall back to params? selection saving
@@ -238,19 +205,18 @@ func paramsForAction(ctx context.Context, hash, userID, instructions string, io 
 	params := *baseParams
 	params.Instructions = instructions
 	params.PriorSavedHashes = lo.Map(baseParams.Saved, func(r ai.Recipe, _ int) string { return r.ComputeHash() })
+	if currentList.Plan != nil {
+		params.PreviousMenuPlanResponseID = currentList.Plan.ResponseID
+		params.PreviousMenuPlanPromptCacheKey = currentList.Plan.PromptCacheKey
+	}
 	originalSelection := selectionFromSaved(baseParams.Saved)
 	selection = originalSelection.override(selection)
 	all := append(params.Saved, params.Dismissed...)
-	all = append(all, recipes...)
+	all = append(all, currentList.Recipes...)
 	localRecipes := lo.SliceToMap(all,
 		func(r ai.Recipe) (string, *ai.Recipe) {
 			return r.ComputeHash(), &r
 		})
-
-	// Generated recipes keep menu order. An early Hide keeps its plan hash.
-	for index := range recipes {
-		localRecipes[recipePlanHash(hash, index)] = &recipes[index]
-	}
 
 	params.Saved = make([]ai.Recipe, 0, len(selection.SavedHashes))
 	for _, hash := range selection.SavedHashes {
@@ -415,14 +381,6 @@ func (s *server) handleRecipes(w http.ResponseWriter, r *http.Request) {
 func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *generatorParams, slist *ai.ShoppingList, currentUser *utypes.User, progress shoppingProgress) {
 	ctx := r.Context()
 	hashParam := r.URL.Query().Get(queryArgHash)
-	if progress.Generating && len(progress.Slots) > 0 {
-		plan, err := s.menuPlanFromCache(ctx, hashParam)
-		if err != nil && !errors.Is(err, cache.ErrNotFound) {
-			httpx.InternalError(ctx, w, err, "failed to load menu plan", "hash", hashParam)
-			return
-		}
-		slist.Plan = plan
-	}
 	finishedRecipes := make(map[string]ai.Recipe, len(slist.Recipes)+len(progress.Finished))
 	maps.Copy(finishedRecipes, progress.Finished)
 	for _, recipe := range slist.Recipes {

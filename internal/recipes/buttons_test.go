@@ -14,7 +14,6 @@ func TestFormatShoppingListHTML_ContainsAddHideAndDetailsButtons(t *testing.T) {
 	t.Parallel()
 	// Create a shopping list with multiple recipes
 	multiRecipeList := ai.ShoppingList{
-		Plan: &ai.MenuPlan{ResponseID: "test-menu"},
 		Recipes: []ai.Recipe{
 			{
 				Title:       "Recipe One",
@@ -133,7 +132,6 @@ func TestShoppingRecipeDetailsRequireIngredientsOrInstructions(t *testing.T) {
 func TestFormatShoppingListHTML_EnablesFinalizeWhenRecipeSaved(t *testing.T) {
 	t.Parallel()
 	listWithSavedRecipe := ai.ShoppingList{
-		Plan: &ai.MenuPlan{ResponseID: "test-menu"},
 		Recipes: []ai.Recipe{
 			{
 				Title:       "Saved Recipe",
@@ -243,7 +241,6 @@ func TestFormatShoppingListHTML_ShowsRestoreOnlyWhenRecipeHidden(t *testing.T) {
 func TestFormatShoppingListHTML_SignedOutShowsSaveAction(t *testing.T) {
 	t.Parallel()
 	list := ai.ShoppingList{
-		Plan: &ai.MenuPlan{ResponseID: "test-menu"},
 		Recipes: []ai.Recipe{
 			{
 				Title:        "Shared Recipe",
