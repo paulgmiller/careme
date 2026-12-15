@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -172,7 +173,12 @@ func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.Respon
 	}
 
 	// HTMX replaces the recipe card and updates the shopping list section out of band.
+	var replaceIndex *int
+	if index, err := strconv.Atoi(r.FormValue("slot")); err == nil && index >= 0 {
+		replaceIndex = &index
+	}
 	if err := writeShoppingRecipeCard(&response, recipe, shoppingRecipeInput{
+		ReplaceIndex:       replaceIndex,
 		Saved:              saved,
 		Dismissed:          !saved,
 		ShoppingListHash:   shoppingListHash,

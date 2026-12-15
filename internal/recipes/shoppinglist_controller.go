@@ -209,13 +209,14 @@ func paramsForAction(ctx context.Context, hash, userID, instructions string, io 
 	}
 
 	params := *baseParams
+	params.Fork = nil
 	params.Instructions = instructions
-	params.PriorSavedHashes = lo.Map(baseParams.Saved, func(r ai.Recipe, _ int) string { return r.ComputeHash() })
+	originalSelection := baseParams.baseSelection()
+	params.PriorSavedHashes = slices.Clone(originalSelection.SavedHashes)
 	if currentList.Plan != nil {
 		params.PreviousMenuPlanResponseID = currentList.Plan.ResponseID
 		params.PreviousMenuPlanPromptCacheKey = currentList.Plan.PromptCacheKey
 	}
-	originalSelection := selectionFromSaved(baseParams.Saved)
 	selection = originalSelection.override(selection)
 	all := append(params.Saved, params.Dismissed...)
 	all = append(all, currentList.Recipes...)
@@ -443,7 +444,7 @@ func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *g
 // selection can diverge while the original snapshot is still valid for others.
 func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListViewInput) (shoppingListPageView, error) {
 	ctx := r.Context()
-	base := selectionFromSaved(input.params.Saved)
+	base := input.params.baseSelection()
 	input.selection = base
 	if input.currentUser != nil {
 		overrides, err := s.loadRecipeSelection(ctx, input.currentUser.ID, input.hash)
@@ -605,38 +606,124 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleReplaceMeal(w http.ResponseWriter, r *http.Request) {
-	hash := strings.TrimSpace(r.PathValue("hash"))
-	index, indexErr := strconv.Atoi(r.PathValue("index"))
+	ctx := r.Context()
+	hash := r.PathValue("hash")
+	index, err := strconv.Atoi(r.PathValue("index"))
+	if err != nil || index < 0 {
+		http.Error(w, "invalid meal slot", http.StatusBadRequest)
+		return
+	}
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
-	revision, revisionErr := strconv.Atoi(r.FormValue("revision"))
-	if hash == "" || indexErr != nil || revisionErr != nil || index < 0 || revision < 0 {
-		http.Error(w, "invalid meal slot", http.StatusBadRequest)
+	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
+	if err != nil && !errors.Is(err, auth.ErrNoSession) {
+		httpx.InternalError(ctx, w, err, "unable to load account")
 		return
 	}
-	if err := s.generationStatuses.RequestReplacement(r.Context(), hash, index, revision); err != nil {
+	var userID string
+	if currentUser != nil {
+		userID = currentUser.ID
+	}
+	fork, err := s.paramsForReplacement(ctx, hash, index, strings.TrimSpace(r.PostForm.Get(queryArgInstructions)), userID)
+	if err != nil {
 		switch {
-		case errors.Is(err, status.ErrSlotCompleted), errors.Is(err, status.ErrInvalidSlot):
-			// A stale card refreshes to the current revision or completed recipe.
 		case errors.Is(err, cache.ErrNotFound):
 			http.Error(w, "meal plan not found", http.StatusNotFound)
-			return
+		case errors.Is(err, status.ErrInvalidSlot):
+			http.Error(w, "invalid meal slot", http.StatusBadRequest)
 		default:
-			httpx.InternalError(r.Context(), w, err, "Could not replace this meal. Try again, chef", "hash", hash)
-			return
+			httpx.InternalError(ctx, w, err, "failed to prepare meal replacement", "hash", hash)
 		}
-	}
-	if !httpx.IsHTMX(r) {
-		redirectToHash(w, r, hash)
 		return
 	}
-	refresh := r.Clone(r.Context())
-	refresh.Method = http.MethodGet
-	refresh.URL = &url.URL{Path: "/recipes", RawQuery: url.Values{queryArgHash: {hash}}.Encode()}
-	refresh.Header.Set("HX-Target", "shopping-content")
-	s.handleRecipes(w, refresh)
+	newHash := fork.Hash()
+	exists, err := s.ParamsExist(ctx, fork)
+	if err != nil {
+		httpx.InternalError(ctx, w, err, "failed to check meal replacement", "hash", newHash)
+		return
+	}
+	if exists {
+		redirectToHash(w, r, newHash)
+		return
+	}
+	if currentUser == nil {
+		if !guest.UseShoppingList(w, r) {
+			redirectToAccountRequired(w, r, auth.AccountRequiredGenerationLimit, shoppingListArgs(map[string]string{queryArgHash: hash}))
+			return
+		}
+		userID = guestUser.ID
+	}
+	if err := s.SaveParams(ctx, fork); err != nil {
+		if errors.Is(err, ErrAlreadyExists) {
+			redirectToHash(w, r, newHash)
+			return
+		}
+		httpx.InternalError(ctx, w, err, "failed to save meal replacement", "hash", newHash)
+		return
+	}
+	if err := s.kickgeneration(ctx, fork, userID); err != nil {
+		httpx.InternalError(ctx, w, err, "failed to start meal replacement", "hash", newHash)
+		return
+	}
+	redirectToHashWithConversion(w, r, newHash, templates.RecipeGenerationConversion)
+}
+
+func (s *server) paramsForReplacement(ctx context.Context, hash string, index int, note, userID string) (*generatorParams, error) {
+	parent, err := s.ParamsFromCache(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	fork, err := s.forkFromMenu(ctx, parent, hash, index, note)
+	if err != nil {
+		return nil, err
+	}
+
+	selection := parent.baseSelection()
+	if userID != "" {
+		override, err := s.loadRecipeSelection(ctx, userID, hash)
+		if err != nil {
+			return nil, err
+		}
+		selection = selection.override(override)
+	}
+	// Snapshot in menu order so identical selections share a fork across viewers.
+	for i, recipe := range fork.Fork.Recipes {
+		if i == index {
+			continue
+		}
+		hash := recipe.ComputeHash()
+		if selection.isSaved(hash) {
+			fork.Fork.Selection.markSaved(hash)
+		} else if selection.isDismissed(hash) {
+			fork.Fork.Selection.markDismissed(hash)
+		}
+	}
+	return fork, nil
+}
+
+func (p *generatorParams) baseSelection() recipeSelection {
+	if p.Fork != nil {
+		return p.Fork.Selection
+	}
+	return selectionFromSaved(p.Saved)
+}
+
+func (s *server) forkFromMenu(ctx context.Context, parent *generatorParams, hash string, index int, note string) (*generatorParams, error) {
+	var menu ai.MenuPlan
+	list, err := s.FromCache(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	if list.Plan != nil {
+		menu = *list.Plan
+		// Finalized lists can reorder or omit meals from the original plan.
+		if len(parent.Saved) == len(list.Recipes) {
+			menu.Plans = nil
+		}
+	}
+	return forkParams(parent, hash, index, note, menu, list.Recipes)
 }
 
 // best effort attempt to set favorite store if non is thre

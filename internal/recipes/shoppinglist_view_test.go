@@ -165,8 +165,7 @@ func TestFormatShoppingListHTML_UsesTodaysIngredientsForOldList(t *testing.T) {
 	assert.Contains(t, html, `Using ingredients from <span class="font-semibold text-brand-700">January 12, 2026</span>.`)
 	assert.Contains(t, html, "Use today's ingredients")
 	assert.NotContains(t, html, `Chef notes`)
-	assert.NotContains(t, html, `name="instructions"`)
-	assert.NotContains(t, html, "Try again, chef")
+	assert.NotContains(t, html, `id="instructions"`)
 	assert.NotContains(t, html, `Older list`)
 	assert.NotContains(t, html, `/regenerate"`)
 }
@@ -199,7 +198,7 @@ func TestFormatShoppingListHTML_WeeklyIngredientsStayFreshUntilNextWeek(t *testi
 					html := assertHTTPSuccess(t, w)
 					assert.Equal(t, tt.old, strings.Contains(html, "Using ingredients from"))
 					assert.Equal(t, tt.old, strings.Contains(html, "Use today's ingredients"))
-					assert.Equal(t, !tt.old, strings.Contains(html, "Try again, chef"))
+					assert.Equal(t, !tt.old, strings.Contains(html, `/regenerate"`))
 				})
 			}
 		})
@@ -500,7 +499,7 @@ func TestFormatShoppingListHTML_ShowsSaveButHidesOtherMutationsWhenSignedOut(t *
 	if strings.Contains(html, `/recipe/`) && strings.Contains(html, `/wine?view=shopping`) {
 		t.Error("shopping list HTML should not expose shopping wine endpoint when signed out")
 	}
-	if !strings.Contains(html, "Try again, chef") {
+	if !strings.Contains(html, `/regenerate"`) {
 		t.Error("shopping list HTML should show regenerate action when signed out")
 	}
 	if !strings.Contains(html, "Build Shopping List") {
@@ -662,8 +661,10 @@ func TestShoppingPageAndSelectionRenderSameCard(t *testing.T) {
 		return
 	}
 	var card, full, fragment bytes.Buffer
+	index := 0
 	assert.NoError(t, writeShoppingRecipeCard(&card, recipe, shoppingRecipeInput{
 		ShoppingListHash: "list-hash",
+		ReplaceIndex:     &index,
 		ServerSignedIn:   true,
 		Saved:            true,
 		Ready:            true,

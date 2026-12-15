@@ -40,9 +40,7 @@ type shoppingRecipeView struct {
 	HasImage           bool
 	WineRecommendation *ai.WineSelection
 	Ready              bool // enables saving, dismissing, and links to the recipe
-	ReplaceURL         string
-	Revision           int
-	Replacing          bool
+	ReplaceIndex       *int
 }
 
 // DOMID is a CSS-safe identifier; recipe URLs and cache keys keep their full hash.
@@ -188,20 +186,16 @@ func shoppingRecipeViews(recipes []ai.Recipe, progress shoppingProgress, listHas
 		} else if err := appendRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed); err != nil {
 			return nil, err
 		}
-		view := &views[len(views)-1]
-		view.Revision = slot.Revision
-		view.Replacing = slot.Replacing
-		if !slot.Reviewed && !slot.Replacing {
-			view.ReplaceURL = "/recipes/" + listHash + "/slots/" + strconv.Itoa(index) + "/replace"
-		}
-		if slot.Replacing {
-			view.Title = "Finding another meal…"
-			view.Description = "Your other meals are still taking shape."
-		}
 	}
 	for _, recipe := range recipes {
 		if err := appendRecipe(recipe, true); err != nil {
 			return nil, err
+		}
+	}
+	if !progress.Generating {
+		for i := range views {
+			views[i].ReplaceIndex = &i
+			views[i].ShoppingListHash = listHash
 		}
 	}
 	return views, nil
@@ -230,6 +224,7 @@ type shoppingRecipeInput struct {
 	HasImage           bool
 	WineRecommendation *ai.WineSelection
 	Ready              bool
+	ReplaceIndex       *int
 }
 
 func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppingRecipeView, error) {
@@ -250,6 +245,7 @@ func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppin
 		HasImage:           state.HasImage,
 		WineRecommendation: state.WineRecommendation,
 		Ready:              state.Ready,
+		ReplaceIndex:       state.ReplaceIndex,
 	}
 	return data, nil
 }

@@ -293,6 +293,30 @@ func TestChefNotesReturnToStoreForm(t *testing.T) {
 	assert.Contains(t, body, "Use beans &amp; rice.</textarea>")
 }
 
+func TestReplaceFinishedMealKeepsOtherRecipesAndOriginalLink(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := newTestClient(t)
+	store := extractLocationID(t, mustGetBody(t, client, srv.URL+"/locations?zip=90005"))
+	sourceURL := mustStartRecipeGeneration(t, client, srv.URL+"/recipes", url.Values{"location": {store}})
+	_, source := followUntilRecipes(t, client, sourceURL, true)
+	before := extractRecipeHashes(t, source)
+	require.Len(t, before, 3)
+
+	replace := "/recipes/" + extractRecipesHash(t, source) + "/slots/1/replace"
+	require.Contains(t, source, replace)
+	note := url.Values{"instructions": {"make it vegetarian"}}
+	forkURL := mustStartRecipeGeneration(t, client, srv.URL+replace, note)
+	_, fork := followUntilRecipes(t, client, forkURL, true)
+	after := extractRecipeHashes(t, fork)
+	require.Len(t, after, 3)
+	assert.NotEqual(t, extractRecipesHash(t, source), extractRecipesHash(t, fork))
+	assert.Equal(t, before[0], after[0])
+	assert.NotEqual(t, before[1], after[1])
+	assert.Equal(t, before[2], after[2])
+	assert.Equal(t, before, extractRecipeHashes(t, mustGetBody(t, client, sourceURL)))
+}
+
 func TestHomeRoutesAreExplicit(t *testing.T) {
 	srv := newTestServer(t)
 	defer srv.Close()

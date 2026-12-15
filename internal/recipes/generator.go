@@ -43,10 +43,7 @@ type recipeCritiquer interface {
 }
 
 type statusWriter interface {
-	Decision(ctx context.Context, hash string, index, revision int) (bool, error)
-	ReplaceSlot(ctx context.Context, hash string, index, revision int, plan ai.RecipePlan) error
-	FinishSlot(ctx context.Context, hash string, index, revision int, recipeHash string) (bool, error)
-	Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error
+	Plan(ctx context.Context, hash string, menu ai.MenuPlan) error
 	RecipeReady(ctx context.Context, hash string, index int, recipeHash string) error
 	RecipeDraft(ctx context.Context, hash string, index int, recipeHash string) error
 	Update(ctx context.Context, hash string, message string) error
@@ -56,16 +53,10 @@ type statusWriter interface {
 // is controlled by their job context rather than the interactive status timeout.
 type NoProgress struct{}
 
-func (NoProgress) Plan(context.Context, string, []ai.RecipePlan) error    { return nil }
+func (NoProgress) Plan(context.Context, string, ai.MenuPlan) error        { return nil }
 func (NoProgress) RecipeReady(context.Context, string, int, string) error { return nil }
 func (NoProgress) RecipeDraft(context.Context, string, int, string) error { return nil }
 func (NoProgress) Update(context.Context, string, string) error           { return nil }
-
-func (NoProgress) Decision(context.Context, string, int, int) (bool, error)           { return false, nil }
-func (NoProgress) ReplaceSlot(context.Context, string, int, int, ai.RecipePlan) error { return nil }
-func (NoProgress) FinishSlot(context.Context, string, int, int, string) (bool, error) {
-	return true, nil
-}
 
 type postRecipe interface {
 	RecipeReady(context.Context, ai.Recipe, string, time.Time) error
@@ -115,14 +106,12 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	hash := p.Hash()
 	start := time.Now()
 
-	if p.isRegeneration() {
+	if p.Fork != nil || p.isRegeneration() {
 		slog.InfoContext(ctx, "Regenerating recipes for location", "location", p.String(), "dismissed_count", len(p.Dismissed))
 		ctx, span := tracer.Start(ctx, "recipes.regenerate")
 		defer span.End()
 
 		g.writeStatus(ctx, hash, status.Regen(p.Instructions, p.Dismissed))
-
-		regenInstructions := regenerateInstructions(p)
 
 		// this SHOULD hit the cache and we could do it in parallel with menu planning
 		ingredients, err := g.staples.FetchStaples(ctx, p)
@@ -133,6 +122,10 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 			// TODO make configurable?
 			return ing.Grade == nil || ing.Grade.Score > producescore.IngredientGradeCutoff
 		})
+		if p.Fork != nil {
+			return g.generateFork(ctx, p, ingredients)
+		}
+		regenInstructions := regenerateInstructions(p)
 		ingMap := inputIngredientMap(ingredients)
 		replacmentCount := max(len(p.Dismissed), 1) // if no dismissed then just regenerate one and hope for better, if dismissed then regenerate all dismissed
 		plan, err := g.replacementMenuPlan(ctx, p, regenInstructions, replacmentCount)
@@ -140,7 +133,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 			return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
 		}
 		g.writeStatus(ctx, hash, plan.String())
-		if err := g.statusWriter.Plan(ctx, hash, plan.Plans); err != nil {
+		if err := g.statusWriter.Plan(ctx, hash, *plan); err != nil {
 			return nil, fmt.Errorf("publish replacement plan: %w", err)
 		}
 		results, err := g.generatePlannedRecipes(ctx, p, plan, ingMap)
@@ -195,7 +188,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	}
 
 	g.writeStatus(ctx, hash, menuPlan.String())
-	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
+	if err := g.statusWriter.Plan(ctx, hash, *menuPlan); err != nil {
 		return nil, fmt.Errorf("publish meal plan: %w", err)
 	}
 

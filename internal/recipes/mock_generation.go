@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// mockMenuClient uses the same slot coordinator as live generation.
+// mockMenuClient uses the same generation flow as live generation.
 type mockMenuClient struct{ mock mock }
 
 var _ aiClient = mockMenuClient{}
@@ -29,8 +29,8 @@ func mockGenerationDelay(ctx context.Context) error {
 	}
 }
 
-func (m mockMenuClient) CreateMenuPlan(context.Context, *locations.Location, []ai.InputIngredient, []string, time.Time, []string, int) (*ai.MenuPlan, error) {
-	return nil, fmt.Errorf("mock initial menu is created by GenerateRecipes")
+func (m mockMenuClient) CreateMenuPlan(ctx context.Context, _ *locations.Location, _ []ai.InputIngredient, instructions []string, _ time.Time, _ []string, count int) (*ai.MenuPlan, error) {
+	return m.RegenerateMenuPlan(ctx, instructions, ai.ResponseRef{}, count)
 }
 
 func (m mockMenuClient) RegenerateMenuPlan(ctx context.Context, instructions []string, _ ai.ResponseRef, count int) (*ai.MenuPlan, error) {

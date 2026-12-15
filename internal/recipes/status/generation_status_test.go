@@ -208,7 +208,7 @@ func TestRecipeProgressConcurrentCompletionAndFailure(t *testing.T) {
 	for i := range plans {
 		plans[i].Cuisine = fmt.Sprintf("Cuisine %d", i)
 	}
-	require.NoError(t, store.Plan(t.Context(), hash, plans))
+	require.NoError(t, store.Plan(t.Context(), hash, ai.MenuPlan{Plans: plans}))
 	var wg sync.WaitGroup
 	for i := range plans {
 		wg.Go(func() { assert.NoError(t, store.RecipeReady(t.Context(), hash, i, fmt.Sprintf("recipe-%d", i))) })

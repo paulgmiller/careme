@@ -158,41 +158,25 @@ func TestMockGenerateRecipes_SavesRubberstampCritiques(t *testing.T) {
 	}
 }
 
-type replaceMockPlan struct {
-	*status.Store
-	replica  *status.Store
-	original string
-}
-
-func (s *replaceMockPlan) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error {
-	if err := s.Store.Plan(ctx, hash, plans); err != nil {
-		return err
-	}
-	s.original = plans[0].Cuisine
-	return s.replica.RequestReplacement(ctx, hash, 0, 0)
-}
-
-func TestMockGenerateRecipes_ReplacementUsesSharedCoordinator(t *testing.T) {
+func TestMockForkReplacesOnlyRequestedMeal(t *testing.T) {
 	t.Parallel()
+	ctx := t.Context()
 	c := cache.NewInMemoryCache()
-	owner := status.NewStore(c)
-	statuses := &replaceMockPlan{Store: owner, replica: status.NewStore(c)}
+	statuses := status.NewStore(c)
 	m := NewMockGenerator(IO(c), critique.NewMock(c), statuses, noopRecipeImages{})
-	params := DefaultParams(&locations.Location{ID: "70000002"}, time.Now())
-	require.NoError(t, owner.Start(t.Context(), params.Hash(), "planning"))
-	result, err := m.GenerateRecipes(t.Context(), params)
+	parent := DefaultParams(&locations.Location{ID: "70000002"}, time.Now())
+	require.NoError(t, statuses.Start(ctx, parent.Hash(), "planning"))
+	original, err := m.GenerateRecipes(ctx, parent)
+	require.NoError(t, err)
+	fork, err := forkParams(parent, parent.Hash(), 1, "something different", *original.Plan, original.Recipes)
+	require.NoError(t, err)
+	require.NoError(t, statuses.Start(ctx, fork.Hash(), "planning"))
+	result, err := m.GenerateRecipes(ctx, fork)
 	require.NoError(t, err)
 	require.Len(t, result.Recipes, 3)
-	assert.NotEqual(t, statuses.original, result.Recipes[0].Title)
-	assert.NotEmpty(t, result.Plan.ResponseID)
-	got, err := statuses.replica.Load(t.Context(), params.Hash())
-	require.NoError(t, err)
-	assert.Equal(t, 1, got.Slots[0].Revision)
-	for i, slot := range got.Slots {
-		assert.True(t, slot.Reviewed)
-		assert.Equal(t, result.Recipes[i].ComputeHash(), slot.RecipeHash)
-		assert.NotEmpty(t, result.Recipes[i].ResponseID)
-	}
+	assert.Equal(t, original.Recipes[0], result.Recipes[0])
+	assert.NotEqual(t, original.Recipes[1].Title, result.Recipes[1].Title)
+	assert.Equal(t, original.Recipes[2], result.Recipes[2])
 }
 
 func TestMockGenerateRecipes_KeepsSavedOrder(t *testing.T) {

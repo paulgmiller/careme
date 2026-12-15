@@ -401,6 +401,16 @@ var mockRecipes = []ai.Recipe{
 }
 
 func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+	g := generatorService{
+		aiClient:     mockMenuClient{mock: m},
+		critiquer:    mockGenerationCritiquer{critiquer: m.critiquer},
+		saver:        m.saver,
+		statusWriter: m.statuses,
+		postJobs:     m.postJobs,
+	}
+	if p.Fork != nil {
+		return g.generateFork(ctx, p, nil)
+	}
 	originHash := p.Hash()
 	// Keep the planning stage observable in local mock mode.
 	if err := mockGenerationDelay(ctx); err != nil {
@@ -442,16 +452,10 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 	for _, recipe := range selectedRecipes[:len(selectedRecipes)-len(p.Saved)] {
 		plan.Plans = append(plan.Plans, ai.RecipePlan{Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
 	}
-	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
+	if err := m.statuses.Plan(ctx, originHash, *plan); err != nil {
 		return nil, err
 	}
-	g := generatorService{
-		aiClient:     mockMenuClient{mock: m},
-		critiquer:    mockGenerationCritiquer{critiquer: m.critiquer},
-		saver:        m.saver,
-		statusWriter: m.statuses,
-		postJobs:     m.postJobs,
-	}
+
 	generated, err := g.generatePlannedRecipes(ctx, p, plan, map[string]ai.InputIngredient{})
 	if err != nil {
 		return nil, err

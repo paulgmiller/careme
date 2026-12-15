@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -26,9 +27,9 @@ type Slot struct {
 	Plan       ai.RecipePlan `json:"plan"`
 	RecipeHash string        `json:"recipe_hash,omitempty"`
 	Reviewed   bool          `json:"reviewed,omitempty"`
-	Revision   int           `json:"revision"`
-	Replacing  bool          `json:"replacing,omitempty"`
 }
+
+var ErrInvalidSlot = errors.New("invalid meal slot")
 
 type Status struct {
 	Slots    []Slot
@@ -74,8 +75,7 @@ func IsValidID(id string) bool {
 }
 
 type Store struct {
-	// The generation owner serializes all status mutations. Other replicas write
-	// immutable slot decisions, never this status payload.
+	// One generation owns this hash; its meal workers publish concurrently.
 	mu    sync.Mutex
 	cache cache.Cache
 	now   func() time.Time
@@ -155,7 +155,7 @@ func (ss *Store) Complete(ctx context.Context, hash, newHash string) error {
 }
 
 // Plan publishes placeholders before any recipe workers start.
-func (ss *Store) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error {
+func (ss *Store) Plan(ctx context.Context, hash string, menu ai.MenuPlan) error {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 
@@ -166,8 +166,8 @@ func (ss *Store) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) e
 	if stored.failed() != "" || stored.Redirect != "" {
 		return fmt.Errorf("generation %s is no longer running", hash)
 	}
-	stored.Slots = make([]Slot, len(plans))
-	for i, plan := range plans {
+	stored.Slots = make([]Slot, len(menu.Plans))
+	for i, plan := range menu.Plans {
 		stored.Slots[i].Plan = plan
 	}
 	return ss.save(ctx, hash, stored)
@@ -198,7 +198,6 @@ func (ss *Store) publishRecipe(ctx context.Context, hash string, index int, reci
 	}
 	stored.Slots[index].RecipeHash = recipeHash
 	stored.Slots[index].Reviewed = reviewed
-	stored.Slots[index].Replacing = false
 	return ss.save(ctx, hash, stored)
 }
 
@@ -206,18 +205,6 @@ func (ss *Store) Load(ctx context.Context, hash string) (Status, error) {
 	stored, err := ss.load(ctx, hash)
 	if err != nil {
 		return Status{}, err
-	}
-	for index := range stored.Slots {
-		slot := &stored.Slots[index]
-		decision, err := ss.loadDecision(ctx, hash, stored.StartedAt, index, slot.Revision)
-		if err != nil {
-			return Status{}, err
-		}
-		if decision.Kind == "replace" {
-			slot.RecipeHash = ""
-			slot.Reviewed = false
-			slot.Replacing = true
-		}
 	}
 	return Status{
 		Slots:    stored.Slots,

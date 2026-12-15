@@ -136,7 +136,7 @@ type failingProgress struct {
 	stage string
 }
 
-func (p failingProgress) Plan(context.Context, string, []ai.RecipePlan) error {
+func (p failingProgress) Plan(context.Context, string, ai.MenuPlan) error {
 	if p.stage == "plan" {
 		return errors.New("progress storage unavailable")
 	}

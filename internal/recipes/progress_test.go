@@ -40,6 +40,8 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 		return rr.Body.String()
 	}
 	body := poll(false)
+	assert.Contains(t, body, `<dialog id="meal-replacement"`)
+	assert.Contains(t, body, `name="instructions" type="text" autofocus`)
 	assert.NotContains(t, body, `href="/admin/mealplan/`)
 	assert.Contains(t, body, "Your meals are taking shape. You can add finished recipes as they arrive.")
 	assert.Contains(t, body, `hx-get="" hx-trigger="every 1s"`)
@@ -56,7 +58,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 		{Cuisine: "Italian", DishFormat: "stew", AnchorIngredient: "beans", SideVegetable: "kale"},
 		{Cuisine: "Thai", DishFormat: "stir-fry", AnchorIngredient: "tofu", SideVegetable: "broccoli"},
 	}
-	require.NoError(t, statuses.Plan(t.Context(), hash, plans))
+	require.NoError(t, statuses.Plan(t.Context(), hash, ai.MenuPlan{Plans: plans}))
 	body = poll(true)
 	assert.NotContains(t, body, "<!doctype html>")
 	assert.Contains(t, body, `id="shopping-recipe-pending-0"`)
@@ -81,7 +83,9 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.NotContains(t, body, `href="/recipe/pending-0"`)
 	assert.NotContains(t, body, `href="/recipe/`+draft.ComputeHash()+`"`)
 	assert.Contains(t, body, `id="shopping-recipe-`+strings.TrimRight(ready.ComputeHash(), "=")+`-details" hx-preserve`)
-	assert.Contains(t, body, `hx-sync="#shopping-content:replace"`)
+	assert.NotContains(t, body, `<dialog`, "progress swaps must leave the dialog and focused note in place")
+	assert.NotContains(t, body, `data-replace-url="/recipes/`+hash+`/slots/0/replace"`)
+	assert.NotContains(t, body, `data-replace-url="/recipes/`+hash+`/slots/1/replace"`)
 	assert.Contains(t, body, `/recipe/`+ready.ComputeHash()+`/save`)
 	assert.Contains(t, body, `/recipe/`+ready.ComputeHash()+`/dismiss`)
 	assert.NotContains(t, body, `/recipe/pending-0/save`)
@@ -101,6 +105,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	accepted := save(ready.ComputeHash())
 	require.Equal(t, http.StatusOK, accepted.Code, accepted.Body.String())
 	assert.Contains(t, accepted.Body.String(), `/recipes/`+hash+`/finalize`)
+	assert.NotContains(t, accepted.Body.String(), `data-replace-url="/recipes/`+hash+`/slots/1/replace"`)
 	assert.Contains(t, poll(true), "Recipe added")
 	dismiss := httptest.NewRequest(http.MethodPost, "/recipe/"+ready.ComputeHash()+"/dismiss", strings.NewReader(url.Values{"h": {hash}}.Encode()))
 	dismiss.SetPathValue("hash", ready.ComputeHash())
@@ -166,7 +171,7 @@ func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
 	p.Saved = []ai.Recipe{saved}
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	require.NoError(t, s.generationStatuses.Start(t.Context(), p.Hash(), ""))
-	require.NoError(t, s.generationStatuses.(*status.Store).Plan(t.Context(), p.Hash(), []ai.RecipePlan{{Cuisine: "French", AnchorIngredient: "beans"}}))
+	require.NoError(t, s.generationStatuses.(*status.Store).Plan(t.Context(), p.Hash(), ai.MenuPlan{Plans: []ai.RecipePlan{{Cuisine: "French", AnchorIngredient: "beans"}}}))
 	rr := httptest.NewRecorder()
 	s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil))
 	require.Equal(t, http.StatusOK, rr.Code)

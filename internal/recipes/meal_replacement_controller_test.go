@@ -14,6 +14,7 @@ import (
 
 	"careme/internal/ai"
 	"careme/internal/cache"
+	"careme/internal/guest"
 	"careme/internal/locations"
 	"careme/internal/recipes/status"
 
@@ -33,8 +34,8 @@ func mealHTTPServer(t *testing.T, c cache.ListCache, g generator) (*server, *htt
 	return s, mux
 }
 
-func mealPost(mux http.Handler, path, revision string, htmx bool) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(url.Values{"revision": {revision}}.Encode()))
+func mealPost(mux http.Handler, path, note string, htmx bool) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(url.Values{"instructions": {note}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if htmx {
 		req.Header.Set("HX-Request", "true")
@@ -47,70 +48,127 @@ func mealPost(mux http.Handler, path, revision string, htmx bool) *httptest.Resp
 func TestMealReplacementHTTP(t *testing.T) {
 	t.Parallel()
 	c := cache.NewInMemoryCache()
-	owner, _ := mealHTTPServer(t, c, nil)
-	replica, mux := mealHTTPServer(t, c, nil)
+	g := &mealRetryGenerator{started: make(chan struct{}, 3), release: make(chan struct{})}
+	close(g.release)
+	s, mux := mealHTTPServer(t, c, g)
+	replica, replicaMux := mealHTTPServer(t, c, g)
 	p := DefaultParams(&locations.Location{ID: "70000002", Name: "Test Store"}, time.Now())
-	require.NoError(t, owner.SaveParams(t.Context(), p))
+	p.Instructions = "Keep dinner simple"
+	require.NoError(t, s.SaveParams(t.Context(), p))
 	hash := p.Hash()
-	progress := owner.generationStatuses.(*status.Store)
-	require.NoError(t, progress.Start(t.Context(), hash, status.InitialMessage))
-	require.NoError(t, progress.Plan(t.Context(), hash, []ai.RecipePlan{{Cuisine: "Pending idea"}, {Cuisine: "Draft idea"}}))
-	draft := ai.Recipe{Title: "Old draft details", OriginHash: hash}
-	require.NoError(t, owner.SaveRecipe(t.Context(), draft))
-	require.NoError(t, progress.RecipeDraft(t.Context(), hash, 1, draft.ComputeHash()))
+	menu := ai.MenuPlan{ResponseID: "parent-response", Plans: []ai.RecipePlan{{Cuisine: "Tacos"}, {Cuisine: "Curry"}}}
+	original := &ai.ShoppingList{Plan: &menu, Recipes: []ai.Recipe{{Title: "Tacos"}, {Title: "Curry"}}}
+	require.NoError(t, s.SaveShoppingList(t.Context(), original, hash))
 	path := "/recipes/" + hash + "/slots/1/replace"
-	rr := mealPost(mux, path, "0", true)
-	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	body := rr.Body.String()
-	assert.Contains(t, body, `id="shopping-content"`)
-	assert.NotContains(t, body, "<!doctype html>")
-	assert.NotContains(t, body, draft.Title)
-	assert.NotContains(t, body, `shopping-recipe-`+strings.TrimRight(draft.ComputeHash(), "=")+`-details`)
-	assert.Contains(t, body, "Finding another meal")
-	assert.NotContains(t, body, `hx-post="`+path+`"`)
-	assert.Contains(t, body, `/slots/0/replace`)
-	got, err := replica.generationStatuses.Load(t.Context(), hash)
-	require.NoError(t, err)
-	assert.True(t, got.Slots[1].Replacing)
-	assert.Empty(t, got.Slots[1].RecipeHash)
 
-	require.NoError(t, progress.ReplaceSlot(t.Context(), hash, 1, 1, ai.RecipePlan{Cuisine: "New meal idea"}))
-	// A stale form refreshes to the new actionable revision without replacing it.
-	stale := mealPost(mux, path, "0", true)
-	require.Equal(t, http.StatusOK, stale.Code, stale.Body.String())
-	assert.Contains(t, stale.Body.String(), "New meal idea")
-	assert.Contains(t, stale.Body.String(), `name="revision" value="1"`)
-	assert.Contains(t, stale.Body.String(), `hx-post="`+path+`"`)
-	got, err = progress.Load(t.Context(), hash)
+	// Two replicas receive the same request for a finished menu.
+	var replies [2]*httptest.ResponseRecorder
+	var wg sync.WaitGroup
+	for i, handler := range []http.Handler{mux, replicaMux} {
+		wg.Go(func() { replies[i] = mealPost(handler, path, "  make it vegetarian  ", true) })
+	}
+	wg.Wait()
+	s.wg.Wait()
+	replica.wg.Wait()
+	require.Equal(t, int32(1), g.count.Load())
+	fork := g.LastParams()
+	require.NotNil(t, fork.Fork)
+	assert.Equal(t, "make it vegetarian", fork.Fork.Note)
+	assert.Equal(t, p.Instructions, fork.Instructions)
+	assert.NotEqual(t, hash, fork.Hash())
+	for _, rr := range replies {
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		target, err := url.Parse(rr.Header().Get("HX-Redirect"))
+		require.NoError(t, err)
+		assert.Equal(t, fork.Hash(), target.Query().Get("h"))
+	}
+
+	after := mealPost(mux, path, "make it vegetarian", false)
+	require.Equal(t, http.StatusSeeOther, after.Code)
+	target, err := url.Parse(after.Header().Get("Location"))
 	require.NoError(t, err)
-	assert.False(t, got.Slots[1].Replacing)
-	// The new revision accepts replacement from an ordinary browser form.
-	ordinary := mealPost(mux, path, "1", false)
-	require.Equal(t, http.StatusSeeOther, ordinary.Code)
-	redirect, err := url.Parse(ordinary.Header().Get("Location"))
+	assert.Equal(t, fork.Hash(), target.Query().Get("h"))
+	assert.Equal(t, int32(1), g.count.Load())
+
+	blank := mealPost(mux, path, "", false)
+	require.Equal(t, http.StatusSeeOther, blank.Code, blank.Body.String())
+	s.wg.Wait()
+	assert.Equal(t, int32(2), g.count.Load())
+	assert.NotEqual(t, fork.Hash(), g.LastParams().Hash())
+	got, err := s.FromCache(t.Context(), hash)
 	require.NoError(t, err)
-	assert.Equal(t, hash, redirect.Query().Get("h"))
-	require.NoError(t, progress.ReplaceSlot(t.Context(), hash, 1, 2, ai.RecipePlan{Cuisine: "Final idea"}))
-	ready := ai.Recipe{Title: "Reviewed final meal", OriginHash: hash}
-	require.NoError(t, owner.SaveRecipe(t.Context(), ready))
-	won, err := progress.FinishSlot(t.Context(), hash, 1, 2, ready.ComputeHash())
+	assert.Equal(t, original, got)
+}
+
+func TestMealReplacementKeepsRetainedSelections(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	p := DefaultParams(&locations.Location{ID: "70000002"}, time.Now())
+	soup := ai.Recipe{Title: "Soup"}
+	tacos := ai.Recipe{Title: "Tacos"}
+	curry := ai.Recipe{Title: "Curry"}
+	p.Saved = []ai.Recipe{soup}
+	require.NoError(t, s.SaveParams(t.Context(), p))
+	menu := ai.MenuPlan{ResponseID: "parent", Plans: []ai.RecipePlan{{Cuisine: "Tacos"}, {Cuisine: "Curry"}}}
+	list := ai.ShoppingList{Plan: &menu, Recipes: []ai.Recipe{tacos, curry, soup}}
+	require.NoError(t, s.SaveShoppingList(t.Context(), &list, p.Hash()))
+	var selection recipeSelection
+	selection.markSaved(curry.ComputeHash())
+	selection.markDismissed(tacos.ComputeHash())
+	require.NoError(t, s.saveRecipeSelection(t.Context(), "user", p.Hash(), selection))
+	fork, err := s.paramsForReplacement(t.Context(), p.Hash(), 1, "", "user")
 	require.NoError(t, err)
-	require.True(t, won)
-	require.NoError(t, progress.RecipeReady(t.Context(), hash, 1, ready.ComputeHash()))
-	reviewed := mealPost(mux, path, "2", true)
-	require.Equal(t, http.StatusOK, reviewed.Code, reviewed.Body.String())
-	assert.Contains(t, reviewed.Body.String(), ready.Title)
-	assert.Contains(t, reviewed.Body.String(), `/recipe/`+ready.ComputeHash()+`/save`)
-	assert.NotContains(t, reviewed.Body.String(), `hx-post="`+path+`"`)
+	assert.Equal(t, []string{soup.ComputeHash()}, fork.baseSelection().SavedHashes)
+	assert.Equal(t, []string{tacos.ComputeHash()}, fork.baseSelection().DismissedHashes)
+	guestFork, err := s.paramsForReplacement(t.Context(), p.Hash(), 1, "", "")
+	require.NoError(t, err)
+	assert.NotEqual(t, fork.Hash(), guestFork.Hash())
+	require.NoError(t, s.SaveParams(t.Context(), fork))
+	saved, err := s.ParamsFromCache(t.Context(), fork.Hash())
+	require.NoError(t, err)
+	assert.Equal(t, fork.baseSelection(), saved.baseSelection())
+}
+
+func TestMealReplacementGuestLimit(t *testing.T) {
+	t.Parallel()
+	s, mux := mealHTTPServer(t, cache.NewInMemoryCache(), nil)
+	p := DefaultParams(&locations.Location{ID: "70000002"}, time.Now())
+	require.NoError(t, s.SaveParams(t.Context(), p))
+	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Curry"}}}, p.Hash()))
+	path := "/recipes/" + p.Hash() + "/slots/0/replace"
+	req := httptest.NewRequest(http.MethodPost, path, nil)
+	req.AddCookie(&http.Cookie{Name: guest.ShoppingListCookieName, Value: "2"})
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusSeeOther, rr.Code)
+	assert.Contains(t, rr.Header().Get("Location"), "account")
+	fork, err := s.paramsForReplacement(t.Context(), p.Hash(), 0, "", "")
+	require.NoError(t, err)
+	exists, err := s.ParamsExist(t.Context(), fork)
+	require.NoError(t, err)
+	assert.False(t, exists)
+
+	require.NoError(t, s.SaveParams(t.Context(), fork))
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	target, err := url.Parse(rr.Header().Get("Location"))
+	require.NoError(t, err)
+	assert.Equal(t, fork.Hash(), target.Query().Get("h"))
 }
 
 func TestMealReplacementHTTPMalformed(t *testing.T) {
 	t.Parallel()
-	_, mux := mealHTTPServer(t, cache.NewInMemoryCache(), nil)
-	for _, tc := range []struct{ index, revision string }{{"oops", "0"}, {"-1", "0"}, {"0", ""}, {"0", "oops"}, {"0", "-1"}} {
-		rr := mealPost(mux, "/recipes/hash/slots/"+tc.index+"/replace", tc.revision, true)
-		assert.Equal(t, http.StatusBadRequest, rr.Code, "%+v", tc)
+	s, mux := mealHTTPServer(t, cache.NewInMemoryCache(), nil)
+	p := DefaultParams(&locations.Location{ID: "70000002"}, time.Now())
+	require.NoError(t, s.SaveParams(t.Context(), p))
+	menu := ai.MenuPlan{ResponseID: "resp", Plans: []ai.RecipePlan{{Cuisine: "Curry"}}}
+	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Plan: &menu, Recipes: []ai.Recipe{{Title: "Curry"}}}, p.Hash()))
+	for _, index := range []string{"oops", "-1", "1"} {
+		rr := mealPost(mux, "/recipes/"+p.Hash()+"/slots/"+index+"/replace", "", true)
+		assert.Equal(t, http.StatusBadRequest, rr.Code, index)
 	}
+	missing := mealPost(mux, "/recipes/unknown/slots/0/replace", "", false)
+	assert.Equal(t, http.StatusNotFound, missing.Code)
 }
 
 type mealRetryGenerator struct {

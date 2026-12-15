@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"careme/internal/ai"
@@ -30,6 +32,7 @@ type generatorParams struct {
 	Instructions string              `json:"instructions,omitempty"`
 	Directive    string              `json:"directive,omitempty"` // this is the new one that will be used. Can remove GenerationPrompt after a while.
 	LastRecipes  []string            `json:"-"`                   // this doesn't get populated until after save.
+	Fork         *mealFork           `json:"meal_fork,omitempty"`
 	RetryOf      string              `json:"retry_of,omitempty"`
 	// UserID         string      `json:"user_id,omitempty"`
 	// ideally this would be a section and we'd fetch titles and other things as needed
@@ -72,6 +75,12 @@ func (g *generatorParams) Hash() string {
 	}
 	for _, dismissed := range g.Dismissed {
 		lo.Must(io.WriteString(fnv, "dismissed"+dismissed.ComputeHash()))
+	}
+	if f := g.Fork; f != nil {
+		lo.Must(io.WriteString(fnv, "fork:"))
+		// Snapshot contents may change as the parent completes. Identity depends
+		// only on the action and the selection the viewer carries forward.
+		lo.Must0(json.NewEncoder(fnv).Encode([]any{f.ParentHash, f.Index, strings.TrimSpace(f.Note), f.Selection.SavedHashes, f.Selection.DismissedHashes}))
 	}
 	if g.RetryOf != "" {
 		lo.Must(io.WriteString(fnv, "retry:"+g.RetryOf))

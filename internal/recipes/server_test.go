@@ -91,7 +91,7 @@ func TestNotFoundRecentGenerationAttemptShowsShoppingProgress(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code)
 	assert.Contains(t, rr.Body.String(), "Planning your meals…")
 	assert.Contains(t, rr.Body.String(), `hx-trigger="every 1s"`)
-	assert.NotContains(t, rr.Body.String(), "Try again, chef")
+	assert.NotContains(t, rr.Body.String(), `action="/recipes/`+p.Hash()+`/retry"`)
 	select {
 	case <-generator.called:
 		t.Fatal("GET progress page should not restart generation")
@@ -150,7 +150,7 @@ func TestNotFoundReportedErrorOrUnknownGenerationShowsExpectedPage(t *testing.T)
 			} else {
 				assert.Contains(t, rr.Body.String(), tt.wantText)
 				assert.Contains(t, rr.Body.String(), `hx-trigger="every 1s"`)
-				assert.NotContains(t, rr.Body.String(), "Try again, chef")
+				assert.NotContains(t, rr.Body.String(), `action="/recipes/`+p.Hash()+`/retry"`)
 			}
 		})
 	}

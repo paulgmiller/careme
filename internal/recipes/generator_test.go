@@ -98,6 +98,7 @@ func (fixedStaplesService) FetchWines(context.Context, string, []string, time.Ti
 type noopRecipeSaver struct{}
 
 type captureRecipeSaver struct {
+	noopRecipeSaver
 	mu      sync.Mutex
 	recipes []ai.Recipe
 }
@@ -1508,7 +1509,7 @@ func TestNewlySaved(t *testing.T) {
 	}
 }
 
-func (noopstatuswriter) Plan(context.Context, string, []ai.RecipePlan) error    { return nil }
+func (noopstatuswriter) Plan(context.Context, string, ai.MenuPlan) error        { return nil }
 func (noopstatuswriter) RecipeReady(context.Context, string, int, string) error { return nil }
 func (noopstatuswriter) RecipeDraft(context.Context, string, int, string) error { return nil }
 
@@ -1552,15 +1553,6 @@ func TestGenerateRecipesPublishesSlotBeforeCritique(t *testing.T) {
 			assert.True(t, published.Slots[0].Reviewed)
 		})
 	}
-}
-
-func (noopstatuswriter) Decision(context.Context, string, int, int) (bool, error) { return false, nil }
-func (noopstatuswriter) ReplaceSlot(context.Context, string, int, int, ai.RecipePlan) error {
-	return nil
-}
-
-func (noopstatuswriter) FinishSlot(context.Context, string, int, int, string) (bool, error) {
-	return true, nil
 }
 
 func TestRegenerateRecipeRunsCompletionWithoutPersisting(t *testing.T) {

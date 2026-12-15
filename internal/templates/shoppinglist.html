@@ -30,6 +30,30 @@
       <p class="text-center text-sm text-ink-500">Planned by Careme.</p>
     </section>
   </main>
+  <!-- Outside the polling fragment so a refresh cannot interrupt editing. -->
+  <dialog id="meal-replacement" aria-labelledby="meal-replacement-title"
+          class="m-auto w-full max-w-md rounded-2xl border border-brand-100 p-6 text-ink-700 shadow-xl backdrop:bg-black/40">
+    <form method="post" class="space-y-4">
+      <h2 id="meal-replacement-title" class="text-2xl font-semibold text-brand-700"></h2>
+      <label class="block text-sm font-medium text-ink-700" for="meal-replacement-note">Note to chef</label>
+      <input id="meal-replacement-note" name="instructions" type="text" autofocus placeholder="e.g. make it vegetarian"
+             class="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400">
+      <div class="flex flex-wrap justify-end gap-3">
+        <button type="button" onclick="this.closest('dialog').close()" class="rounded-lg px-4 py-2 font-medium text-ink-700">Cancel</button>
+        <button type="submit" class="rounded-lg bg-brand-600 px-4 py-2 font-semibold text-white hover:bg-brand-700">Try again, chef</button>
+      </div>
+    </form>
+  </dialog>
+  <script>
+    function openMealReplacement(button) {
+      const dialog = document.getElementById("meal-replacement");
+      const form = dialog.querySelector("form");
+      form.reset();
+      form.action = button.dataset.replaceUrl;
+      dialog.querySelector("h2").textContent = "Replace " + button.dataset.mealTitle + "?";
+      dialog.showModal();
+    }
+  </script>
   <script src="/static/htmx@2.0.10.js"></script>
   <script src="{{AssetPath}}share.js"></script>
   {{template "clerk_refresh.html" .}}
@@ -210,18 +234,13 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_recipe_actions"}}
-{{if .Replacing}}
-<p class="text-sm text-ink-600" role="status">Finding another meal…</p>
-{{else if .ReplaceURL}}
-<form method="post" action="{{.ReplaceURL}}"
-      hx-post="{{.ReplaceURL}}" hx-target="#shopping-content" hx-swap="outerHTML"
-      hx-sync="#shopping-content:replace" hx-disabled-elt="find button">
-  <input type="hidden" name="revision" value="{{.Revision}}">
-  <button type="submit"
-          class="inline-flex items-center justify-center rounded-lg border-2 border-action-red-500 bg-action-red-50 px-4 py-2 text-sm font-medium text-action-red-700 transition hover:bg-action-red-100 focus:outline-none focus:ring-2 focus:ring-action-red-300 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70">
-    Replace
-  </button>
-</form>
+{{if .ReplaceIndex}}
+<button type="button" aria-haspopup="dialog" aria-controls="meal-replacement"
+        data-replace-url="/recipes/{{.ShoppingListHash}}/slots/{{.ReplaceIndex}}/replace" data-meal-title="{{.Title}}"
+        onclick="openMealReplacement(this)"
+        class="inline-flex items-center justify-center rounded-lg border-2 border-action-red-500 bg-action-red-50 px-4 py-2 text-sm font-medium text-action-red-700 transition hover:bg-action-red-100 focus:outline-none focus:ring-2 focus:ring-action-red-300 focus:ring-offset-2">
+  Replace
+</button>
 {{end}}
 {{if .Ready}}
 <div class="shopping-recipe-actions flex flex-wrap items-center gap-3">
@@ -229,7 +248,7 @@ hx-sync="this:drop"
   {{if .ServerSignedIn}}
   <button type="button"
           hx-post="/recipe/{{.Hash}}/save"
-          hx-vals='{"h":"{{.ShoppingListHash}}"}'
+          hx-vals='{"h":"{{.ShoppingListHash}}"{{if .ReplaceIndex}},"slot":"{{.ReplaceIndex}}"{{end}}}'
           hx-target="closest .shopping-recipe-card"
           hx-swap="outerHTML"
           hx-disabled-elt="this"
@@ -241,7 +260,7 @@ hx-sync="this:drop"
   {{if not .Saved}}
   <button type="button"
           hx-post="/recipe/{{.Hash}}/save"
-          hx-vals='{"h":"{{.ShoppingListHash}}"}'
+          hx-vals='{"h":"{{.ShoppingListHash}}"{{if .ReplaceIndex}},"slot":"{{.ReplaceIndex}}"{{end}}}'
           hx-target="closest .shopping-recipe-card"
           hx-swap="outerHTML"
           hx-disabled-elt="this"
@@ -257,7 +276,7 @@ hx-sync="this:drop"
   {{if .ServerSignedIn}}
   <button type="button"
           hx-post="/recipe/{{.Hash}}/dismiss"
-          hx-vals='{"h":"{{.ShoppingListHash}}"}'
+          hx-vals='{"h":"{{.ShoppingListHash}}"{{if .ReplaceIndex}},"slot":"{{.ReplaceIndex}}"{{end}}}'
           hx-target="closest .shopping-recipe-card"
           hx-swap="outerHTML"
           hx-disabled-elt="this"
