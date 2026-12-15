@@ -65,7 +65,7 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	if currentList != nil {
 		recipes = currentList.Recipes
 	} else {
-		// TODO: Once selection and generation support pending meal IDs:
+		// TODO: Once selection and generation support pending slot indexes:
 		// recipes, err = s.reviewedRecipesFromProgress(ctx, hash)
 		http.Error(w, "Wait for the recipes to finish before trying again.", http.StatusConflict)
 		return
@@ -103,9 +103,8 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	if currentList != nil && len(p.Dismissed) == 0 {
 		p.Dismissed = recipesNotSaved(recipes, p.Saved)
 	}
-	// TODO for an unfinished list: use meal IDs from plan.Plans and the
-	// user's dismissals to replace dismissed meals and reuse the others
-	// still cooking under the original hash.
+	// TODO: Use the original hash and slot indexes to replace dismissed
+	// meals and reuse the others still cooking.
 	AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
 	newHash := p.Hash()
 

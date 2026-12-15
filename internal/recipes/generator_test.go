@@ -1633,11 +1633,8 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			assert.Empty(t, client.generateInstructions)
 
 			winner := &ai.MenuPlan{ResponseID: "winner", Plans: []ai.RecipePlan{{AnchorIngredient: "Pasta"}, {AnchorIngredient: "Soup"}}}
-			winner, err = rio.saveMenuPlan(ctx, p.Hash(), winner)
+			_, err = rio.saveMenuPlan(ctx, p.Hash(), winner)
 			require.NoError(t, err)
-			require.NotEmpty(t, winner.Plans[0].MealID)
-			require.NotEmpty(t, winner.Plans[1].MealID)
-			require.NotEqual(t, winner.Plans[0].MealID, winner.Plans[1].MealID)
 			client.generateResponses = []*ai.ShoppingList{{Recipes: []ai.Recipe{{Title: "Soup"}, {Title: "Pasta"}}}}
 			g.saver = rio
 			list, err = g.GenerateRecipes(ctx, p)

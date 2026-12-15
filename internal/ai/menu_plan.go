@@ -73,7 +73,6 @@ func (c MealCategory) instruction() string {
 const categoryDistributionMessage = "Spread meals across healthy, fancy, local, and different categories. For up to four meals, choose distinct categories that fit the ingredients and user requests; for larger menus, cover all four before repeating. Explicit user requests take priority over category variety."
 
 type RecipePlan struct {
-	MealID           string       `json:"meal_id,omitempty" yaml:"meal_id,omitempty" jsonschema:"-"` // Assigned when the menu is saved.
 	Cuisine          string       `json:"cuisine" yaml:"cuisine"`
 	AnchorIngredient string       `json:"anchor_ingredient" yaml:"anchor_ingredient"`
 	DishFormat       string       `json:"dish_format" yaml:"dish_format"`

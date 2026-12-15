@@ -6,13 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 
 	"careme/internal/ai"
 	"careme/internal/cache"
 	"careme/internal/recipes/feedback"
 
-	"github.com/google/uuid"
 	"github.com/samber/lo"
 )
 
@@ -37,14 +35,7 @@ func IO(c cache.Cache) recipeio {
 }
 
 // Workers for the same generation hash must use the same plan and slot order.
-func (rio recipeio) saveMenuPlan(ctx context.Context, hash string, proposed *ai.MenuPlan) (*ai.MenuPlan, error) {
-	plan := *proposed
-	plan.Plans = slices.Clone(proposed.Plans)
-	for i := range plan.Plans {
-		if plan.Plans[i].MealID == "" {
-			plan.Plans[i].MealID = uuid.NewString()
-		}
-	}
+func (rio recipeio) saveMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error) {
 	body, err := json.Marshal(plan)
 	if err != nil {
 		return nil, err
@@ -56,7 +47,7 @@ func (rio recipeio) saveMenuPlan(ctx context.Context, hash string, proposed *ai.
 	if err != nil {
 		return nil, err
 	}
-	return &plan, nil
+	return plan, nil
 }
 
 func (rio recipeio) menuPlanFromCache(ctx context.Context, hash string) (*ai.MenuPlan, error) {
