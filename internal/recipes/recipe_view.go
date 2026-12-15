@@ -29,7 +29,7 @@ type recipePageView struct {
 	Steps                   []recipeStepView
 	Saved                   bool
 	DisplayIngredients      []ai.Ingredient
-	PropertyDisplay         recipePropertyDisplay
+	Badges                  []recipeBadge
 	OriginHash              string
 	ResponseID              string
 	PromptCacheKey          string
@@ -106,7 +106,7 @@ func newRecipePageView(ctx context.Context, input recipeViewInput) (recipePageVi
 		Steps:                   steps,
 		Saved:                   input.saved,
 		DisplayIngredients:      ingredientsForDisplay(recipe.Ingredients, input.wineRecommendation),
-		PropertyDisplay:         newRecipePropertyDisplay(recipe),
+		Badges:                  recipeBadges(recipe),
 		OriginHash:              recipe.OriginHash,
 		ResponseID:              activeResponseID,
 		PromptCacheKey:          recipe.PromptCacheKey,

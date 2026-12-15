@@ -33,7 +33,7 @@ type shoppingRecipeView struct {
 	ShoppingListHash   string
 	ServerSignedIn     bool
 	DisplayIngredients []ai.Ingredient // merged food and wine
-	PropertyDisplay    recipePropertyDisplay
+	Badges             []recipeBadge
 	InstructionsHTML   []template.HTML
 	Saved              bool
 	Dismissed          bool
@@ -157,11 +157,10 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, error) {
 	progress, recipes := input.progress, input.list.Recipes
 	views := make([]shoppingRecipeView, 0, len(progress.Slots)+len(recipes))
-	appendRecipe := func(recipe ai.Recipe, ready bool, category ai.MealCategory) error {
+	appendRecipe := func(recipe ai.Recipe, ready bool) error {
 		hash := recipe.ComputeHash()
 		view, err := newShoppingRecipeView(recipe, shoppingRecipeInput{
 			ShoppingListHash:   input.hash,
-			Category:           category,
 			ServerSignedIn:     input.currentUser != nil,
 			Saved:              input.selection.isSaved(hash),
 			Dismissed:          input.selection.isDismissed(hash),
@@ -182,21 +181,15 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 					Title:       slot.Plan.Cuisine + "  " + slot.Plan.DishFormat,
 					Description: "using " + slot.Plan.AnchorIngredient + " and " + slot.Plan.SideVegetable,
 				},
-				PropertyDisplay: recipePropertyDisplay{Category: slot.Plan.Category},
-				Hash:            "pending-" + strconv.Itoa(index),
+				Badges: categoryBadges(slot.Plan.Category),
+				Hash:   "pending-" + strconv.Itoa(index),
 			})
-		} else if err := appendRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed, slot.Plan.Category); err != nil {
+		} else if err := appendRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed); err != nil {
 			return nil, err
 		}
 	}
-	for i, recipe := range recipes {
-		// Only newly generated recipes follow plan order. Saved recipes may
-		// come from another list or be reordered during finalization.
-		var category ai.MealCategory
-		if plan := input.list.Plan; plan != nil && recipe.OriginHash == input.hash && i < len(plan.Plans) {
-			category = plan.Plans[i].Category
-		}
-		if err := appendRecipe(recipe, true, category); err != nil {
+	for _, recipe := range recipes {
+		if err := appendRecipe(recipe, true); err != nil {
 			return nil, err
 		}
 	}
@@ -219,7 +212,6 @@ func shoppingListMetaDescription(recipes []ai.Recipe, date string) string {
 
 // shoppingRecipeInput is the card state supplied by the controller or list builder.
 type shoppingRecipeInput struct {
-	Category           ai.MealCategory
 	ShoppingListHash   string
 	ServerSignedIn     bool
 	Saved              bool
@@ -240,7 +232,7 @@ func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppin
 		ShoppingListHash:   state.ShoppingListHash,
 		ServerSignedIn:     state.ServerSignedIn,
 		DisplayIngredients: ingredientsForDisplay(recipe.Ingredients, state.WineRecommendation),
-		PropertyDisplay:    newRecipePropertyDisplay(recipe),
+		Badges:             recipeBadges(recipe),
 		InstructionsHTML:   instructionsHTML,
 		Saved:              state.Saved,
 		Dismissed:          state.Dismissed,
@@ -248,6 +240,5 @@ func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppin
 		WineRecommendation: state.WineRecommendation,
 		Ready:              state.Ready,
 	}
-	data.PropertyDisplay.Category = state.Category
 	return data, nil
 }
