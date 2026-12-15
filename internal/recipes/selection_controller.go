@@ -9,7 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +17,6 @@ import (
 	"careme/internal/auth"
 	"careme/internal/cache"
 	"careme/internal/httpx"
-	"careme/internal/recipes/status"
 	"careme/internal/routing"
 	"careme/internal/templates"
 	utypes "careme/internal/users/types"
@@ -62,25 +61,24 @@ func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "unable to load account", "operation", "save recipe")
 		return
 	}
-	var progress status.Status
+	var planHash string
 	if !isSingleRecipeAction(r) {
-		progress, err = s.generationStatuses.Load(ctx, shoppingListHash)
+		progress, err := s.generationStatuses.Load(ctx, shoppingListHash)
 		if err != nil && !errors.Is(err, cache.ErrNotFound) {
 			httpx.InternalError(ctx, w, err, "failed to check recipe readiness")
 			return
 		}
-		for _, slot := range progress.Slots {
-			if !slot.Reviewed && slot.RecipeHash == recipeHash {
+		for index, slot := range progress.Slots {
+			if slot.RecipeHash == recipeHash {
+				planHash = recipePlanHash(shoppingListHash, index)
+			}
+			if !slot.Reviewed && (slot.RecipeHash == recipeHash || recipePlanHash(shoppingListHash, index) == recipeHash) {
 				http.Error(w, "Wait for the recipe to finish before adding it.", http.StatusConflict)
 				return
 			}
 		}
 	}
-	if strings.HasPrefix(recipeHash, "pending-") {
-		http.Error(w, "Wait for the recipe to finish before adding it.", http.StatusConflict)
-		return
-	}
-	recipe, err := s.saveRecipeForUser(ctx, currentUser, shoppingListHash, recipeHash, progress)
+	recipe, err := s.saveRecipeForUser(ctx, currentUser, shoppingListHash, recipeHash, planHash)
 	if err != nil {
 		if errors.Is(err, cache.ErrNotFound) {
 			http.Error(w, "recipe not found", http.StatusNotFound)
@@ -95,7 +93,7 @@ func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *server) saveRecipeForUser(ctx context.Context, currentUser *utypes.User, shoppingListHash, recipeHash string, progress status.Status) (*ai.Recipe, error) {
+func (s *server) saveRecipeForUser(ctx context.Context, currentUser *utypes.User, shoppingListHash, recipeHash, planHash string) (*ai.Recipe, error) {
 	recipe, err := s.SingleFromCache(ctx, recipeHash)
 	if err != nil {
 		return nil, fmt.Errorf("load recipe: %w", err)
@@ -104,22 +102,23 @@ func (s *server) saveRecipeForUser(ctx context.Context, currentUser *utypes.User
 	if err != nil {
 		return nil, fmt.Errorf("load recipe selection: %w", err)
 	}
-	if selection.hasPlanDismissal() {
-		// The completed list keeps plan order even after progress expires.
+	selection.markSaved(recipeHash)
+	if len(selection.DismissedHashes) > 0 && planHash == "" {
+		// Progress may have expired before Restore.
 		list, err := s.FromCache(ctx, shoppingListHash)
-		if errors.Is(err, cache.ErrNotFound) {
-			for index, slot := range progress.Slots {
-				if slot.Reviewed {
-					selection.resolvePlanHash(shoppingListHash, index, slot.RecipeHash)
+		if err != nil && !errors.Is(err, cache.ErrNotFound) {
+			return nil, fmt.Errorf("load shopping list: %w", err)
+		}
+		if list != nil {
+			for index, r := range list.Recipes {
+				if r.ComputeHash() == recipeHash {
+					planHash = recipePlanHash(shoppingListHash, index)
+					break
 				}
 			}
-		} else if err != nil {
-			return nil, fmt.Errorf("load shopping list: %w", err)
-		} else {
-			selection.resolvePlanHashes(shoppingListHash, list.Recipes)
 		}
 	}
-	selection.markSaved(recipeHash)
+	selection.DismissedHashes = slices.DeleteFunc(selection.DismissedHashes, func(hash string) bool { return hash == planHash })
 	if err := s.saveRecipeSelection(ctx, currentUser.ID, shoppingListHash, selection); err != nil {
 		return nil, fmt.Errorf("save recipe selection: %w", err)
 	}
@@ -172,34 +171,36 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to dismiss recipe", "step", "load selection", "selection_hash", selectionHash)
 		return
 	}
-	indexText, pending := strings.CutPrefix(recipeHash, "pending-")
-	if pending {
-		index, err := strconv.Atoi(indexText)
-		if err != nil || index < 0 || isSingleRecipeAction(r) {
-			http.Error(w, "invalid meal index", http.StatusBadRequest)
-			return
-		}
-		_, plan, err := s.shoppingListAndMenuPlan(ctx, selectionHash)
-		if errors.Is(err, cache.ErrNotFound) || (err == nil && index >= len(plan.Plans)) {
-			http.Error(w, "meal not found", http.StatusNotFound)
-			return
-		}
+	var pending bool
+	if !isSingleRecipeAction(r) {
+		plan, allowed, err := s.dismissibleMenu(ctx, selectionHash)
 		if err != nil {
-			httpx.InternalError(ctx, w, err, "failed to load menu plan")
+			httpx.InternalError(ctx, w, err, "failed to check menu plan")
 			return
 		}
-		recipeHash = recipePlanHash(selectionHash, index)
-	} else {
-		if !isSingleRecipeAction(r) {
-			allowed, err := s.canDismissMenuMeal(ctx, selectionHash)
-			if err != nil {
-				httpx.InternalError(ctx, w, err, "failed to check menu plan")
+		if !allowed {
+			http.Error(w, "Wait for the menu plan before dismissing a meal.", http.StatusConflict)
+			return
+		}
+		if plan != nil {
+			for index := range plan.Plans {
+				if recipePlanHash(selectionHash, index) == recipeHash {
+					pending = true
+					break
+				}
+			}
+		}
+	}
+	var recipe *ai.Recipe
+	if !pending {
+		recipe, err = s.SingleFromCache(ctx, recipeHash)
+		if err != nil {
+			if errors.Is(err, cache.ErrNotFound) {
+				http.Error(w, "recipe not found", http.StatusNotFound)
 				return
 			}
-			if !allowed {
-				http.Error(w, "Wait for the menu plan before dismissing a meal.", http.StatusConflict)
-				return
-			}
+			httpx.InternalError(ctx, w, err, "failed to dismiss recipe", "step", "load recipe", "hash", recipeHash)
+			return
 		}
 	}
 	selection.markDismissed(recipeHash)
@@ -213,15 +214,6 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	recipe, recipeErr := s.SingleFromCache(ctx, recipeHash)
-	if recipeErr != nil {
-		if errors.Is(recipeErr, cache.ErrNotFound) {
-			http.Error(w, "recipe not found", http.StatusNotFound)
-			return
-		}
-		httpx.InternalError(ctx, w, recipeErr, "failed to dismiss recipe", "step", "load recipe", "hash", recipeHash)
-		return
-	}
 	if err := s.storage.SetRecipeSaved(currentUser, userRecipe(*recipe), false /* saved */); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to dismiss recipe", "step", "record dismissal")
 		return
@@ -232,13 +224,14 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *server) canDismissMenuMeal(ctx context.Context, hash string) (bool, error) {
-	_, _, err := s.shoppingListAndMenuPlan(ctx, hash)
+func (s *server) dismissibleMenu(ctx context.Context, hash string) (*ai.MenuPlan, bool, error) {
+	_, plan, err := s.shoppingListAndMenuPlan(ctx, hash)
 	if errors.Is(err, cache.ErrNotFound) {
 		// Built shopping lists keep their existing Hide and Restore actions.
-		return s.Cache.Exists(ctx, shoppingQuantityCachePrefix+hash)
+		built, err := s.Cache.Exists(ctx, shoppingQuantityCachePrefix+hash)
+		return nil, built, err
 	}
-	return err == nil, err
+	return plan, err == nil, err
 }
 
 func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.ResponseWriter, r *http.Request, currentUser *utypes.User, recipeHash string, recipe ai.Recipe, shoppingListHash string, saved bool) error {
@@ -253,7 +246,7 @@ func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.Respon
 	var canDismiss bool
 	if saved {
 		var err error
-		canDismiss, err = s.canDismissMenuMeal(ctx, shoppingListHash)
+		_, canDismiss, err = s.dismissibleMenu(ctx, shoppingListHash)
 		if err != nil {
 			return err
 		}

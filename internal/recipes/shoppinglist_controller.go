@@ -240,13 +240,17 @@ func paramsForAction(ctx context.Context, hash, userID, instructions string, io 
 	params.PriorSavedHashes = lo.Map(baseParams.Saved, func(r ai.Recipe, _ int) string { return r.ComputeHash() })
 	originalSelection := selectionFromSaved(baseParams.Saved)
 	selection = originalSelection.override(selection)
-	selection.resolvePlanHashes(hash, recipes)
 	all := append(params.Saved, params.Dismissed...)
 	all = append(all, recipes...)
 	localRecipes := lo.SliceToMap(all,
 		func(r ai.Recipe) (string, *ai.Recipe) {
 			return r.ComputeHash(), &r
 		})
+
+	// Generated recipes keep menu order. An early Hide keeps its plan hash.
+	for index := range recipes {
+		localRecipes[recipePlanHash(hash, index)] = &recipes[index]
+	}
 
 	params.Saved = make([]ai.Recipe, 0, len(selection.SavedHashes))
 	for _, hash := range selection.SavedHashes {

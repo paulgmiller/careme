@@ -22,7 +22,7 @@ const recipeSelectionCachePrefix = "recipe_selection/"
 // A plan slot has a stable identity before its reviewed recipe has a hash.
 func recipePlanHash(generation string, index int) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%d", generation, index)))
-	return "plan-" + base64.RawURLEncoding.EncodeToString(sum[:])
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 type recipeSelection struct {
@@ -105,30 +105,6 @@ func (selection recipeSelection) override(new recipeSelection) recipeSelection {
 		selection.markDismissed(hash)
 	}
 	return selection
-}
-
-func (s recipeSelection) hasPlanDismissal() bool {
-	return slices.ContainsFunc(s.DismissedHashes, func(hash string) bool { return strings.HasPrefix(hash, "plan-") })
-}
-
-func (s *recipeSelection) resolvePlanHashes(generation string, recipes []ai.Recipe) {
-	for index, recipe := range recipes {
-		s.resolvePlanHash(generation, index, recipe.ComputeHash())
-	}
-}
-
-// Replace a pending dismissal once the corresponding recipe hash is known.
-func (s *recipeSelection) resolvePlanHash(generation string, index int, hash string) {
-	if len(s.DismissedHashes) == 0 {
-		return
-	}
-	planHash := recipePlanHash(generation, index)
-	if s.isDismissed(planHash) {
-		s.DismissedHashes = slices.DeleteFunc(s.DismissedHashes, func(v string) bool { return v == planHash })
-		if !s.isSaved(hash) {
-			s.markDismissed(hash)
-		}
-	}
 }
 
 func (selection recipeSelection) isSaved(hash string) bool {

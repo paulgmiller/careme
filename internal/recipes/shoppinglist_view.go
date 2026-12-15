@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/url"
-	"strconv"
 	"strings"
 
 	ordertypes "careme/internal/orders/types"
@@ -161,13 +160,13 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 	progress, recipes := input.progress, input.list.Recipes
 	views := make([]shoppingRecipeView, 0, len(progress.Slots)+len(recipes))
 	canHide := input.list.Plan != nil || input.purchases != nil
-	appendRecipe := func(recipe ai.Recipe, hash string, ready bool) error {
+	appendRecipe := func(recipe ai.Recipe, hash, planHash string, ready bool) error {
 		view, err := newShoppingRecipeView(recipe, shoppingRecipeInput{
 			ShoppingListHash:   input.hash,
 			ServerSignedIn:     input.currentUser != nil,
 			CanDismiss:         canHide,
 			Saved:              input.selection.isSaved(hash),
-			Dismissed:          input.selection.isDismissed(hash),
+			Dismissed:          input.selection.isDismissed(hash) || input.selection.isDismissed(planHash),
 			HasImage:           input.recipeImages[hash],
 			WineRecommendation: input.wineRecommendations[hash],
 			Ready:              ready,
@@ -180,11 +179,11 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 		return nil
 	}
 	for index, slot := range progress.Slots {
+		planHash := recipePlanHash(input.hash, index)
 		hash := slot.RecipeHash
 		if !slot.Reviewed {
-			hash = "pending-" + strconv.Itoa(index)
+			hash = planHash
 		}
-		input.selection.resolvePlanHash(input.hash, index, hash)
 		if slot.RecipeHash == "" {
 			views = append(views, shoppingRecipeView{
 				Recipe: ai.Recipe{
@@ -200,16 +199,16 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 			})
 			continue
 		}
-		if err := appendRecipe(progress.Finished[slot.RecipeHash], hash, slot.Reviewed); err != nil {
+		if err := appendRecipe(progress.Finished[slot.RecipeHash], hash, planHash, slot.Reviewed); err != nil {
 			return nil, err
 		}
 	}
 	for index, recipe := range recipes {
-		hash := recipe.ComputeHash()
+		var planHash string
 		if !progress.Generating {
-			input.selection.resolvePlanHash(input.hash, index, hash)
+			planHash = recipePlanHash(input.hash, index)
 		}
-		if err := appendRecipe(recipe, hash, true); err != nil {
+		if err := appendRecipe(recipe, recipe.ComputeHash(), planHash, true); err != nil {
 			return nil, err
 		}
 	}
