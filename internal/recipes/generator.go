@@ -35,6 +35,7 @@ type staplesService interface {
 }
 
 type recipeSaver interface {
+	saveMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error)
 	SaveRecipe(ctx context.Context, recipes ai.Recipe) error
 }
 
@@ -131,6 +132,10 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		if err != nil {
 			return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
 		}
+		plan, err = g.saver.saveMenuPlan(ctx, hash, plan)
+		if err != nil {
+			return nil, fmt.Errorf("save replacement menu plan: %w", err)
+		}
 		g.writeStatus(ctx, hash, plan.String())
 		if err := g.statusWriter.Plan(ctx, hash, plan.Plans); err != nil {
 			return nil, fmt.Errorf("publish replacement plan: %w", err)
@@ -220,11 +225,13 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	if err != nil {
 		return nil, fmt.Errorf("failed to plan recipe variety: %w", err)
 	}
+	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, menuPlan)
+	if err != nil {
+		return nil, fmt.Errorf("save menu plan: %w", err)
+	}
 	menuResponse := menuPlan.ResponseRef()
 
 	g.writeStatus(ctx, hash, menuPlan.String())
-	// TODO: Cache initial and replacement menu plans separately before recipe generation
-	// so pending cards can read the plan without copying it into generation status.
 	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
 		return nil, fmt.Errorf("publish meal plan: %w", err)
 	}

@@ -16,6 +16,7 @@ import (
 
 const (
 	recipeCachePrefix       = "recipe/"
+	menuPlanCachePrefix     = "menuplan/"
 	ShoppingListCachePrefix = "shoppinglist/"
 	ingredientsCachePrefix  = "ingredients/"
 	paramsCachePrefix       = "params/"
@@ -31,6 +32,35 @@ func IO(c cache.Cache) recipeio {
 		Cache:      c,
 		FeedbackIO: feedback.NewIO(c),
 	}
+}
+
+// Workers for the same generation hash must use the same plan and slot order.
+func (rio recipeio) saveMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error) {
+	body, err := json.Marshal(plan)
+	if err != nil {
+		return nil, err
+	}
+	err = rio.Cache.Put(ctx, menuPlanCachePrefix+hash, string(body), cache.IfNoneMatch())
+	if errors.Is(err, cache.ErrAlreadyExists) {
+		return rio.menuPlanFromCache(ctx, hash)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+func (rio recipeio) menuPlanFromCache(ctx context.Context, hash string) (*ai.MenuPlan, error) {
+	reader, err := rio.Cache.Get(ctx, menuPlanCachePrefix+hash)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = reader.Close() }()
+	var menu ai.MenuPlan
+	if err := json.NewDecoder(reader).Decode(&menu); err != nil {
+		return nil, fmt.Errorf("decode menu plan for %s: %w", hash, err)
+	}
+	return &menu, nil
 }
 
 func (rio recipeio) SingleFromCache(ctx context.Context, hash string) (*ai.Recipe, error) {
