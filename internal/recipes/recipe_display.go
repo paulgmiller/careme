@@ -76,6 +76,7 @@ func newRecipePropertyDisplay(recipe ai.Recipe) recipePropertyDisplay {
 	}
 
 	return recipePropertyDisplay{
+		Category:       recipe.PlanCategory,
 		Time:           timeDisplay,
 		Servings:       servingsDisplay,
 		Cost:           costDisplay,

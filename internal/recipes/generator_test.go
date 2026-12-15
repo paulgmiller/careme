@@ -832,6 +832,8 @@ func TestGenerateRecipes_UsesMenuPlanRecipeInstructionsInsteadOfSendingUserDirec
 	got, err := g.GenerateRecipes(t.Context(), params)
 	require.NoError(t, err)
 	require.Len(t, got.Recipes, 2)
+	assert.Equal(t, ai.MealCategoryDifferent, got.Recipes[0].PlanCategory)
+	assert.Equal(t, ai.MealCategoryHealthy, got.Recipes[1].PlanCategory)
 	require.Len(t, aiStub.generateInstructions, 2)
 
 	for _, instructions := range aiStub.generateInstructions {
@@ -1261,9 +1263,8 @@ func TestGenerateRecipes_RegenerateRetriesLowScoringRecipesOnce(t *testing.T) {
 	params.PreviousMenuPlanResponseID = "resp-menu-original"
 
 	aiStub := &sequenceAIClient{
-		generateResponses: []*ai.ShoppingList{{
-			Recipes: []ai.Recipe{initial},
-		}},
+		plannedRecipes:      []ai.Recipe{initial},
+		menuPlanResponses:   []*ai.MenuPlan{{Plans: []ai.RecipePlan{{AnchorIngredient: initial.Title, Category: ai.MealCategoryFancy}}, ResponseID: "resp-menu-plan"}},
 		regenerateResponses: []*ai.Recipe{&retried},
 	}
 	critiquer := &captureCritiqueService{
@@ -1309,6 +1310,7 @@ func TestGenerateRecipes_RegenerateRetriesLowScoringRecipesOnce(t *testing.T) {
 	if got.Recipes[0].Title != "Ready Dinner" || got.Recipes[1].Title != "Already Saved" {
 		t.Fatalf("unexpected recipe order after critique retry: %+v", got.Recipes)
 	}
+	assert.Equal(t, ai.MealCategoryFancy, got.Recipes[0].PlanCategory)
 	if got.Recipes[0].ParentHash != initial.ComputeHash() {
 		t.Fatalf("expected retried recipe to point to the first-pass recipe, got %+v", got.Recipes[0])
 	}

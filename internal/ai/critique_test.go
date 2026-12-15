@@ -37,6 +37,7 @@ func TestBuildRecipeCritiquePrompt(t *testing.T) {
 		},
 		DrinkPairing: "Pinot Noir",
 		OriginHash:   "internal-metadata",
+		PlanCategory: MealCategoryLocal,
 	}
 
 	prompt, err := buildRecipeCritiquePrompt(recipe)
@@ -61,6 +62,7 @@ func TestBuildRecipeCritiquePrompt(t *testing.T) {
 	}
 	for _, unwanted := range []string{
 		`"origin_hash"`,
+		`"plan_category"`,
 		`"previously_saved"`,
 	} {
 		assert.NotContains(t, prompt, unwanted)

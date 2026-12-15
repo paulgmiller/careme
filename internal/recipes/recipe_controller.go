@@ -572,6 +572,7 @@ func (s *server) kickSingleRecipeRegeneration(ctx context.Context, id string, cu
 			return
 		}
 		replacement.OriginHash = recipe.OriginHash
+		replacement.PlanCategory = recipe.PlanCategory
 		oldHash := recipe.ComputeHash()
 		replacement.ParentHash = oldHash
 		if err := s.SaveRecipe(ctx, *replacement); err != nil {

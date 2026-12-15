@@ -217,7 +217,7 @@ hx-sync="this:drop"
 {{define "shopping_recipe_actions"}}
 {{if .Ready}}
 <div class="shopping-recipe-actions flex flex-wrap items-center gap-3"
-     hx-vals='{"h":"{{.ShoppingListHash}}"{{if .PropertyDisplay.CategoryEmoji}},"category":"{{.PropertyDisplay.Category}}"{{end}}}'>
+     hx-vals='{"h":"{{.ShoppingListHash}}"}'>
   {{if .Dismissed}}
   {{if .ServerSignedIn}}
   <button type="button"
