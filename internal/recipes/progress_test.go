@@ -198,7 +198,7 @@ func TestHideBeforeReview(t *testing.T) {
 		return rr.Code
 	}
 	require.Equal(t, http.StatusNotFound, post(s.handleDismissRecipe, recipePlanHash(hash, 2)))
-	require.Equal(t, http.StatusConflict, post(s.handleSaveRecipe, recipePlanHash(hash, 0)))
+	require.Equal(t, http.StatusNotFound, post(s.handleSaveRecipe, recipePlanHash(hash, 0)))
 	require.Equal(t, http.StatusNoContent, post(s.handleDismissRecipe, recipePlanHash(hash, 0)))
 	selection, err := s.loadRecipeSelection(ctx, "mock-clerk-user-id", hash)
 	require.NoError(t, err)
@@ -209,7 +209,7 @@ func TestHideBeforeReview(t *testing.T) {
 	draft := ai.Recipe{Title: "Draft soup", OriginHash: hash}
 	require.NoError(t, s.saveRecipe(ctx, draft))
 	require.NoError(t, statuses.RecipeDraft(ctx, hash, 0, draft.ComputeHash()))
-	require.Equal(t, http.StatusConflict, post(s.handleSaveRecipe, draft.ComputeHash()))
+	assert.NotContains(t, poll(), "/recipe/"+draft.ComputeHash()+"/save")
 	assert.Contains(t, poll(), "Draft soup (hidden)")
 	final := ai.Recipe{Title: "Final soup", OriginHash: hash}
 	require.NoError(t, s.saveRecipe(ctx, final))
