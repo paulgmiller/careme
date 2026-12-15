@@ -172,9 +172,9 @@ hx-sync="this:drop"
       {{end}}
     </header>
 
-    {{if or $hasDetails .PropertyDisplay.CategoryEmoji}}
+    {{if .Badges}}
     <div class="space-y-3 text-sm text-ink-600 sm:col-start-1">
-      {{template "recipe_properties" .PropertyDisplay}}
+      {{template "recipe_properties" .Badges}}
       {{if $hasDetails}}
       {{if .Health}}
       <p><span class="font-semibold text-brand-700">Health:</span> {{.Health}}</p>
@@ -249,7 +249,7 @@ hx-sync="this:drop"
 {{end}}
 {{if .Ready}}
 <div class="shopping-recipe-actions flex flex-wrap items-center gap-3"
-     hx-vals='{"h":"{{.ShoppingListHash}}"{{if .ReplaceIndex}},"slot":"{{.ReplaceIndex}}"{{end}}{{if .PropertyDisplay.CategoryEmoji}},"category":"{{.PropertyDisplay.Category}}"{{end}}}'>
+     hx-vals='{"h":"{{.ShoppingListHash}}"{{if .ReplaceIndex}},"slot":"{{.ReplaceIndex}}"{{end}}}'>
   {{if .Dismissed}}
   {{if .ServerSignedIn}}
   <button type="button"

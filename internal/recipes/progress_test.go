@@ -66,7 +66,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.NotContains(t, body, `hx-post="/recipe/`)
 	assert.NotContains(t, body, `href="/recipe/`)
 
-	ready := ai.Recipe{Title: "Thai tofu", Properties: ai.RecipeProperties{TotalMinutes: 35}, Ingredients: []ai.Ingredient{{Name: "Tofu"}}, Instructions: []string{"Cook."}, OriginHash: hash}
+	ready := ai.Recipe{Title: "Thai tofu", PlanCategory: plans[1].Category, Properties: ai.RecipeProperties{TotalMinutes: 35}, Ingredients: []ai.Ingredient{{Name: "Tofu"}}, Instructions: []string{"Cook."}, OriginHash: hash}
 	draft := ai.Recipe{Title: "Draft beans", OriginHash: hash}
 	require.NoError(t, s.SaveRecipe(t.Context(), ready))
 	require.NoError(t, s.SaveRecipe(t.Context(), draft))
@@ -96,7 +96,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.NotContains(t, body, `/recipes/`+hash+`/finalize`)
 
 	save := func(recipeHash string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/save", strings.NewReader(url.Values{"h": {hash}, "slot": {"1"}, "category": {"local"}}.Encode()))
+		req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/save", strings.NewReader(url.Values{"h": {hash}, "slot": {"1"}}.Encode()))
 		req.SetPathValue("hash", recipeHash)
 		req.Header.Set("HX-Request", "true")
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -110,7 +110,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.Contains(t, accepted.Body.String(), `/recipes/`+hash+`/finalize`)
 	assert.Contains(t, accepted.Body.String(), `data-replace-url="/recipes/`+hash+`/slots/1/replace"`)
 	assert.Contains(t, poll(true), "Recipe added")
-	dismiss := httptest.NewRequest(http.MethodPost, "/recipe/"+ready.ComputeHash()+"/dismiss", strings.NewReader(url.Values{"h": {hash}, "slot": {"1"}, "category": {"local"}}.Encode()))
+	dismiss := httptest.NewRequest(http.MethodPost, "/recipe/"+ready.ComputeHash()+"/dismiss", strings.NewReader(url.Values{"h": {hash}, "slot": {"1"}}.Encode()))
 	dismiss.SetPathValue("hash", ready.ComputeHash())
 	dismiss.Header.Set("HX-Request", "true")
 	dismiss.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -167,7 +167,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 		body = poll(fragment)
 		assert.Contains(t, body, "Recipe added")
 		assert.Contains(t, body, "📍")
-		assert.Contains(t, body, `"category":"local"`)
+		assert.NotContains(t, body, `"category":`)
 	}
 	s.Wait()
 }
@@ -175,7 +175,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	saved := ai.Recipe{Title: "Already added", Instructions: []string{"Cook."}}
+	saved := ai.Recipe{Title: "Already added", CookTime: "25 min", Instructions: []string{"Cook."}}
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
 	p.Saved = []ai.Recipe{saved}
 	require.NoError(t, s.SaveParams(t.Context(), p))
@@ -185,6 +185,8 @@ func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
 	s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil))
 	require.Equal(t, http.StatusOK, rr.Code)
 	assert.Contains(t, rr.Body.String(), saved.Title)
+	assert.Contains(t, rr.Body.String(), "25 min")
+	assert.NotContains(t, rr.Body.String(), "Meal category")
 	assert.Contains(t, rr.Body.String(), `href="/recipe/`+saved.ComputeHash()+`"`)
 	assert.Contains(t, rr.Body.String(), `/recipe/`+saved.ComputeHash()+`/dismiss`)
 	assert.Contains(t, rr.Body.String(), "Recipe added")
@@ -295,22 +297,23 @@ func TestShoppingProgressCategories(t *testing.T) {
 	require.Len(t, cards, 5)
 	for i, emoji := range []string{"🥗", "🎩", "📍", "🧭"} {
 		assert.Contains(t, cards[i], emoji)
-		assert.Contains(t, cards[i], string(progress.Slots[i].Plan.Category))
+		assert.Contains(t, strings.ToLower(cards[i]), string(progress.Slots[i].Plan.Category))
 	}
 	assert.NotContains(t, cards[4], "Meal category")
+	assert.NotContains(t, cards[4], `aria-label="Recipe details"`)
 	assert.NotContains(t, rr.Body.String(), "Total time")
 }
 
-func TestFinalizedRecipesDoNotInheritUnrelatedCategories(t *testing.T) {
+func TestFinalizedRecipesKeepTheirOwnCategories(t *testing.T) {
 	t.Parallel()
 	list := ai.ShoppingList{
-		Recipes: []ai.Recipe{{Title: "Saved stew", OriginHash: "original", Instructions: []string{"Simmer."}}},
+		Recipes: []ai.Recipe{{Title: "Saved stew", OriginHash: "original", PlanCategory: ai.MealCategoryHealthy, Instructions: []string{"Simmer."}}},
 		Plan:    &ai.MenuPlan{Plans: []ai.RecipePlan{{Category: ai.MealCategoryLocal}}},
 	}
 	views, err := shoppingRecipeViews(shoppingListViewInput{list: list, hash: "finalized"})
 	require.NoError(t, err)
 	require.Len(t, views, 1)
-	assert.Empty(t, views[0].PropertyDisplay.Category)
+	assert.Contains(t, views[0].Badges, recipeBadge{"Meal category", "🥗", "Healthy"})
 }
 
 func TestForkRetainsCategoryAndReplacementSlot(t *testing.T) {
@@ -318,13 +321,13 @@ func TestForkRetainsCategoryAndReplacementSlot(t *testing.T) {
 	views, err := shoppingRecipeViews(shoppingListViewInput{
 		hash: "fork", params: &generatorParams{Fork: &mealFork{ParentHash: "parent"}},
 		list: ai.ShoppingList{
-			Recipes: []ai.Recipe{{Title: "Retained stew", OriginHash: "parent"}},
+			Recipes: []ai.Recipe{{Title: "Retained stew", OriginHash: "parent", PlanCategory: ai.MealCategoryLocal}},
 			Plan:    &ai.MenuPlan{Plans: []ai.RecipePlan{{Category: ai.MealCategoryLocal}}},
 		},
 	})
 	require.NoError(t, err)
 	require.Len(t, views, 1)
-	assert.Equal(t, ai.MealCategoryLocal, views[0].PropertyDisplay.Category)
+	assert.Contains(t, views[0].Badges, recipeBadge{"Meal category", "📍", "Local"})
 	require.NotNil(t, views[0].ReplaceIndex)
 	assert.Zero(t, *views[0].ReplaceIndex)
 	assert.Equal(t, "fork", views[0].ShoppingListHash)

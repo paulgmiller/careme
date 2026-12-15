@@ -179,7 +179,6 @@ func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.Respon
 	}
 	if err := writeShoppingRecipeCard(&response, recipe, shoppingRecipeInput{
 		ReplaceIndex:       replaceIndex,
-		Category:           ai.MealCategory(r.FormValue("category")),
 		Saved:              saved,
 		Dismissed:          !saved,
 		ShoppingListHash:   shoppingListHash,

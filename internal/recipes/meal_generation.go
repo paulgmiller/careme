@@ -60,6 +60,7 @@ func (g *generatorService) resolveMeal(ctx context.Context, p *generatorParams, 
 	}
 	hash := p.Hash()
 	recipe.OriginHash = hash
+	recipe.PlanCategory = plan.Category
 	enrichIngredientsMetadata(recipe.Ingredients, ingredients)
 	if err := g.saver.SaveRecipe(ctx, *recipe); err != nil {
 		return nil, err

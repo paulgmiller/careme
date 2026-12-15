@@ -194,6 +194,8 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	}
 
 	g.writeStatus(ctx, hash, menuPlan.String())
+	// TODO: Cache initial and replacement menu plans separately before recipe generation
+	// so pending cards can read the plan without copying it into generation status.
 	if err := g.statusWriter.Plan(ctx, hash, *menuPlan); err != nil {
 		return nil, fmt.Errorf("publish meal plan: %w", err)
 	}
@@ -312,6 +314,7 @@ func (g *generatorService) critiqueAndMaybeRetryRecipe(ctx context.Context, hash
 	}
 	enrichIngredientsMetadata(retry.Ingredients, ingMap)
 	retry.OriginHash = hash
+	retry.PlanCategory = recipe.PlanCategory
 	retry.ParentHash = recipe.ComputeHash()
 	if err := g.saver.SaveRecipe(ctx, *retry); err != nil {
 		return nil, err

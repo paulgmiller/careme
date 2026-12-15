@@ -449,8 +449,10 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 
 	plan := &ai.MenuPlan{ResponseID: uuid.NewString()}
 	categories := []ai.MealCategory{ai.MealCategoryHealthy, ai.MealCategoryFancy, ai.MealCategoryLocal, ai.MealCategoryDifferent}
-	for _, recipe := range selectedRecipes[:len(selectedRecipes)-len(p.Saved)] {
-		plan.Plans = append(plan.Plans, ai.RecipePlan{Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
+	for i := range selectedRecipes[:len(selectedRecipes)-len(p.Saved)] {
+		recipe := &selectedRecipes[i]
+		recipe.PlanCategory = categories[i%len(categories)]
+		plan.Plans = append(plan.Plans, ai.RecipePlan{Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: recipe.PlanCategory})
 	}
 	if err := m.statuses.Plan(ctx, originHash, *plan); err != nil {
 		return nil, err
