@@ -12,25 +12,46 @@ type cookingMethodDisplay struct {
 	Emoji string
 }
 
-var categoryEmoji = map[ai.MealCategory]string{
-	ai.MealCategoryHealthy:   "🥗",
-	ai.MealCategoryFancy:     "🎩",
-	ai.MealCategoryLocal:     "📍",
-	ai.MealCategoryDifferent: "🧭",
+type recipeBadge struct {
+	Label string
+	Emoji string
+	Value string
+}
+
+var mealBadges = map[ai.MealCategory]recipeBadge{
+	ai.MealCategoryHealthy:   {"Meal category", "🥗", "Healthy"},
+	ai.MealCategoryFancy:     {"Meal category", "🎩", "Fancy"},
+	ai.MealCategoryLocal:     {"Meal category", "📍", "Local"},
+	ai.MealCategoryDifferent: {"Meal category", "🧭", "Different"},
+}
+
+func categoryBadges(category ai.MealCategory) []recipeBadge {
+	if badge, ok := mealBadges[category]; ok {
+		return []recipeBadge{badge}
+	}
+	return nil
+}
+
+func recipeBadges(recipe ai.Recipe) []recipeBadge {
+	d := newRecipePropertyDisplay(recipe)
+	badges := []recipeBadge{
+		{"Total time", "⏱️", d.Time},
+		{"Servings", "👥", d.Servings},
+		{"Estimated total cost", "💵", d.Cost},
+		{"Calories per serving", "❤️", d.Calories},
+	}
+	for _, method := range d.CookingMethods {
+		badges = append(badges, recipeBadge{"Cooking method", method.Emoji, method.Label})
+	}
+	return append(badges, categoryBadges(recipe.PlanCategory)...)
 }
 
 type recipePropertyDisplay struct {
-	Category       ai.MealCategory
 	Time           string
 	Servings       string
 	Cost           string
 	Calories       string
 	CookingMethods []cookingMethodDisplay
-}
-
-//unexport:ignore called by html/template
-func (d recipePropertyDisplay) CategoryEmoji() string {
-	return categoryEmoji[d.Category]
 }
 
 // newRecipePropertyDisplay also supports recipes cached before structured properties
@@ -76,7 +97,6 @@ func newRecipePropertyDisplay(recipe ai.Recipe) recipePropertyDisplay {
 	}
 
 	return recipePropertyDisplay{
-		Category:       recipe.PlanCategory,
 		Time:           timeDisplay,
 		Servings:       servingsDisplay,
 		Cost:           costDisplay,

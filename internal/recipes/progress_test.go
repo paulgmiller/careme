@@ -170,7 +170,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	saved := ai.Recipe{Title: "Already added", Instructions: []string{"Cook."}}
+	saved := ai.Recipe{Title: "Already added", CookTime: "25 min", Instructions: []string{"Cook."}}
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
 	p.Saved = []ai.Recipe{saved}
 	require.NoError(t, s.SaveParams(t.Context(), p))
@@ -180,6 +180,8 @@ func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
 	s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil))
 	require.Equal(t, http.StatusOK, rr.Code)
 	assert.Contains(t, rr.Body.String(), saved.Title)
+	assert.Contains(t, rr.Body.String(), "25 min")
+	assert.NotContains(t, rr.Body.String(), "Meal category")
 	assert.Contains(t, rr.Body.String(), `href="/recipe/`+saved.ComputeHash()+`"`)
 	assert.Contains(t, rr.Body.String(), `/recipe/`+saved.ComputeHash()+`/dismiss`)
 	assert.Contains(t, rr.Body.String(), "Recipe added")
@@ -290,9 +292,10 @@ func TestShoppingProgressCategories(t *testing.T) {
 	require.Len(t, cards, 5)
 	for i, emoji := range []string{"🥗", "🎩", "📍", "🧭"} {
 		assert.Contains(t, cards[i], emoji)
-		assert.Contains(t, cards[i], string(progress.Slots[i].Plan.Category))
+		assert.Contains(t, strings.ToLower(cards[i]), string(progress.Slots[i].Plan.Category))
 	}
 	assert.NotContains(t, cards[4], "Meal category")
+	assert.NotContains(t, cards[4], `aria-label="Recipe details"`)
 	assert.NotContains(t, rr.Body.String(), "Total time")
 }
 
@@ -305,5 +308,5 @@ func TestFinalizedRecipesKeepTheirOwnCategories(t *testing.T) {
 	views, err := shoppingRecipeViews(shoppingListViewInput{list: list, hash: "finalized"})
 	require.NoError(t, err)
 	require.Len(t, views, 1)
-	assert.Equal(t, ai.MealCategoryHealthy, views[0].PropertyDisplay.Category)
+	assert.Contains(t, views[0].Badges, recipeBadge{"Meal category", "🥗", "Healthy"})
 }

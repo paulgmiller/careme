@@ -33,7 +33,7 @@ type shoppingRecipeView struct {
 	ShoppingListHash   string
 	ServerSignedIn     bool
 	DisplayIngredients []ai.Ingredient // merged food and wine
-	PropertyDisplay    recipePropertyDisplay
+	Badges             []recipeBadge
 	InstructionsHTML   []template.HTML
 	Saved              bool
 	Dismissed          bool
@@ -181,8 +181,8 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 					Title:       slot.Plan.Cuisine + "  " + slot.Plan.DishFormat,
 					Description: "using " + slot.Plan.AnchorIngredient + " and " + slot.Plan.SideVegetable,
 				},
-				PropertyDisplay: recipePropertyDisplay{Category: slot.Plan.Category},
-				Hash:            "pending-" + strconv.Itoa(index),
+				Badges: categoryBadges(slot.Plan.Category),
+				Hash:   "pending-" + strconv.Itoa(index),
 			})
 		} else if err := appendRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed); err != nil {
 			return nil, err
@@ -232,7 +232,7 @@ func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppin
 		ShoppingListHash:   state.ShoppingListHash,
 		ServerSignedIn:     state.ServerSignedIn,
 		DisplayIngredients: ingredientsForDisplay(recipe.Ingredients, state.WineRecommendation),
-		PropertyDisplay:    newRecipePropertyDisplay(recipe),
+		Badges:             recipeBadges(recipe),
 		InstructionsHTML:   instructionsHTML,
 		Saved:              state.Saved,
 		Dismissed:          state.Dismissed,
