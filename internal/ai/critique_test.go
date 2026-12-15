@@ -44,6 +44,7 @@ func TestBuildRecipeCritiquePrompt(t *testing.T) {
 	require.NoError(t, err)
 	for _, want := range []string{
 		`"title": "Roast Chicken"`,
+		`"plan_category": "local"`,
 		`"total_minutes": 45`,
 		`"servings": 4`,
 		`"estimated_cost_dollars": 21`,
@@ -62,7 +63,6 @@ func TestBuildRecipeCritiquePrompt(t *testing.T) {
 	}
 	for _, unwanted := range []string{
 		`"origin_hash"`,
-		`"plan_category"`,
 		`"previously_saved"`,
 	} {
 		assert.NotContains(t, prompt, unwanted)
