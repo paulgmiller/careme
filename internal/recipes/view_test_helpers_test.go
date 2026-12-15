@@ -68,6 +68,7 @@ func TestMain(m *testing.M) {
 }
 
 var list = ai.ShoppingList{
+	Plan: &ai.MenuPlan{ResponseID: "test-menu"},
 	Recipes: []ai.Recipe{
 		{
 			Title:       "Test Recipe",

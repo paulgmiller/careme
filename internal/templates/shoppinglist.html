@@ -245,7 +245,7 @@ hx-sync="this:drop"
     ✓ Added
   </span>
   {{end}}
-  {{if .ServerSignedIn}}
+  {{if and .ServerSignedIn .CanDismiss}}
   <button type="button"
           hx-post="/recipe/{{.Hash}}/dismiss"
           hx-target="closest .shopping-recipe-card"
@@ -330,7 +330,7 @@ hx-sync="this:drop"
               </div>
             </div>
           </form>
-          {{else}}
+          {{else if .HasMenuPlan}}
           <form id="regenerateForm"
                 method="POST"
                 action="/recipes/{{.Hash}}/regenerate"

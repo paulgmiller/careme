@@ -32,6 +32,7 @@ type shoppingRecipeView struct {
 	// used anywhere the card needs to refer back to the full list state.
 	ShoppingListHash   string
 	ServerSignedIn     bool
+	CanDismiss         bool
 	DisplayIngredients []ai.Ingredient // merged food and wine
 	Badges             []recipeBadge
 	InstructionsHTML   []template.HTML
@@ -80,6 +81,7 @@ type shoppingListPageView struct {
 	Hash                 string
 	Recipes              []shoppingRecipeView
 	Purchases            []shoppingPurchaseGroup
+	HasMenuPlan          bool
 	HasSavedRecipes      bool
 	Finalized            bool
 	ServerSignedIn       bool
@@ -127,6 +129,7 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 		HelpMessage:          strings.TrimSpace(input.helpMessage),
 		Hash:                 input.hash,
 		Recipes:              recipeViews,
+		HasMenuPlan:          input.list.Plan != nil,
 		HasSavedRecipes:      len(input.selection.SavedHashes) > 0,
 		Finalized:            input.purchases != nil,
 		Purchases:            shoppingPurchaseGroupsForDisplay(input.purchases),
@@ -162,6 +165,7 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 		view, err := newShoppingRecipeView(recipe, shoppingRecipeInput{
 			ShoppingListHash:   input.hash,
 			ServerSignedIn:     input.currentUser != nil,
+			CanDismiss:         input.list.Plan != nil || input.purchases != nil,
 			Saved:              input.selection.isSaved(hash),
 			Dismissed:          input.selection.isDismissed(hash),
 			HasImage:           input.recipeImages[hash],
@@ -214,6 +218,7 @@ func shoppingListMetaDescription(recipes []ai.Recipe, date string) string {
 type shoppingRecipeInput struct {
 	ShoppingListHash   string
 	ServerSignedIn     bool
+	CanDismiss         bool
 	Saved              bool
 	Dismissed          bool
 	HasImage           bool
@@ -231,6 +236,7 @@ func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppin
 		Hash:               recipe.ComputeHash(),
 		ShoppingListHash:   state.ShoppingListHash,
 		ServerSignedIn:     state.ServerSignedIn,
+		CanDismiss:         state.CanDismiss,
 		DisplayIngredients: ingredientsForDisplay(recipe.Ingredients, state.WineRecommendation),
 		Badges:             recipeBadges(recipe),
 		InstructionsHTML:   instructionsHTML,

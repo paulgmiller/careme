@@ -132,6 +132,17 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "unable to load account", "operation", "dismiss recipe")
 		return
 	}
+	if !isSingleRecipeAction(r) {
+		allowed, err := s.canDismissMenuMeal(ctx, selectionHash)
+		if err != nil {
+			httpx.InternalError(ctx, w, err, "failed to check menu plan")
+			return
+		}
+		if !allowed {
+			http.Error(w, "Wait for the menu plan before dismissing a meal.", http.StatusConflict)
+			return
+		}
+	}
 	selection, err := s.loadRecipeSelection(ctx, currentUser.ID, selectionHash)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to dismiss recipe", "step", "load selection", "selection_hash", selectionHash)
@@ -162,6 +173,15 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *server) canDismissMenuMeal(ctx context.Context, hash string) (bool, error) {
+	_, err := s.savedMenuPlan(ctx, hash, nil)
+	if errors.Is(err, cache.ErrNotFound) {
+		// Built shopping lists keep their existing Hide and Restore actions.
+		return s.Cache.Exists(ctx, shoppingQuantityCachePrefix+hash)
+	}
+	return err == nil, err
+}
+
 func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.ResponseWriter, r *http.Request, currentUser *utypes.User, recipeHash string, recipe ai.Recipe, shoppingListHash string, saved bool) error {
 	var response bytes.Buffer
 	if isSingleRecipeAction(r) {
@@ -171,8 +191,19 @@ func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.Respon
 		return sendRecipeSelectionResponse(w, saved, response.Bytes())
 	}
 
+	// A successful dismissal already checked the menu. A saved card may need to hide Dismiss.
+	canDismiss := true
+	if saved {
+		var err error
+		canDismiss, err = s.canDismissMenuMeal(ctx, shoppingListHash)
+		if err != nil {
+			return err
+		}
+	}
+
 	// HTMX replaces the recipe card and updates the shopping list section out of band.
 	if err := writeShoppingRecipeCard(&response, recipe, shoppingRecipeInput{
+		CanDismiss:         canDismiss,
 		Saved:              saved,
 		Dismissed:          !saved,
 		ShoppingListHash:   shoppingListHash,

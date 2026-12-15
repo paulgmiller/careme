@@ -51,6 +51,26 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	instructions := strings.TrimSpace(r.FormValue(queryArgInstructions))
 
+	currentList, err := s.FromCache(ctx, hash)
+	if errors.Is(err, cache.ErrNotFound) {
+		http.Error(w, "Wait for the recipes to finish before trying again.", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		httpx.InternalError(ctx, w, err, "failed to load recipes for regeneration")
+		return
+	}
+	plan, err := s.savedMenuPlan(ctx, hash, currentList)
+	if errors.Is(err, cache.ErrNotFound) {
+		http.Error(w, "A saved menu plan is required to try again.", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		httpx.InternalError(ctx, w, err, "failed to load menu plan")
+		return
+	}
+	currentList.Plan = plan
+
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil {
 		if errors.Is(err, auth.ErrNoSession) {
@@ -73,17 +93,12 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	p, err := paramsForAction(ctx, hash, currentUser.ID, instructions, s.recipeio)
+	p, err := paramsForAction(ctx, hash, currentUser.ID, instructions, s.recipeio, currentList)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
 	}
 	if len(p.Dismissed) == 0 {
-		currentList, err := s.FromCache(ctx, hash)
-		if err != nil {
-			httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "load recipe list for regeneration", "hash", hash)
-			return
-		}
 		p.Dismissed = recipesNotSaved(currentList.Recipes, p.Saved)
 	}
 	AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
@@ -98,6 +113,24 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectToHashWithConversion(w, r, newHash, templates.RecipeGenerationConversion)
+}
+
+// Older completed lists store their menu inside the shopping list.
+func (s *server) savedMenuPlan(ctx context.Context, hash string, completed *ai.ShoppingList) (*ai.MenuPlan, error) {
+	plan, err := s.menuPlanFromCache(ctx, hash)
+	if !errors.Is(err, cache.ErrNotFound) {
+		return plan, err
+	}
+	if completed == nil {
+		completed, err = s.FromCache(ctx, hash)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if completed.Plan == nil {
+		return nil, cache.ErrNotFound
+	}
+	return completed.Plan, nil
 }
 
 func shoppingListArgs(args map[string]string) string {
@@ -139,14 +172,14 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	p, err := paramsForAction(ctx, hash, userid, "", s.recipeio)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
 	currentList, err := s.FromCache(ctx, hash)
 	if err != nil {
-		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "load shopping list for finalize", "hash", hash)
+		http.Error(w, "failed to load recipe list", http.StatusBadRequest)
+		return
+	}
+	p, err := paramsForAction(ctx, hash, userid, "", s.recipeio, currentList)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if len(p.Saved) == 0 {
@@ -185,17 +218,11 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 }
 
 // paramsForAction merges old params saved recipes with current saved/dismissed selection into new params.
-func paramsForAction(ctx context.Context, hash, userID, instructions string, io recipeio) (*generatorParams, error) {
+func paramsForAction(ctx context.Context, hash, userID, instructions string, io recipeio, currentList *ai.ShoppingList) (*generatorParams, error) {
 	baseParams, err := io.ParamsFromCache(ctx, hash)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load recipe parameters")
 	}
-	// good place to fetch meal plan? except we want to kill paramsForAction?
-	currentList, err := io.FromCache(ctx, hash)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load recipe list")
-	}
-
 	selection, err := io.loadRecipeSelection(ctx, userID, hash)
 	if err != nil {
 		// should we just fall back to params? selection saving
@@ -381,6 +408,14 @@ func (s *server) handleRecipes(w http.ResponseWriter, r *http.Request) {
 func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *generatorParams, slist *ai.ShoppingList, currentUser *utypes.User, progress shoppingProgress) {
 	ctx := r.Context()
 	hashParam := r.URL.Query().Get(queryArgHash)
+	if slist.Plan == nil && (!progress.Generating || len(progress.Slots) > 0) {
+		plan, err := s.menuPlanFromCache(ctx, hashParam)
+		if err != nil && !errors.Is(err, cache.ErrNotFound) {
+			httpx.InternalError(ctx, w, err, "failed to load menu plan", "hash", hashParam)
+			return
+		}
+		slist.Plan = plan
+	}
 	finishedRecipes := make(map[string]ai.Recipe, len(slist.Recipes)+len(progress.Finished))
 	maps.Copy(finishedRecipes, progress.Finished)
 	for _, recipe := range slist.Recipes {

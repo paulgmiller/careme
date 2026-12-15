@@ -56,6 +56,8 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 		{Cuisine: "Italian", DishFormat: "stew", AnchorIngredient: "beans", SideVegetable: "kale"},
 		{Cuisine: "Thai", DishFormat: "stir-fry", AnchorIngredient: "tofu", SideVegetable: "broccoli", Category: ai.MealCategoryLocal},
 	}
+	_, err := s.saveMenuPlan(t.Context(), hash, &ai.MenuPlan{Plans: plans})
+	require.NoError(t, err)
 	require.NoError(t, statuses.Plan(t.Context(), hash, plans))
 	body = poll(true)
 	assert.NotContains(t, body, "<!doctype html>")
@@ -183,10 +185,17 @@ func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), "25 min")
 	assert.NotContains(t, rr.Body.String(), "Meal category")
 	assert.Contains(t, rr.Body.String(), `href="/recipe/`+saved.ComputeHash()+`"`)
-	assert.Contains(t, rr.Body.String(), `/recipe/`+saved.ComputeHash()+`/dismiss`)
+	dismiss := "/recipe/" + saved.ComputeHash() + "/dismiss"
+	assert.NotContains(t, rr.Body.String(), dismiss)
+	_, err := s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{ResponseID: "menu"})
+	require.NoError(t, err)
+	rr = httptest.NewRecorder()
+	s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil))
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), dismiss)
 	assert.Contains(t, rr.Body.String(), "Recipe added")
 	assert.NotContains(t, rr.Body.String(), `/recipes/`+p.Hash()+`/finalize`)
-	_, err := s.FromCache(t.Context(), p.Hash())
+	_, err = s.FromCache(t.Context(), p.Hash())
 	require.ErrorIs(t, err, cache.ErrNotFound)
 }
 
@@ -219,7 +228,7 @@ func TestShoppingRecipeDOMIDsExcludeHashPadding(t *testing.T) {
 	require.True(t, strings.HasSuffix(hash, "=="), "regression requires a padded hash")
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
 	rr := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, true, recipeSelection{}, rr)
+	formatShoppingListHTMLForTest(t.Context(), p, ai.ShoppingList{Recipes: []ai.Recipe{recipe}, Plan: &ai.MenuPlan{ResponseID: "menu"}}, true, recipeSelection{}, rr)
 	require.Equal(t, http.StatusOK, rr.Code)
 	body := rr.Body.String()
 	assert.Contains(t, body, `id="shopping-recipe-`+strings.TrimRight(hash, "=")+`"`)

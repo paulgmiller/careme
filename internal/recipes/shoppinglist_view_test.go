@@ -447,7 +447,7 @@ func TestShoppingCardDetailsIndependentOfReadiness(t *testing.T) {
 				if content == "instructions" {
 					recipe.Instructions = []string{"Cook the beans."}
 				}
-				view := shoppingRecipeView{Recipe: recipe, Hash: recipe.ComputeHash(), Ready: ready, ServerSignedIn: true}
+				view := shoppingRecipeView{Recipe: recipe, Hash: recipe.ComputeHash(), Ready: ready, ServerSignedIn: true, CanDismiss: true}
 				var body bytes.Buffer
 				if err := templates.ShoppingList.ExecuteTemplate(&body, "shopping_recipe_card", view); err != nil {
 					t.Fatal(err)
@@ -466,6 +466,7 @@ func TestFormatShoppingListHTML_ShowsSaveButHidesOtherMutationsWhenSignedOut(t *
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
 	p := DefaultParams(&loc, time.Now())
 	multiRecipeList := ai.ShoppingList{
+		Plan: &ai.MenuPlan{ResponseID: "test-menu"},
 		Recipes: []ai.Recipe{
 			{
 				Title:       "Recipe One",
