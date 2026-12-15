@@ -98,6 +98,7 @@ func (fixedStaplesService) FetchWines(context.Context, string, []string, time.Ti
 type noopRecipeSaver struct{}
 
 type captureRecipeSaver struct {
+	noopRecipeSaver
 	mu      sync.Mutex
 	recipes []ai.Recipe
 }
@@ -488,11 +489,15 @@ func (panicStaplesService) FetchWines(context.Context, string, []string, time.Ti
 	panic("unexpected call to FetchWines")
 }
 
-func (noopRecipeSaver) SaveRecipe(context.Context, ai.Recipe) error {
+func (noopRecipeSaver) saveMenuPlan(_ context.Context, _ string, plan *ai.MenuPlan) (*ai.MenuPlan, error) {
+	return plan, nil
+}
+
+func (noopRecipeSaver) saveRecipe(context.Context, ai.Recipe) error {
 	return nil
 }
 
-func (s *captureRecipeSaver) SaveRecipe(_ context.Context, recipe ai.Recipe) error {
+func (s *captureRecipeSaver) saveRecipe(_ context.Context, recipe ai.Recipe) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.recipes = append(s.recipes, recipe)
@@ -838,7 +843,7 @@ func TestGenerateRecipes_UsesMenuPlanRecipeInstructionsInsteadOfSendingUserDirec
 
 	for _, instructions := range aiStub.generateInstructions {
 		assert.NotContains(t, instructions, "I have some anise.")
-		assert.Contains(t, instructions, "Use sale ingredients.")
+		assert.NotContains(t, instructions, params.Directive)
 	}
 
 	aniseInstructions := instructionsForAnchor(t, aiStub.generateInstructions, aniseRecipe.Title)
@@ -855,6 +860,8 @@ func TestGenerateRecipes_SortsMenuPlanIngredientsByGradeThenProductID(t *testing
 		return &ai.IngredientGrade{Score: score}
 	}
 	staples := fixedStaplesService{ingredients: []ai.InputIngredient{
+		{ProductID: "ungraded"},
+		{ProductID: "low", Grade: grade(2)},
 		{ProductID: "product-c", Description: "C", Grade: grade(9)},
 		{ProductID: "product-b", Description: "B", Grade: grade(7)},
 		{ProductID: "product-a", Description: "A", Grade: grade(7)},
@@ -1598,4 +1605,56 @@ func TestMockRegenerationLeavesPersistenceToController(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, recipe)
 	assert.Empty(t, saver.recipes)
+}
+
+type failedPlanSaver struct{ noopRecipeSaver }
+
+func (failedPlanSaver) saveMenuPlan(context.Context, string, *ai.MenuPlan) (*ai.MenuPlan, error) {
+	return nil, errors.New("plan storage unavailable")
+}
+
+func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
+	for _, action := range []string{"initial", "regenerate"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+			p.Directive = "Prefer fresh herbs."
+			if action == "regenerate" {
+				p.PreviousMenuPlanResponseID = "prior"
+			}
+			cacheStore := cache.NewInMemoryCache()
+			rio, progress := IO(cacheStore), status.NewStore(cacheStore)
+			require.NoError(t, progress.Start(ctx, p.Hash(), ""))
+			client := &sequenceAIClient{generateResponses: []*ai.ShoppingList{{Recipes: []ai.Recipe{{Title: "Soup"}, {Title: "Pasta"}}}}}
+			staples := fixedStaplesService{ingredients: []ai.InputIngredient{{ProductID: "ungraded", AisleNumber: "7"}}}
+			g := newTestGenerator(t, client, &captureCritiqueService{}, staples, progress, failedPlanSaver{})
+			list, err := g.GenerateRecipes(ctx, p)
+			require.ErrorContains(t, err, "plan storage unavailable")
+			assert.Nil(t, list)
+			published, err := progress.Load(ctx, p.Hash())
+			require.NoError(t, err)
+			assert.Empty(t, published.Slots)
+			assert.Empty(t, client.generateInstructions)
+
+			winner := &ai.MenuPlan{ResponseID: "winner", Plans: []ai.RecipePlan{{AnchorIngredient: "Pasta"}, {AnchorIngredient: "Soup"}}}
+			_, err = rio.saveMenuPlan(ctx, p.Hash(), winner)
+			require.NoError(t, err)
+			client.generateResponses = []*ai.ShoppingList{{Recipes: []ai.Recipe{
+				{Title: "Soup", Ingredients: []ai.Ingredient{{ProductID: "ungraded"}}},
+				{Title: "Pasta"},
+			}}}
+			g.saver = rio
+			list, err = g.GenerateRecipes(ctx, p)
+			require.NoError(t, err)
+			assert.Equal(t, winner, list.Plan)
+			require.Len(t, list.Recipes, 2)
+			assert.Equal(t, "Pasta", list.Recipes[0].Title)
+			assert.Equal(t, "Soup", list.Recipes[1].Title)
+			assert.Equal(t, []string{"winner", "winner"}, client.generateMenuResponseIDs)
+			instructions := instructionsForAnchor(t, client.generateInstructions, "Soup")
+			require.Len(t, list.Recipes[1].Ingredients, 1)
+			assert.Equal(t, "7", list.Recipes[1].Ingredients[0].AisleNumber)
+			assert.Equal(t, winner.Plans[1].Instructions(), instructions)
+		})
+	}
 }

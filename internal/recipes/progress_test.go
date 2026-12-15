@@ -66,8 +66,8 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 
 	ready := ai.Recipe{Title: "Thai tofu", PlanCategory: plans[1].Category, Properties: ai.RecipeProperties{TotalMinutes: 35}, Ingredients: []ai.Ingredient{{Name: "Tofu"}}, Instructions: []string{"Cook."}, OriginHash: hash}
 	draft := ai.Recipe{Title: "Draft beans", OriginHash: hash}
-	require.NoError(t, s.SaveRecipe(t.Context(), ready))
-	require.NoError(t, s.SaveRecipe(t.Context(), draft))
+	require.NoError(t, s.saveRecipe(t.Context(), ready))
+	require.NoError(t, s.saveRecipe(t.Context(), draft))
 	require.NoError(t, statuses.RecipeReady(t.Context(), hash, 1, ready.ComputeHash()))
 	body = poll(true)
 	require.Contains(t, body, "Italian  stew")
