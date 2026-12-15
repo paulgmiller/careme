@@ -122,14 +122,17 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 // The menu plan is available before the completed shopping list is written.
 func (s *server) shoppingListAndMenuPlan(ctx context.Context, hash string) (*ai.ShoppingList, *ai.MenuPlan, error) {
 	list, err := s.FromCache(ctx, hash)
-	if err != nil && !errors.Is(err, cache.ErrNotFound) {
+	if errors.Is(err, cache.ErrNotFound) {
+		plan, err := s.menuPlanFromCache(ctx, hash)
+		return nil, plan, err
+	}
+	if err != nil {
 		return nil, nil, err
 	}
-	if list != nil && list.Plan != nil {
-		return list, list.Plan, nil
+	if list.Plan == nil {
+		return nil, nil, cache.ErrNotFound
 	}
-	plan, err := s.menuPlanFromCache(ctx, hash)
-	return list, plan, err
+	return list, list.Plan, nil
 }
 
 func shoppingListArgs(args map[string]string) string {
@@ -407,7 +410,7 @@ func (s *server) handleRecipes(w http.ResponseWriter, r *http.Request) {
 func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *generatorParams, slist *ai.ShoppingList, currentUser *utypes.User, progress shoppingProgress) {
 	ctx := r.Context()
 	hashParam := r.URL.Query().Get(queryArgHash)
-	if slist.Plan == nil && (!progress.Generating || len(progress.Slots) > 0) {
+	if progress.Generating && len(progress.Slots) > 0 {
 		plan, err := s.menuPlanFromCache(ctx, hashParam)
 		if err != nil && !errors.Is(err, cache.ErrNotFound) {
 			httpx.InternalError(ctx, w, err, "failed to load menu plan", "hash", hashParam)

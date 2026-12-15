@@ -2560,6 +2560,8 @@ func TestHandleRegenerate_WaitsForMenuAndRecipes(t *testing.T) {
 	_, err := s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{Plans: []ai.RecipePlan{{DishFormat: "Soup"}}})
 	require.NoError(t, err)
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Soup"}}}, "recipes-without-plan"))
+	_, err = s.saveMenuPlan(t.Context(), "recipes-without-plan", &ai.MenuPlan{ResponseID: "stale"})
+	require.NoError(t, err)
 
 	for hash, wantMessage := range map[string]string{
 		"before-plan":          "A saved menu plan is required",
