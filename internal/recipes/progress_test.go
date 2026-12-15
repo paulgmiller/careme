@@ -40,7 +40,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 		return rr.Body.String()
 	}
 	body := poll(false)
-	assert.Contains(t, body, `<dialog id="meal-replacement"`)
+	assert.NotContains(t, body, `id="regenerateForm"`, "the menu is not planned yet")
 	assert.NotContains(t, body, `href="/admin/mealplan/`)
 	assert.Contains(t, body, "Your meals are taking shape. You can add finished recipes as they arrive.")
 	assert.Contains(t, body, `hx-get="" hx-trigger="every 1s"`)
@@ -57,7 +57,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 		{Cuisine: "Italian", DishFormat: "stew", AnchorIngredient: "beans", SideVegetable: "kale"},
 		{Cuisine: "Thai", DishFormat: "stir-fry", AnchorIngredient: "tofu", SideVegetable: "broccoli", Category: ai.MealCategoryLocal},
 	}
-	require.NoError(t, statuses.Plan(t.Context(), hash, ai.MenuPlan{Plans: plans}))
+	require.NoError(t, statuses.Plan(t.Context(), hash, plans))
 	body = poll(true)
 	assert.NotContains(t, body, "<!doctype html>")
 	assert.Contains(t, body, `id="shopping-recipe-pending-0"`)
@@ -84,13 +84,13 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.NotContains(t, body, `href="/recipe/pending-0"`)
 	assert.NotContains(t, body, `href="/recipe/`+draft.ComputeHash()+`"`)
 	assert.Contains(t, body, `id="shopping-recipe-`+strings.TrimRight(ready.ComputeHash(), "=")+`-details" hx-preserve`)
-	assert.Contains(t, body, `name="instructions" type="text" autofocus`)
-	assert.Contains(t, body, `data-replacement-form="replacement-form-0"`)
-	assert.NotContains(t, body, `<dialog`, "progress swaps must leave the dialog and focused note in place")
-	assert.Contains(t, body, `action="/recipes/`+hash+`/slots/0/replace"`)
-	assert.Contains(t, body, `action="/recipes/`+hash+`/slots/1/replace"`)
+	assert.Equal(t, 1, strings.Count(body, `name="instructions"`))
+	assert.Contains(t, body, `id="instructions" hx-preserve`)
+	assert.NotContains(t, body, `<dialog`)
+	assert.Contains(t, body, `id="dismiss-slot-`+hash+`-0" hx-preserve`)
+	assert.Contains(t, body, `id="dismiss-slot-`+hash+`-1" hx-preserve`)
 	assert.Contains(t, body, `/recipe/`+ready.ComputeHash()+`/save`)
-	assert.Contains(t, body, `/recipe/`+ready.ComputeHash()+`/dismiss`)
+	assert.NotContains(t, body, `/recipe/`+ready.ComputeHash()+`/dismiss`)
 	assert.NotContains(t, body, `/recipe/pending-0/save`)
 	assert.NotContains(t, body, `/recipe/`+draft.ComputeHash()+`/save`)
 	assert.NotContains(t, body, `finalizeButton`)
@@ -109,7 +109,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	require.Equal(t, http.StatusOK, accepted.Code, accepted.Body.String())
 	assert.Contains(t, accepted.Body.String(), "📍")
 	assert.Contains(t, accepted.Body.String(), `/recipes/`+hash+`/finalize`)
-	assert.Contains(t, accepted.Body.String(), `action="/recipes/`+hash+`/slots/1/replace"`)
+	assert.Contains(t, accepted.Body.String(), `id="dismiss-slot-`+hash+`-1"`)
 	assert.Contains(t, poll(true), "Recipe added")
 	dismiss := httptest.NewRequest(http.MethodPost, "/recipe/"+ready.ComputeHash()+"/dismiss", strings.NewReader(url.Values{"h": {hash}, "slot": {"1"}}.Encode()))
 	dismiss.SetPathValue("hash", ready.ComputeHash())
@@ -125,7 +125,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, selection.SavedHashes)
 	assert.Equal(t, []string{ready.ComputeHash()}, selection.DismissedHashes)
-	assert.Contains(t, poll(true), "Restore")
+	assert.Contains(t, poll(true), `id="dismiss-slot-`+hash+`-1" hx-preserve checked`)
 
 	require.NoError(t, statuses.Fail(t.Context(), hash, errors.New("Recipe service unavailable")))
 	failedPoll := httptest.NewRequest(http.MethodGet, "/recipes?h="+hash+"&help=Welcome", nil)
@@ -158,12 +158,12 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.NotContains(t, body, "Considering 12 out of 30 ingredients")
 	assert.NotContains(t, body, "shopping-recipe-pending-")
 	assert.Contains(t, body, `/recipe/`+ready.ComputeHash()+`/save`)
-	assert.Contains(t, body, "Restore")
+	assert.Contains(t, body, `id="dismiss-slot-`+hash+`-0" hx-preserve checked`)
 	accepted = save(ready.ComputeHash())
 	require.Equal(t, http.StatusOK, accepted.Code, accepted.Body.String())
 	assert.Contains(t, accepted.Body.String(), "📍")
 	assert.Contains(t, accepted.Body.String(), `/recipes/`+hash+`/finalize`)
-	assert.Contains(t, poll(true), `/recipe/`+ready.ComputeHash()+`/dismiss`)
+	assert.Contains(t, poll(true), `name="dismissed" value="0"`)
 	for _, fragment := range []bool{true, false} {
 		body = poll(fragment)
 		assert.Contains(t, body, "Recipe added")
@@ -181,7 +181,7 @@ func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
 	p.Saved = []ai.Recipe{saved}
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	require.NoError(t, s.generationStatuses.Start(t.Context(), p.Hash(), ""))
-	require.NoError(t, s.generationStatuses.(*status.Store).Plan(t.Context(), p.Hash(), ai.MenuPlan{Plans: []ai.RecipePlan{{Cuisine: "French", AnchorIngredient: "beans"}}}))
+	require.NoError(t, s.generationStatuses.(*status.Store).Plan(t.Context(), p.Hash(), []ai.RecipePlan{{Cuisine: "French", AnchorIngredient: "beans"}}))
 	rr := httptest.NewRecorder()
 	s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil))
 	require.Equal(t, http.StatusOK, rr.Code)
@@ -189,7 +189,7 @@ func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), "25 min")
 	assert.NotContains(t, rr.Body.String(), "Meal category")
 	assert.Contains(t, rr.Body.String(), `href="/recipe/`+saved.ComputeHash()+`"`)
-	assert.Contains(t, rr.Body.String(), `/recipe/`+saved.ComputeHash()+`/dismiss`)
+	assert.Contains(t, rr.Body.String(), `name="dismissed" value="1"`)
 	assert.Contains(t, rr.Body.String(), "Recipe added")
 	assert.NotContains(t, rr.Body.String(), `/recipes/`+p.Hash()+`/finalize`)
 	_, err := s.FromCache(t.Context(), p.Hash())
@@ -207,7 +207,7 @@ func TestAddingRecipeAfterGenerationCompletionPreservesProfile(t *testing.T) {
 	// A save request loads the current profile after generation completes.
 	user, err := s.storage.GetByID(user.ID)
 	require.NoError(t, err)
-	require.NoError(t, s.storage.SetRecipeSaved(user, userRecipe(recipe), true /* saved */))
+	require.NoError(t, s.storage.SetRecipesSaved(user, true /* saved */, userRecipe(recipe)))
 	got, err := s.storage.GetByID(user.ID)
 	require.NoError(t, err)
 	require.Len(t, got.ShoppingLists, 1)
@@ -231,7 +231,7 @@ func TestShoppingRecipeDOMIDsExcludeHashPadding(t *testing.T) {
 	assert.Contains(t, body, `id="shopping-recipe-`+strings.TrimRight(hash, "=")+`"`)
 	assert.NotContains(t, body, `id="shopping-recipe-`+hash+`"`)
 	assert.Contains(t, body, `/recipe/`+hash+`/save`, "recipe identity must retain padding")
-	assert.Contains(t, body, `/recipe/`+hash+`/dismiss`)
+	assert.Contains(t, body, `name="dismissed" value="0"`)
 }
 
 func TestShoppingProgressOrdersCardsBySlotHash(t *testing.T) {
@@ -317,10 +317,10 @@ func TestFinalizedRecipesKeepTheirOwnCategories(t *testing.T) {
 	assert.Contains(t, views[0].Badges, recipeBadge{"Meal category", "🥗", "Healthy"})
 }
 
-func TestForkRetainsCategoryAndReplacementSlot(t *testing.T) {
+func TestReplannedMenuRetainsCategoryAndSlot(t *testing.T) {
 	t.Parallel()
 	views, err := shoppingRecipeViews(shoppingListViewInput{
-		hash: "fork", params: &generatorParams{Fork: &mealFork{ParentHash: "parent"}},
+		hash: "fork", params: &generatorParams{ParentHash: "parent"},
 		list: ai.ShoppingList{
 			Recipes: []ai.Recipe{{Title: "Retained stew", OriginHash: "parent", PlanCategory: ai.MealCategoryLocal}},
 			Plan:    &ai.MenuPlan{Plans: []ai.RecipePlan{{Category: ai.MealCategoryLocal}}},
@@ -329,7 +329,7 @@ func TestForkRetainsCategoryAndReplacementSlot(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, views, 1)
 	assert.Contains(t, views[0].Badges, recipeBadge{"Meal category", "📍", "Local"})
-	require.NotNil(t, views[0].ReplaceIndex)
-	assert.Zero(t, *views[0].ReplaceIndex)
+	require.NotNil(t, views[0].SlotIndex)
+	assert.Zero(t, *views[0].SlotIndex)
 	assert.Equal(t, "fork", views[0].ShoppingListHash)
 }

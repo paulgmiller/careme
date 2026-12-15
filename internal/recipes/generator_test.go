@@ -97,6 +97,18 @@ func (fixedStaplesService) FetchWines(context.Context, string, []string, time.Ti
 
 type noopRecipeSaver struct{}
 
+func (noopRecipeSaver) menuPlanFromCache(context.Context, string) (*ai.MenuPlan, error) {
+	panic("unexpected parent plan lookup")
+}
+
+func (noopRecipeSaver) ParamsFromCache(context.Context, string) (*generatorParams, error) {
+	panic("unexpected parent parameters lookup")
+}
+
+func (noopRecipeSaver) FromCache(context.Context, string) (*ai.ShoppingList, error) {
+	panic("unexpected parent list lookup")
+}
+
 type captureRecipeSaver struct {
 	noopRecipeSaver
 	mu      sync.Mutex
@@ -1519,7 +1531,7 @@ func TestNewlySaved(t *testing.T) {
 	}
 }
 
-func (noopstatuswriter) Plan(context.Context, string, ai.MenuPlan) error        { return nil }
+func (noopstatuswriter) Plan(context.Context, string, []ai.RecipePlan) error    { return nil }
 func (noopstatuswriter) RecipeReady(context.Context, string, int, string) error { return nil }
 func (noopstatuswriter) RecipeDraft(context.Context, string, int, string) error { return nil }
 

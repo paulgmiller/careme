@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -40,7 +41,8 @@ type shoppingRecipeView struct {
 	HasImage           bool
 	WineRecommendation *ai.WineSelection
 	Ready              bool // enables saving, dismissing, and links to the recipe
-	ReplaceIndex       *int
+	SlotIndex          *int
+	SlotDismissed      bool
 }
 
 // DOMID is a CSS-safe identifier; recipe URLs and cache keys keep their full hash.
@@ -83,6 +85,7 @@ type shoppingListPageView struct {
 	Purchases            []shoppingPurchaseGroup
 	HasSavedRecipes      bool
 	Finalized            bool
+	Planning             bool
 	ServerSignedIn       bool
 	User                 *utypes.User
 	AuthReturnTo         string
@@ -92,6 +95,8 @@ type shoppingListPageView struct {
 }
 
 type shoppingListViewInput struct {
+	stagedDismissals     []string
+	built                bool
 	purchases            []shoppingPurchaseGroup
 	params               *generatorParams
 	list                 ai.ShoppingList
@@ -104,6 +109,11 @@ type shoppingListViewInput struct {
 	pendingInstructions  string
 	progress             shoppingProgress
 	useTodaysIngredients bool
+}
+
+// Before the menu is planned, pending slots have no stable indices.
+func (input shoppingListViewInput) canPlan() bool {
+	return !input.built && input.purchases == nil && (!input.progress.Generating || len(input.progress.Slots) > 0)
 }
 
 func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (shoppingListPageView, error) {
@@ -130,6 +140,7 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 		Recipes:              recipeViews,
 		HasSavedRecipes:      len(input.selection.SavedHashes) > 0,
 		Finalized:            input.purchases != nil,
+		Planning:             input.canPlan(),
 		Purchases:            shoppingPurchaseGroupsForDisplay(input.purchases),
 		ServerSignedIn:       serverSignedIn,
 		User:                 input.currentUser,
@@ -196,9 +207,11 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 	}
 	// The final list follows the same slot order, with saved recipes at the end.
 	// Their final indices are known once the plan has been published.
-	if !progress.Generating || len(progress.Slots) > 0 {
+	if input.canPlan() && !input.useTodaysIngredients {
 		for i := range views {
-			views[i].ReplaceIndex = &i
+			views[i].SlotIndex = &i
+			views[i].SlotDismissed = views[i].Dismissed || slices.Contains(input.stagedDismissals, strconv.Itoa(i))
+			views[i].Dismissed = false
 			views[i].ShoppingListHash = input.hash
 		}
 	}
@@ -228,7 +241,7 @@ type shoppingRecipeInput struct {
 	HasImage           bool
 	WineRecommendation *ai.WineSelection
 	Ready              bool
-	ReplaceIndex       *int
+	SlotIndex          *int
 }
 
 func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppingRecipeView, error) {
@@ -249,7 +262,7 @@ func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppin
 		HasImage:           state.HasImage,
 		WineRecommendation: state.WineRecommendation,
 		Ready:              state.Ready,
-		ReplaceIndex:       state.ReplaceIndex,
+		SlotIndex:          state.SlotIndex,
 	}
 	return data, nil
 }

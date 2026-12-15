@@ -35,68 +35,72 @@ func (s *server) registerShoppingListRoutes(mux routing.Registrar) {
 	mux.HandleFunc("GET /recipes", s.handleRecipes)
 	mux.HandleFunc("POST /recipes", s.handleGenerate)
 	mux.HandleFunc("POST /recipes/{hash}/retry", s.handleRetryGeneration)
-	mux.HandleFunc("POST /recipes/{hash}/slots/{index}/replace", s.handleReplaceMeal)
 	mux.HandleFunc("POST /recipes/{hash}/regenerate", s.handleRegenerate)
 	mux.HandleFunc("POST /recipes/{hash}/finalize", s.handleFinalize)
 }
 
 func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	hash := strings.TrimSpace(r.PathValue("hash"))
-	if hash == "" {
-		http.Error(w, "missing recipe hash", http.StatusBadRequest)
-		return
-	}
+	hash := r.PathValue("hash")
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
-	instructions := strings.TrimSpace(r.FormValue(queryArgInstructions))
-
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
-	if err != nil {
-		if errors.Is(err, auth.ErrNoSession) {
-			if !guest.UseShoppingList(w, r) {
-				redirectToAccountRequired(
-					w,
-					r,
-					auth.AccountRequiredGenerationLimit,
-					shoppingListArgs(map[string]string{
-						queryArgHash:         hash,
-						queryArgInstructions: instructions,
-					}),
-				)
-				return
-			}
-			currentUser = guestUser
-		} else {
-			httpx.InternalError(ctx, w, err, "unable to load account")
-			return
-		}
-	}
-
-	p, err := paramsForAction(ctx, hash, currentUser.ID, instructions, s.recipeio)
-	if err != nil {
-		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
+	if err != nil && !errors.Is(err, auth.ErrNoSession) {
+		httpx.InternalError(ctx, w, err, "unable to load account")
 		return
 	}
-	if len(p.Dismissed) == 0 {
-		currentList, err := s.FromCache(ctx, hash)
-		if err != nil {
-			httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "load recipe list for regeneration", "hash", hash)
+	note := strings.TrimSpace(r.PostForm.Get(queryArgInstructions))
+	p, dismissed, err := s.paramsForReplan(ctx, hash, r.PostForm["dismissed"], note, currentUser)
+	if err != nil {
+		switch {
+		case errors.Is(err, errPendingPlanUnavailable):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case errors.Is(err, errInvalidMealSlot):
+			http.Error(w, "invalid meal slot", http.StatusBadRequest)
+		case errors.Is(err, cache.ErrNotFound):
+			http.Error(w, "meal plan not found", http.StatusNotFound)
+		default:
+			httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "hash", hash)
+		}
+		return
+	}
+	newHash := p.Hash()
+	if currentUser != nil {
+		if err := s.recordMenuDismissals(currentUser, dismissed); err != nil {
+			httpx.InternalError(ctx, w, err, "failed to record dismissed meals", "hash", hash)
 			return
 		}
-		p.Dismissed = recipesNotSaved(currentList.Recipes, p.Saved)
+	} else {
+		exists, err := s.ParamsExist(ctx, p)
+		if err != nil {
+			httpx.InternalError(ctx, w, err, "failed to check menu regeneration", "hash", newHash)
+			return
+		}
+		if exists {
+			redirectToHash(w, r, newHash)
+			return
+		}
+		if !guest.UseShoppingList(w, r) {
+			args := url.Values{queryArgHash: {hash}}
+			if note != "" {
+				args.Set(queryArgInstructions, note)
+			}
+			for _, i := range p.DismissedSlots {
+				args.Add("dismissed", strconv.Itoa(i))
+			}
+			redirectToAccountRequired(w, r, auth.AccountRequiredGenerationLimit, "/recipes?"+args.Encode())
+			return
+		}
+		currentUser = guestUser
 	}
-	AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
-	newHash := p.Hash()
-
 	if err := s.SaveParams(ctx, p); err != nil {
 		if errors.Is(err, ErrAlreadyExists) {
 			redirectToHash(w, r, newHash)
 			return
 		}
-		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "save params for regeneration", "hash", newHash)
+		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "hash", newHash)
 		return
 	}
 	if err := s.kickgeneration(ctx, p, currentUser.ID); err != nil {
@@ -104,6 +108,64 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectToHashWithConversion(w, r, newHash, templates.RecipeGenerationConversion)
+}
+
+var errPendingPlanUnavailable = errors.New("menu plan unavailable until generation finishes")
+
+func (s *server) paramsForReplan(ctx context.Context, hash string, rawSlots []string, note string, user *utypes.User) (*generatorParams, []ai.Recipe, error) {
+	source, err := sourceMenu(ctx, s.recipeio, s.generationStatuses, hash)
+	if err != nil {
+		return nil, nil, err
+	}
+	dismissed := make([]bool, len(source.Recipes))
+	for _, raw := range rawSlots {
+		i, err := strconv.Atoi(raw)
+		if err != nil || i < 0 || i >= len(dismissed) {
+			return nil, nil, errInvalidMealSlot
+		}
+		dismissed[i] = true
+	}
+
+	selection := source.Params.baseSelection()
+	p := &generatorParams{
+		Location:     source.Params.Location,
+		Date:         source.Params.Date,
+		Directive:    source.Params.Directive,
+		Instructions: note,
+		ParentHash:   hash,
+	}
+	if user != nil {
+		overrides, err := s.loadRecipeSelection(ctx, user.ID, hash)
+		if err != nil {
+			return nil, nil, err
+		}
+		selection = selection.override(overrides)
+		AugmentParamsFromUser(ctx, *user, s.FeedbackIO, p)
+	}
+	var history []ai.Recipe
+	retained := 0
+	for i, recipe := range source.Recipes {
+		if dismissed[i] {
+			p.DismissedSlots = append(p.DismissedSlots, i)
+			if source.Reviewed[i] && recipe != nil {
+				history = append(history, *recipe)
+			}
+			continue
+		}
+		// A retained recipe may already be Added before this generation publishes its slot.
+		added := source.Params.AddedSlots[i]
+		if source.Reviewed[i] && recipe != nil {
+			added = recipe.ComputeHash()
+		}
+		if added != "" && selection.isSaved(added) {
+			if p.AddedSlots == nil {
+				p.AddedSlots = make(map[int]string)
+			}
+			p.AddedSlots[retained] = added
+		}
+		retained++
+	}
+	return p, history, nil
 }
 
 func shoppingListArgs(args map[string]string) string {
@@ -114,17 +176,6 @@ func shoppingListArgs(args map[string]string) string {
 		}
 	}
 	return "/recipes?" + values.Encode()
-}
-
-func recipesNotSaved(recipes []ai.Recipe, saved []ai.Recipe) []ai.Recipe {
-	savedByHash := make(map[string]struct{}, len(saved))
-	for _, recipe := range saved {
-		savedByHash[recipe.ComputeHash()] = struct{}{}
-	}
-	return lo.Filter(recipes, func(recipe ai.Recipe, _ int) bool {
-		_, ok := savedByHash[recipe.ComputeHash()]
-		return !ok
-	})
 }
 
 func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
@@ -209,9 +260,11 @@ func paramsForAction(ctx context.Context, hash, userID, instructions string, io 
 	}
 
 	params := *baseParams
-	params.Fork = nil
+	params.ParentHash = ""
+	params.DismissedSlots = nil
+	params.AddedSlots = nil
 	params.Instructions = instructions
-	originalSelection := baseParams.baseSelection()
+	originalSelection := baseParams.baseSelectionForList(currentList.Recipes)
 	params.PriorSavedHashes = slices.Clone(originalSelection.SavedHashes)
 	if currentList.Plan != nil {
 		params.PreviousMenuPlanResponseID = currentList.Plan.ResponseID
@@ -426,6 +479,7 @@ func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *g
 		hash:                 hashParam,
 		helpMessage:          help,
 		pendingInstructions:  instructions,
+		stagedDismissals:     r.URL.Query()["dismissed"],
 		progress:             progress,
 		useTodaysIngredients: shoppingListIsOlderThanFreshIngredientsWindow(ctx, p),
 	})
@@ -444,7 +498,7 @@ func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *g
 // selection can diverge while the original snapshot is still valid for others.
 func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListViewInput) (shoppingListPageView, error) {
 	ctx := r.Context()
-	base := input.params.baseSelection()
+	base := input.params.baseSelectionForList(input.list.Recipes)
 	input.selection = base
 	if input.currentUser != nil {
 		overrides, err := s.loadRecipeSelection(ctx, input.currentUser.ID, input.hash)
@@ -453,11 +507,12 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 		}
 		input.selection = base.override(overrides)
 	}
+	purchases, err := s.cachedShoppingPurchases(ctx, input.hash)
+	if err != nil && !errors.Is(err, cache.ErrNotFound) {
+		return shoppingListPageView{}, fmt.Errorf("load shopping purchases: %w", err)
+	}
+	input.built = purchases != nil
 	if slices.Equal(base.SavedHashes, input.selection.SavedHashes) {
-		purchases, err := s.cachedShoppingPurchases(ctx, input.hash)
-		if err != nil && !errors.Is(err, cache.ErrNotFound) {
-			return shoppingListPageView{}, fmt.Errorf("load shopping purchases: %w", err)
-		}
 		input.purchases = purchases
 	}
 	view, err := newShoppingListPageView(ctx, input)
@@ -580,195 +635,36 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if progress, err := s.generationStatuses.Load(ctx, hash); err == nil && progress.Failed == "" {
-		redirectToHash(w, r, hash, QueryArgHelp)
-		return
-	} else if err != nil && !errors.Is(err, cache.ErrNotFound) {
-		httpx.InternalError(ctx, w, err, "failed to check recipe generation", "hash", hash)
+	if err := s.kickgeneration(ctx, p, userID); err != nil {
+		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
 		return
 	}
-	retry := *p
-	retry.RetryOf = hash
-	newHash := retry.Hash()
-	if err := s.SaveParams(ctx, &retry); err != nil {
-		if errors.Is(err, ErrAlreadyExists) {
-			redirectToHash(w, r, newHash, QueryArgHelp)
-			return
-		}
-		httpx.InternalError(ctx, w, err, "failed to prepare recipe retry", "hash", newHash)
-		return
-	}
-	if err := s.kickgeneration(ctx, &retry, userID); err != nil {
-		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", newHash)
-		return
-	}
-	redirectToHashWithConversion(w, r, newHash, templates.RecipeGenerationConversion)
-}
-
-var errPendingPlanUnavailable = errors.New("menu plan unavailable until generation finishes")
-
-func (s *server) handleReplaceMeal(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	hash := r.PathValue("hash")
-	index, err := strconv.Atoi(r.PathValue("index"))
-	if err != nil || index < 0 {
-		http.Error(w, "invalid meal slot", http.StatusBadRequest)
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
-		return
-	}
-	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
-	if err != nil && !errors.Is(err, auth.ErrNoSession) {
-		httpx.InternalError(ctx, w, err, "unable to load account")
-		return
-	}
-	var userID string
-	if currentUser != nil {
-		userID = currentUser.ID
-	}
-	fork, err := s.paramsForReplacement(ctx, hash, index, strings.TrimSpace(r.PostForm.Get(queryArgInstructions)), userID)
-	if err != nil {
-		switch {
-		case errors.Is(err, errPendingPlanUnavailable):
-			http.Error(w, err.Error(), http.StatusConflict)
-		case errors.Is(err, cache.ErrNotFound):
-			http.Error(w, "meal plan not found", http.StatusNotFound)
-		case errors.Is(err, status.ErrInvalidSlot):
-			http.Error(w, "invalid meal slot", http.StatusBadRequest)
-		default:
-			httpx.InternalError(ctx, w, err, "failed to prepare meal replacement", "hash", hash)
-		}
-		return
-	}
-	newHash := fork.Hash()
-	exists, err := s.ParamsExist(ctx, fork)
-	if err != nil {
-		httpx.InternalError(ctx, w, err, "failed to check meal replacement", "hash", newHash)
-		return
-	}
-	if exists {
-		redirectToHash(w, r, newHash)
-		return
-	}
-	if currentUser == nil {
-		if !guest.UseShoppingList(w, r) {
-			redirectToAccountRequired(w, r, auth.AccountRequiredGenerationLimit, shoppingListArgs(map[string]string{queryArgHash: hash}))
-			return
-		}
-		userID = guestUser.ID
-	}
-	if err := s.SaveParams(ctx, fork); err != nil {
-		if errors.Is(err, ErrAlreadyExists) {
-			redirectToHash(w, r, newHash)
-			return
-		}
-		httpx.InternalError(ctx, w, err, "failed to save meal replacement", "hash", newHash)
-		return
-	}
-	if err := s.kickgeneration(ctx, fork, userID); err != nil {
-		httpx.InternalError(ctx, w, err, "failed to start meal replacement", "hash", newHash)
-		return
-	}
-	redirectToHashWithConversion(w, r, newHash, templates.RecipeGenerationConversion)
-}
-
-func (s *server) paramsForReplacement(ctx context.Context, hash string, index int, note, userID string) (*generatorParams, error) {
-	parent, err := s.ParamsFromCache(ctx, hash)
-	if err != nil {
-		return nil, err
-	}
-	fork, err := s.forkFromMenu(ctx, parent, hash, index, note)
-	if err != nil {
-		return nil, err
-	}
-
-	selection := parent.baseSelection()
-	if userID != "" {
-		override, err := s.loadRecipeSelection(ctx, userID, hash)
-		if err != nil {
-			return nil, err
-		}
-		selection = selection.override(override)
-	}
-	// Snapshot in menu order so identical selections share a fork across viewers.
-	for i, recipe := range fork.Fork.Recipes {
-		if i == index || recipe == nil {
-			continue
-		}
-		hash := recipe.ComputeHash()
-		if selection.isSaved(hash) {
-			fork.Fork.Selection.markSaved(hash)
-		} else if selection.isDismissed(hash) {
-			fork.Fork.Selection.markDismissed(hash)
-		}
-	}
-	return fork, nil
+	redirectToHashWithConversion(w, r, hash, templates.RecipeGenerationConversion)
 }
 
 func (p *generatorParams) baseSelection() recipeSelection {
-	if p.Fork != nil {
-		return p.Fork.Selection
+	if p.ParentHash != "" {
+		var selection recipeSelection
+		for _, i := range slices.Sorted(maps.Keys(p.AddedSlots)) {
+			selection.markSaved(p.AddedSlots[i])
+		}
+		return selection
 	}
 	return selectionFromSaved(p.Saved)
 }
 
-func (s *server) forkFromMenu(ctx context.Context, parent *generatorParams, hash string, index int, note string) (*generatorParams, error) {
-	list, err := s.FromCache(ctx, hash)
-	if err == nil {
-		var menu ai.MenuPlan
-		if list.Plan != nil {
-			menu = *list.Plan
-			// Finalization stores the selected recipes alongside the original full plan.
-			// Their ordering may differ, so describe those meals from their recipes.
-			if len(parent.Saved) == len(list.Recipes) {
-				menu.Plans = nil
-			}
-		}
-		return forkParams(parent, hash, index, note, menu, recipePointers(list.Recipes))
+// A recovered meal may finish with a different recipe from the one previously Added.
+func (p *generatorParams) baseSelectionForList(recipes []ai.Recipe) recipeSelection {
+	if p.ParentHash == "" || recipes == nil {
+		return p.baseSelection()
 	}
-	if !errors.Is(err, cache.ErrNotFound) {
-		return nil, err
-	}
-
-	progress, err := s.generationStatuses.Load(ctx, hash)
-	if err != nil {
-		return nil, err
-	}
-	if len(progress.Slots) == 0 {
-		return nil, status.ErrInvalidSlot
-	}
-	menu, err := s.menuPlanFromCache(ctx, hash)
-	if errors.Is(err, cache.ErrNotFound) {
-		// A run started before menu plans were cached can be replaced once it finishes.
-		return nil, errPendingPlanUnavailable
-	}
-	if err != nil {
-		return nil, fmt.Errorf("load menu plan for replacement: %w", err)
-	}
-	// A nil entry follows the original run until that meal is reviewed.
-	recipes := make([]*ai.Recipe, len(progress.Slots))
-	for i, slot := range progress.Slots {
-		if slot.Reviewed || (i == index && slot.RecipeHash != "") {
-			recipes[i], err = s.SingleFromCache(ctx, slot.RecipeHash)
-			if err != nil {
-				return nil, fmt.Errorf("load meal %d for replacement: %w", i, err)
-			}
-		} else if parent.Fork != nil && i != parent.Fork.Index && i < len(parent.Fork.Recipes) {
-			recipes[i] = parent.Fork.Recipes[i]
+	var selection recipeSelection
+	for index, recipe := range recipes {
+		if hash := recipe.ComputeHash(); p.AddedSlots[index] == hash {
+			selection.markSaved(hash)
 		}
 	}
-	recipes = append(recipes, recipePointers(parent.Saved)...)
-	return forkParams(parent, hash, index, note, *menu, recipes)
-}
-
-func recipePointers(recipes []ai.Recipe) []*ai.Recipe {
-	refs := make([]*ai.Recipe, len(recipes))
-	for i := range recipes {
-		refs[i] = &recipes[i]
-	}
-	return refs
+	return selection
 }
 
 // best effort attempt to set favorite store if non is thre

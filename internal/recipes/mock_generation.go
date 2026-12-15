@@ -39,12 +39,17 @@ func (m mockMenuClient) RegenerateMenuPlan(ctx context.Context, instructions []s
 	}
 	text := strings.ToLower(strings.Join(instructions, "\n"))
 	menu := &ai.MenuPlan{ResponseID: uuid.NewString()}
+	if count == 0 {
+		return menu, nil
+	}
+	categories := []ai.MealCategory{ai.MealCategoryHealthy, ai.MealCategoryFancy, ai.MealCategoryLocal, ai.MealCategoryDifferent}
 	for _, index := range rand.Perm(len(mockRecipes)) {
 		recipe := mockRecipes[index]
 		if strings.Contains(text, strings.ToLower(recipe.Title)) {
 			continue
 		}
-		menu.Plans = append(menu.Plans, ai.RecipePlan{Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: ai.MealCategoryDifferent})
+		category := categories[len(menu.Plans)%len(categories)]
+		menu.Plans = append(menu.Plans, ai.RecipePlan{Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: category})
 		if len(menu.Plans) == count {
 			return menu, nil
 		}

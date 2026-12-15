@@ -70,8 +70,8 @@ func TestMealCompletionFailureDoesNotPublishReviewedRecipe(t *testing.T) {
 	}
 }
 
-func TestMealFork(t *testing.T) {
-	for _, mode := range []string{"completed", "legacy completed", "pending", "failed parent"} {
+func TestRegenerateMenuKeepsOriginalMeals(t *testing.T) {
+	for _, mode := range []string{"completed", "legacy completed", "pending", "restarting parent", "failed parent"} {
 		t.Run(mode, func(t *testing.T) {
 			c := cache.NewInMemoryCache()
 			progress := status.NewStore(c)
@@ -88,11 +88,24 @@ func TestMealFork(t *testing.T) {
 				recipes[0] = &ai.Recipe{Title: "Chickpea curry"}
 				recipes[1] = tacos
 			}
-			fork, err := forkParams(parent, parent.Hash(), 0, "  vegetarian  ", menu, recipes)
-			require.NoError(t, err)
+			parent.Saved = []ai.Recipe{*soup}
+			require.NoError(t, rio.SaveParams(t.Context(), parent))
+			if mode == "completed" || mode == "legacy completed" {
+				list := &ai.ShoppingList{Plan: &menu, Recipes: []ai.Recipe{*recipes[0], *tacos, *soup}}
+				require.NoError(t, rio.SaveShoppingList(t.Context(), list, parent.Hash()))
+			} else {
+				_, err := rio.saveMenuPlan(t.Context(), parent.Hash(), &menu)
+				require.NoError(t, err)
+			}
+			fork := DefaultParams(parent.Location, parent.Date)
+			fork.ParentHash = parent.Hash()
+			fork.DismissedSlots = []int{0}
+			fork.Instructions = "vegetarian"
 			require.NoError(t, progress.Start(t.Context(), fork.Hash(), ""))
 			require.NoError(t, progress.Start(t.Context(), parent.Hash(), ""))
-			require.NoError(t, progress.Plan(t.Context(), parent.Hash(), menu))
+			if mode != "restarting parent" {
+				require.NoError(t, progress.Plan(t.Context(), parent.Hash(), menu.Plans))
+			}
 			generated := make(chan string, 3)
 			replacement := &ai.MenuPlan{ResponseID: "fork response", Plans: []ai.RecipePlan{{Cuisine: "risotto"}}}
 			client := steeringAIClient{
@@ -110,7 +123,7 @@ func TestMealFork(t *testing.T) {
 				},
 				generate: func(_ context.Context, in []string, ref ai.ResponseRef) (*ai.Recipe, error) {
 					title := "risotto"
-					assert.Equal(t, ref.ID == "fork response", strings.Contains(strings.Join(in, " "), "vegetarian"))
+					assert.NotContains(t, strings.Join(in, " "), "vegetarian", "planner assigns per-recipe instructions")
 					if strings.Contains(strings.Join(in, " "), "tacos") {
 						title = "recovered tacos"
 						assert.Equal(t, menu.ResponseRef(), ref)
@@ -137,7 +150,10 @@ func TestMealFork(t *testing.T) {
 				t.Fatal("replacement did not start")
 			}
 			switch mode {
-			case "pending":
+			case "pending", "restarting parent":
+				if mode == "restarting parent" {
+					require.NoError(t, progress.Plan(ctx, parent.Hash(), menu.Plans))
+				}
 				require.NoError(t, rio.SaveRecipe(ctx, *tacos))
 				require.NoError(t, progress.RecipeReady(ctx, parent.Hash(), 1, tacos.ComputeHash()))
 			case "failed parent":
@@ -151,13 +167,58 @@ func TestMealFork(t *testing.T) {
 				assert.Contains(t, client.instructions[0], "vegetarian")
 			}
 			require.Len(t, got.list.Recipes, 3)
-			assert.Equal(t, "risotto", got.list.Recipes[0].Title)
-			assert.Equal(t, *soup, got.list.Recipes[2])
+			assert.Equal(t, "risotto", got.list.Recipes[2].Title)
+			assert.Equal(t, *soup, got.list.Recipes[1])
 			if mode == "failed parent" {
-				assert.Equal(t, "recovered tacos", got.list.Recipes[1].Title)
+				assert.Equal(t, "recovered tacos", got.list.Recipes[0].Title)
 			} else {
-				assert.Equal(t, *tacos, got.list.Recipes[1])
+				assert.Equal(t, *tacos, got.list.Recipes[0])
 				assert.Empty(t, generated)
+			}
+		})
+	}
+}
+
+func TestReplanningCountAndSharedFeedback(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		dismissed                  []int
+		defaultCount, plannerCount int
+		feedback, retained         []string
+	}{
+		{"add to menu", nil, 1, 2, nil, []string{"Curry", "Soup", "Tacos"}},
+		{"replace two with one", []int{0, 2}, 2, 1, []string{"Passed on Curry", "Passed on Tacos"}, []string{"Soup"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := []ai.Recipe{{Title: "Curry"}, {Title: "Soup"}, {Title: "Tacos"}}
+			parent := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+			ctx := t.Context()
+			rio := IO(cache.NewInMemoryCache())
+			require.NoError(t, rio.SaveParams(ctx, parent))
+			require.NoError(t, rio.SaveShoppingList(ctx, &ai.ShoppingList{Recipes: original, Plan: menuPlanForRecipes(original)}, parent.Hash()))
+			child := DefaultParams(parent.Location, parent.Date)
+			child.ParentHash = parent.Hash()
+			child.DismissedSlots = tc.dismissed
+			child.Instructions = "something vegetarian"
+			client := &captureRegenerateAIClient{menuPlan: &ai.MenuPlan{Plans: make([]ai.RecipePlan, tc.plannerCount)}, recipe: &ai.Recipe{Title: "New dinner"}}
+			g := newTestGenerator(t, client, &captureCritiqueService{}, fixedStaplesService{}, NoProgress{}, rio)
+			list, err := g.GenerateRecipes(ctx, child)
+			require.NoError(t, err)
+			assert.Equal(t, tc.defaultCount, client.menuPlanCount)
+			assert.Contains(t, client.menuPlanInstructions, child.Instructions)
+			for _, passed := range tc.feedback {
+				assert.Contains(t, client.menuPlanInstructions, passed)
+			}
+			if len(tc.dismissed) == 0 {
+				assert.Contains(t, client.menuPlanInstructions, "Suggest an additional meal for the menu.")
+			}
+			require.Len(t, list.Recipes, len(tc.retained)+tc.plannerCount)
+			for i, keep := range tc.retained {
+				assert.Equal(t, keep, list.Recipes[i].Title)
+				assert.Contains(t, client.menuPlanInstructions, "Keeping this meal; avoid repeating it: "+keep)
+			}
+			for _, newMeal := range list.Recipes[len(tc.retained):] {
+				assert.Equal(t, "New dinner", newMeal.Title)
 			}
 		})
 	}

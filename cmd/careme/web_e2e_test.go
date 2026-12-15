@@ -78,7 +78,7 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 	})
 	_, recipesBody := followUntilRecipes(t, client, initialRecipesURL, true /*expectProgress*/)
 
-	// Step 3: select one recipe to save and two to dismiss.
+	// Step 3: select one recipe to save.
 	recipesHash := extractRecipesHash(t, recipesBody)
 	recipeHashes := extractRecipeHashes(t, recipesBody)
 	if len(recipeHashes) < 3 {
@@ -90,14 +90,9 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 	_ = mustGetBody(t, client, srv.URL+"/recipe/"+url.PathEscape(savedHash))
 	dismissedHashes := recipeHashes[1:3]
 
-	// Step 4: persist selection immediately via HTMX.
+	// Step 4: persist the saved recipe via HTMX.
 	saveURL := srv.URL + "/recipe/" + url.PathEscape(savedHash) + "/save"
 	_ = mustPostFormBodyHTMX(t, client, saveURL, url.Values{"h": {recipesHash}})
-	for _, dismissed := range dismissedHashes {
-		dismissURL := srv.URL + "/recipe/" + url.PathEscape(dismissed) + "/dismiss"
-		_ = mustPostFormBodyHTMX(t, client, dismissURL, url.Values{"h": {recipesHash}})
-	}
-
 	// Step 5: finalize using server-side selection.
 	finalizeURL := srv.URL + "/recipes/" + url.PathEscape(recipesHash) + "/finalize"
 	finalizeRedirect := mustPostFormRedirectHTMX(t, client, finalizeURL, url.Values{})
@@ -200,16 +195,18 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 		t.Fatalf("expected recipe page to persist stars value, got body: %s", recipeBody)
 	}
 
-	// Step 8: change cooking preferences, then regenerate from the finalized page.
+	// Step 8: change cooking preferences, then replan from the original menu.
 	// The redirect must use the same hash as the generation started with those preferences.
 	_ = mustPostFormBody(t, client, srv.URL+"/user", url.Values{
 		"directive": {"No shellfish"},
 	})
 	finalizedBody = mustGetBody(t, client, srv.URL+finalizeRedirect)
-	regenerateHash := extractRecipesHash(t, finalizedBody)
+	require.NotContains(t, finalizedBody, `id="regenerateForm"`)
+	regenerateHash := recipesHash
 	regenerateURL := srv.URL + "/recipes/" + url.PathEscape(regenerateHash) + "/regenerate"
 	regenerateRedirect := mustPostFormRedirectHTMX(t, client, regenerateURL, url.Values{
 		"instructions": {"make it vegetarian"},
+		"dismissed":    {"1", "2"},
 	})
 	redirectURL, err := url.Parse(regenerateRedirect)
 	if err != nil {
@@ -225,7 +222,7 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 		if strings.Contains(body, "Recipe generation did not start.") {
 			t.Fatalf("regeneration redirect %q has no generation status", regenerateRedirect)
 		}
-		if strings.Contains(body, `/recipes/`+newHash+`/regenerate`) {
+		if !isGenerationProgress(body) && strings.Contains(body, `/recipes/`+newHash+`/regenerate`) {
 			if len(extractRecipeHashes(t, body)) < 2 {
 				t.Fatal("expected regenerated recipes alongside the saved recipe")
 			}
@@ -293,7 +290,7 @@ func TestChefNotesReturnToStoreForm(t *testing.T) {
 	assert.Contains(t, body, "Use beans &amp; rice.</textarea>")
 }
 
-func TestReplaceFinishedMealKeepsOtherRecipesAndOriginalLink(t *testing.T) {
+func TestDismissFinishedMealKeepsOtherRecipesAndOriginalLink(t *testing.T) {
 	srv := newTestServer(t)
 	defer srv.Close()
 	client := newTestClient(t)
@@ -303,17 +300,17 @@ func TestReplaceFinishedMealKeepsOtherRecipesAndOriginalLink(t *testing.T) {
 	before := extractRecipeHashes(t, source)
 	require.Len(t, before, 3)
 
-	replace := "/recipes/" + extractRecipesHash(t, source) + "/slots/1/replace"
+	replace := "/recipes/" + extractRecipesHash(t, source) + "/regenerate"
 	require.Contains(t, source, replace)
-	note := url.Values{"instructions": {"make it vegetarian"}}
+	note := url.Values{"instructions": {"make it vegetarian"}, "dismissed": {"1"}}
 	forkURL := mustStartRecipeGeneration(t, client, srv.URL+replace, note)
 	_, fork := followUntilRecipes(t, client, forkURL, true)
 	after := extractRecipeHashes(t, fork)
 	require.Len(t, after, 3)
 	assert.NotEqual(t, extractRecipesHash(t, source), extractRecipesHash(t, fork))
 	assert.Equal(t, before[0], after[0])
-	assert.NotEqual(t, before[1], after[1])
-	assert.Equal(t, before[2], after[2])
+	assert.Equal(t, before[2], after[1])
+	assert.NotContains(t, before, after[2])
 	assert.Equal(t, before, extractRecipeHashes(t, mustGetBody(t, client, sourceURL)))
 }
 

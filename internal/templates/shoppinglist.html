@@ -30,10 +30,6 @@
       <p class="text-center text-sm text-ink-500">Planned by Careme.</p>
     </section>
   </main>
-  <!-- Outside the polling fragment so a refresh cannot interrupt editing. -->
-  <dialog id="meal-replacement" aria-labelledby="meal-replacement-title"
-          class="m-auto w-full max-w-md rounded-2xl border border-brand-100 p-6 text-ink-700 shadow-xl backdrop:bg-black/40"></dialog>
-  <script src="{{AssetPath}}meal-replacement.js"></script>
   <script src="/static/htmx@2.0.10.js"></script>
   <script src="{{AssetPath}}share.js"></script>
   {{template "clerk_refresh.html" .}}
@@ -138,7 +134,7 @@ hx-sync="this:drop"
         {{end}}
       </div>
       {{$hasDetails := or .Ingredients .Instructions}}
-      {{if or .ReplaceIndex .Ready $hasDetails}}
+      {{if or .SlotIndex .Ready $hasDetails}}
       <div class="flex flex-wrap items-center gap-3 sm:col-start-1 sm:row-start-2">
         {{template "shopping_recipe_actions" .}}
         {{if $hasDetails}}
@@ -219,28 +215,18 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_recipe_actions"}}
-{{if .ReplaceIndex}}
-<button type="button" aria-haspopup="dialog" aria-controls="meal-replacement"
-        data-replacement-form="replacement-form-{{.ReplaceIndex}}"
-        class="inline-flex items-center justify-center rounded-lg border-2 border-action-red-500 bg-action-red-50 px-4 py-2 text-sm font-medium text-action-red-700 transition hover:bg-action-red-100 focus:outline-none focus:ring-2 focus:ring-action-red-300 focus:ring-offset-2">
-  Replace
-</button>
-<template id="replacement-form-{{.ReplaceIndex}}">
-  <form method="post" action="/recipes/{{.ShoppingListHash}}/slots/{{.ReplaceIndex}}/replace" class="space-y-4">
-    <h2 id="meal-replacement-title" class="text-2xl font-semibold text-brand-700">Replace {{.Title}}?</h2>
-    <label class="block text-sm font-medium text-ink-700" for="meal-replacement-note">Note to chef</label>
-    <input id="meal-replacement-note" name="instructions" type="text" autofocus placeholder="e.g. make it vegetarian"
-           class="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400">
-    <div class="flex flex-wrap justify-end gap-3">
-      <button type="submit" class="rounded-lg bg-brand-600 px-4 py-2 font-semibold text-white hover:bg-brand-700">Try again, chef</button>
-      <button type="submit" formmethod="dialog" class="rounded-lg px-4 py-2 font-medium text-ink-700">Cancel</button>
-    </div>
-  </form>
-</template>
+{{if .SlotIndex}}
+<label class="inline-flex cursor-pointer">
+  <input type="checkbox" name="dismissed" value="{{.SlotIndex}}" form="regenerateForm"
+         id="dismiss-slot-{{.ShoppingListHash}}-{{.SlotIndex}}" hx-preserve{{if .SlotDismissed}} checked{{end}}
+         aria-label="Dismiss {{.Title}}" class="peer sr-only">
+  <span class="rounded-lg border-2 border-action-red-500 bg-action-red-50 px-4 py-2 text-sm font-medium text-action-red-700 hover:bg-action-red-100 peer-checked:hidden peer-focus-visible:ring-2 peer-focus-visible:ring-action-red-300">Dismiss</span>
+  <span class="hidden rounded-lg border-2 border-ink-500 px-4 py-2 text-sm font-medium text-ink-700 peer-checked:inline-block peer-focus-visible:ring-2 peer-focus-visible:ring-brand-400">Undo dismissal</span>
+</label>
 {{end}}
 {{if .Ready}}
 <div class="shopping-recipe-actions flex flex-wrap items-center gap-3"
-     hx-vals='{"h":"{{.ShoppingListHash}}"{{if .ReplaceIndex}},"slot":"{{.ReplaceIndex}}"{{end}}}'>
+     hx-vals='{"h":"{{.ShoppingListHash}}"{{if .SlotIndex}},"slot":"{{.SlotIndex}}"{{end}}}'>
   {{if .Dismissed}}
   {{if .ServerSignedIn}}
   <button type="button"
@@ -268,7 +254,7 @@ hx-sync="this:drop"
     ✓ Added
   </span>
   {{end}}
-  {{if .ServerSignedIn}}
+  {{if and .ServerSignedIn (not .SlotIndex)}}
   <button type="button"
           hx-post="/recipe/{{.Hash}}/dismiss"
           hx-target="closest .shopping-recipe-card"
@@ -316,6 +302,52 @@ hx-sync="this:drop"
   {{end}}
 {{end}}
 
+{{define "menu_steering"}}
+{{if .Planning}}
+{{if .UseTodaysIngredients}}
+<form id="regenerateForm"
+      method="POST"
+      action="/recipes">
+  <input type="hidden" name="location" value="{{.Location.ID}}" />
+  <div class="sticky top-3 z-20 -mx-2 px-2 pb-4">
+    <div class="friendly-card-soft flex flex-col gap-3 border border-brand-100 bg-brand-50/80 p-4 shadow-sm backdrop-blur-[2px] sm:flex-row sm:items-center sm:justify-between">
+      <p class="text-sm text-ink-600">
+        Using ingredients from <span class="font-semibold text-brand-700">{{.DateDisplay}}</span>.
+      </p>
+      <button type="submit"
+              class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
+        Use today's ingredients
+      </button>
+    </div>
+  </div>
+</form>
+{{else}}
+<form id="regenerateForm"
+      method="POST"
+      action="/recipes/{{.Hash}}/regenerate"
+      hx-post="/recipes/{{.Hash}}/regenerate"
+      hx-params="instructions,dismissed"
+      hx-swap="none">
+  <div class="sticky top-3 z-20 -mx-2 px-2 pb-4">
+    <div class="friendly-card-soft flex flex-col gap-2 border border-brand-100 bg-brand-50/80 p-4 shadow-sm backdrop-blur-[2px] sm:flex-row sm:items-center sm:gap-3">
+      <label for="instructions" class="text-sm font-medium text-ink-700 sm:w-32">Note to chef</label>
+      <input id="instructions" hx-preserve
+             type="text"
+             name="instructions"
+             value="{{.PendingInstructions}}"
+             placeholder="{{if .Instructions}}{{.Instructions}}{{else}}e.g. make it vegetarian{{end}}"
+             class="w-full flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-ink-900 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400" />
+      <button type="submit"
+              class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
+        Try again, chef
+      </button>
+    </div>
+  </div>
+</form>
+{{end}}
+{{end}}
+{{end}}
+
 {{define "shopping_ready"}}
         <div id="shopping-content" class="p-8">
           {{if .HelpMessage}}
@@ -336,47 +368,7 @@ hx-sync="this:drop"
           </aside>
           {{end}}
 
-          {{if .UseTodaysIngredients}}
-          <form id="regenerateForm"
-                method="POST"
-                action="/recipes">
-            <input type="hidden" name="location" value="{{.Location.ID}}" />
-            <div class="sticky top-3 z-20 -mx-2 px-2 pb-4">
-              <div class="friendly-card-soft flex flex-col gap-3 border border-brand-100 bg-brand-50/80 p-4 shadow-sm backdrop-blur-[2px] sm:flex-row sm:items-center sm:justify-between">
-                <p class="text-sm text-ink-600">
-                  Using ingredients from <span class="font-semibold text-brand-700">{{.DateDisplay}}</span>.
-                </p>
-                <button type="submit"
-                        class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
-                  Use today's ingredients
-                </button>
-              </div>
-            </div>
-          </form>
-          {{else}}
-          <form id="regenerateForm"
-                method="POST"
-                action="/recipes/{{.Hash}}/regenerate"
-                hx-post="/recipes/{{.Hash}}/regenerate"
-                hx-params="instructions"
-                hx-swap="none">
-            <div class="sticky top-3 z-20 -mx-2 px-2 pb-4">
-              <div class="friendly-card-soft flex flex-col gap-2 border border-brand-100 bg-brand-50/80 p-4 shadow-sm backdrop-blur-[2px] sm:flex-row sm:items-center sm:gap-3">
-                <label for="instructions" class="text-sm font-medium text-ink-700 sm:w-32">Note to chef</label>
-                <input id="instructions"
-                       type="text"
-                       name="instructions"
-                       value="{{.PendingInstructions}}"
-                       placeholder="{{if .Instructions}}{{.Instructions}}{{else}}e.g. make it vegetarian{{end}}"
-                       class="w-full flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-ink-900 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400" />
-                <button type="submit"
-                        class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
-                  Try again, chef
-                </button>
-              </div>
-            </div>
-          </form>
-          {{end}}
+          {{template "menu_steering" .}}
 
           <div class="mt-8 space-y-8">
             {{range .Recipes}}

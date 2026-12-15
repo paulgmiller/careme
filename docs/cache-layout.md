@@ -72,23 +72,12 @@ Within a given cache backend, keys with `/` become subdirectories (filesystem) o
 
 ## Key Prefixes
 
-Replacing one meal forks the menu. The source menu hash, the selected meal index,
-the trimmed note to the chef, and the retained saved or hidden selections identify
-the replacement request. Its parameters use the existing `params/` prefix and
-create-only write, so repeated submissions can share a generation. The source
-menu continues to serve its original recipes.
-
-Generation saves the complete menu plan before publishing its meal slots. A fork
-reads the saved plan to continue the planner conversation while the source is still cooking.
-Completed menus carry their plan in the shopping list. The fork reuses
-reviewed source recipes by hash. If the source fails before publishing a retained
-recipe, the fork generates that recipe from its original plan.
-
-Whole-generation web retries persist `retry_of` in the existing `params/` payload.
-Its parent generation hash contributes to the new hash only when present, so
-existing hashes stay unchanged. Concurrent retries of the same parent share one
-successor, selected by the existing create-only parameter write. The successor
-has its own status and shopping list. Each URL remains independently shareable.
+Generation saves the ordered menu and the planner's response reference under
+`menuplan/<hash>` before publishing recipe progress. “Try again, chef” derives
+a new menu hash from the source menu and the submitted choices. It reads the
+source plan to continue the conversation and reuses completed recipes. A kept
+meal still in progress can finish on the original menu. If that generation
+fails, the new menu can generate the meal from the original plan.
 
 New recipe parameters retain the actual store-local timestamp, including its time
 of day. Timezone resolution preserves the instant; it does not select a shopping
@@ -120,7 +109,7 @@ Wine cache keys keep their existing calendar-date and style hashing formula.
 | `location/` | JSON `locations.Location` keyed by store ID for providers without a location-cache version | `internal/locations/storage.go` location lookups and searches | `internal/locations/storage.go` lookup by ID |
 | `location/kroger-v2/` | JSON `locations.Location` keyed by Kroger store ID, preserving the API chain name | Kroger location lookups and searches via `internal/locations/storage.go` | Kroger lookup by ID via `internal/locations/storage.go` |
 | `shoppinglist/` | JSON `ai.ShoppingList` keyed by shopping hash; created atomically with `IfNoneMatch`, retaining the first completed result. Regeneration and finalization use hashes derived from their new parameters. | `internal/recipes/io.go` (`SaveShoppingList`) | `internal/recipes/io.go` (`FromCache`) |
-| `menuplan/` | JSON `ai.MenuPlan` keyed by generation hash, including ordered meals, response ID, and prompt-cache key. Concurrent generators use the first saved plan. | `internal/recipes/io.go` (`saveMenuPlan`) | Pending meal replacement |
+| `menuplan/` | JSON `ai.MenuPlan` keyed by generation hash, including ordered meals, response ID, and prompt-cache key. Concurrent generators use the first saved plan. | `internal/recipes/io.go` (`saveMenuPlan`) | Menu regeneration |
 | `kroger_cart_tokens/` | AES-GCM encrypted Kroger OAuth tokens keyed by Careme user ID | Kroger order handler OAuth callback and refresh | Kroger order handler |
 | `mock_order_transfers/` | Shared cart-transfer results for all location IDs when mocks are enabled, keyed by authenticated user and idempotency key | Mock order POST | Mock order view builder and local cart-review route |
 | `lfm_mock_order_transfers/` | Preview LFM mock carts, keyed by authenticated user and idempotency key | LFM mock transfer POST | LFM preview order view and local mock cart review |

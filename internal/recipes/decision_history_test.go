@@ -56,6 +56,25 @@ func TestAugmentParamsRecipeCooldowns(t *testing.T) {
 
 type failedDecisionCache struct{ cache.ListCache }
 
+func TestSubmittedMenuDismissals(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	user, err := s.storage.FromRequest(t.Context(), httptest.NewRequest(http.MethodGet, "/", nil), s.clerk)
+	require.NoError(t, err)
+	soup, tacos, curry := ai.Recipe{Title: "Soup"}, ai.Recipe{Title: "Tacos"}, ai.Recipe{Title: "Curry"}
+	require.NoError(t, s.storage.SetRecipesSaved(user, true, userRecipe(soup), userRecipe(tacos)))
+	for range 2 {
+		require.NoError(t, s.recordMenuDismissals(user, []ai.Recipe{tacos, curry}))
+	}
+	stored, err := s.storage.GetByID(user.ID)
+	require.NoError(t, err)
+	require.Len(t, stored.LastRecipes, 1)
+	assert.Equal(t, soup.ComputeHash(), stored.LastRecipes[0].Hash)
+	require.Len(t, stored.DismissedRecipes, 2)
+	assert.Equal(t, tacos.ComputeHash(), stored.DismissedRecipes[0].Hash)
+	assert.Equal(t, curry.ComputeHash(), stored.DismissedRecipes[1].Hash)
+}
+
 func (c failedDecisionCache) Put(ctx context.Context, key, value string, opts cache.PutOptions) error {
 	if strings.HasPrefix(key, "users/") {
 		return errors.New("user storage unavailable")

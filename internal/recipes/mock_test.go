@@ -169,19 +169,19 @@ func TestMockForkReplacesOnlyRequestedMeal(t *testing.T) {
 	require.NoError(t, statuses.Start(ctx, parent.Hash(), "planning"))
 	original, err := m.GenerateRecipes(ctx, parent)
 	require.NoError(t, err)
-	recipes := make([]*ai.Recipe, len(original.Recipes))
-	for i := range original.Recipes {
-		recipes[i] = &original.Recipes[i]
-	}
-	fork, err := forkParams(parent, parent.Hash(), 1, "something different", *original.Plan, recipes)
-	require.NoError(t, err)
+	require.NoError(t, IO(c).SaveParams(ctx, parent))
+	require.NoError(t, IO(c).SaveShoppingList(ctx, original, parent.Hash()))
+	fork := DefaultParams(parent.Location, parent.Date)
+	fork.ParentHash = parent.Hash()
+	fork.DismissedSlots = []int{1}
+	fork.Instructions = "something different"
 	require.NoError(t, statuses.Start(ctx, fork.Hash(), "planning"))
 	result, err := m.GenerateRecipes(ctx, fork)
 	require.NoError(t, err)
 	require.Len(t, result.Recipes, 3)
 	assert.Equal(t, original.Recipes[0], result.Recipes[0])
-	assert.NotEqual(t, original.Recipes[1].Title, result.Recipes[1].Title)
-	assert.Equal(t, original.Recipes[2], result.Recipes[2])
+	assert.NotEqual(t, original.Recipes[1].Title, result.Recipes[2].Title)
+	assert.Equal(t, original.Recipes[2], result.Recipes[1])
 }
 
 func TestMockGenerateRecipes_KeepsSavedOrder(t *testing.T) {

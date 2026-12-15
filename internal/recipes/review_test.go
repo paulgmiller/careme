@@ -41,7 +41,7 @@ func TestDraftCardHasDetailsButNoLinksOrAdd(t *testing.T) {
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	progress := s.generationStatuses.(*status.Store)
 	require.NoError(t, progress.Start(t.Context(), p.Hash(), "Reviewing"))
-	require.NoError(t, progress.Plan(t.Context(), p.Hash(), ai.MenuPlan{Plans: []ai.RecipePlan{{Cuisine: "Italian"}}}))
+	require.NoError(t, progress.Plan(t.Context(), p.Hash(), []ai.RecipePlan{{Cuisine: "Italian"}}))
 	recipe := ai.Recipe{Title: "Dinner", Instructions: []string{"Cook the beans."}, OriginHash: p.Hash()}
 	require.NoError(t, s.SaveRecipe(t.Context(), recipe))
 	require.NoError(t, progress.RecipeDraft(t.Context(), p.Hash(), 0, recipe.ComputeHash()))

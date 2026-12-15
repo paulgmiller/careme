@@ -338,7 +338,7 @@ func TestRecipeHistoryTransitions(t *testing.T) {
 	user := &utypes.User{ID: "history", ShoppingDay: time.Saturday.String(), Email: []string{"history@example.com"}, LastRecipes: []utypes.Recipe{old}}
 	for _, saved := range []bool{true, true, false, false, true} {
 		recipe := utypes.Recipe{Title: "Pasta", Hash: "pasta", CreatedAt: now}
-		require.NoError(t, storage.SetRecipeSaved(user, recipe, saved))
+		require.NoError(t, storage.SetRecipesSaved(user, saved, recipe))
 		loaded, err := storage.GetByID(user.ID)
 		require.NoError(t, err)
 		if saved {

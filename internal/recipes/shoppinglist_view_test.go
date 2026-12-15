@@ -505,8 +505,8 @@ func TestFormatShoppingListHTML_ShowsSaveButHidesOtherMutationsWhenSignedOut(t *
 	if !strings.Contains(html, "Build Shopping List") {
 		t.Error("shopping list HTML should show finalize action when signed out")
 	}
-	if strings.Contains(html, `id="dismiss-`) {
-		t.Error("shopping list HTML should hide dismiss controls when signed out")
+	if !strings.Contains(html, `name="dismissed" value="0" form="regenerateForm"`) {
+		t.Error("guests should be able to stage a dismissal")
 	}
 	if !strings.Contains(html, `href="/sign-in?return_to_b64=`) {
 		t.Error("shopping list HTML should render a header sign-in link when signed out")
@@ -664,7 +664,7 @@ func TestShoppingPageAndSelectionRenderSameCard(t *testing.T) {
 	index := 0
 	assert.NoError(t, writeShoppingRecipeCard(&card, recipe, shoppingRecipeInput{
 		ShoppingListHash: "list-hash",
-		ReplaceIndex:     &index,
+		SlotIndex:        &index,
 		ServerSignedIn:   true,
 		Saved:            true,
 		Ready:            true,
@@ -674,6 +674,34 @@ func TestShoppingPageAndSelectionRenderSameCard(t *testing.T) {
 	assert.Contains(t, full.String(), card.String())
 	assert.Contains(t, fragment.String(), card.String())
 	assert.Equal(t, hash, page.Recipes[0].Hash)
+}
+
+func TestMenuSteeringAvailability(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		built     bool
+		purchases []shoppingPurchaseGroup
+		want      bool
+	}{
+		{name: "ready guest menu", want: true},
+		{name: "built list", purchases: []shoppingPurchaseGroup{}},
+		{name: "built list with changed selection", built: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view, err := newShoppingListPageView(t.Context(), shoppingListViewInput{
+				params: DefaultParams(&locations.Location{ID: "70000123"}, time.Now()),
+				list:   list, hash: "menu", built: tc.built, purchases: tc.purchases,
+				pendingInstructions: "Less spice", stagedDismissals: []string{"0"},
+			})
+			require.NoError(t, err)
+			var page bytes.Buffer
+			require.NoError(t, templates.ShoppingList.Execute(&page, view))
+			html := page.String()
+			assert.Equal(t, tc.want, strings.Contains(html, `value="Less spice"`))
+			assert.Equal(t, tc.want, strings.Contains(html, `id="dismiss-slot-menu-0" hx-preserve checked`))
+			assert.NotContains(t, html, `meal-replacement`)
+		})
+	}
 }
 
 func TestShoppingImagesPollIndependently(t *testing.T) {

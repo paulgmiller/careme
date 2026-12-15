@@ -33,7 +33,7 @@ func TestSaveUserRecipe(t *testing.T) {
 	}
 
 	// Save recipes to user profile
-	if err := storage.SetRecipeSaved(testUser, userRecipe(savedRecipe), true /* saved */); err != nil {
+	if err := storage.SetRecipesSaved(testUser, true /* saved */, userRecipe(savedRecipe)); err != nil {
 		t.Fatalf("failed to save recipes to user profile: %v", err)
 	}
 
@@ -83,7 +83,7 @@ func TestSaveUserRecipe_NoDuplicates(t *testing.T) {
 	}
 
 	// Save recipes to user profile
-	if err := storage.SetRecipeSaved(testUser, userRecipe(savedRecipe), true /* saved */); err != nil {
+	if err := storage.SetRecipesSaved(testUser, true /* saved */, userRecipe(savedRecipe)); err != nil {
 		t.Fatalf("failed to save recipes to user profile: %v", err)
 	}
 

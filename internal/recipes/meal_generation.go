@@ -10,13 +10,13 @@ import (
 
 // Each worker owns one index. A fork can reuse a reviewed recipe while the
 // replacement worker prepares the new meal.
-func (g *generatorService) generatePlannedRecipes(ctx context.Context, p *generatorParams, proposed *ai.MenuPlan, ingredients map[string]ai.InputIngredient) (*ai.ShoppingList, error) {
+func (g *generatorService) generatePlannedRecipes(ctx context.Context, p *generatorParams, proposed *ai.MenuPlan, ingredients map[string]ai.InputIngredient, source *menuSource) (*ai.ShoppingList, error) {
 	hash := p.Hash()
 	menu, err := g.saver.saveMenuPlan(ctx, hash, proposed)
 	if err != nil {
 		return nil, fmt.Errorf("save menu plan: %w", err)
 	}
-	if err := g.statusWriter.Plan(ctx, hash, *menu); err != nil {
+	if err := g.statusWriter.Plan(ctx, hash, menu.Plans); err != nil {
 		return nil, fmt.Errorf("publish meal plan: %w", err)
 	}
 	g.writeStatus(ctx, hash, menu.String())
@@ -27,7 +27,18 @@ func (g *generatorService) generatePlannedRecipes(ctx context.Context, p *genera
 	var workers sync.WaitGroup
 	for i, plan := range menu.Plans {
 		workers.Go(func() {
-			recipe, err := g.resolveMeal(ctx, p, i, plan, menu.ResponseRef(), ingredients)
+			var recipe *ai.Recipe
+			var err error
+			response := menu.ResponseRef()
+			if source != nil && i < len(source.kept) {
+				recipe, err = g.parentRecipe(ctx, source, p.ParentHash, source.kept[i])
+				if original := source.Menu.ResponseRef(); original.ID != "" {
+					response = original
+				}
+			}
+			if err == nil && recipe == nil {
+				recipe, err = g.generateMeal(ctx, p, i, plan, response, ingredients)
+			}
 			if err == nil {
 				err = g.statusWriter.RecipeReady(ctx, hash, i, recipe.ComputeHash())
 			}
@@ -45,16 +56,7 @@ func (g *generatorService) generatePlannedRecipes(ctx context.Context, p *genera
 	return &ai.ShoppingList{Plan: menu, Recipes: append(recipes, p.Saved...)}, nil
 }
 
-func (g *generatorService) resolveMeal(ctx context.Context, p *generatorParams, index int, plan ai.RecipePlan, response ai.ResponseRef, ingredients map[string]ai.InputIngredient) (*ai.Recipe, error) {
-	if fork := p.Fork; fork != nil && index != fork.Index {
-		retained, err := g.parentRecipe(ctx, fork, index)
-		if err != nil || retained != nil {
-			return retained, err
-		}
-		if original := fork.Menu.ResponseRef(); original.ID != "" {
-			response = original
-		}
-	}
+func (g *generatorService) generateMeal(ctx context.Context, p *generatorParams, index int, plan ai.RecipePlan, response ai.ResponseRef, ingredients map[string]ai.InputIngredient) (*ai.Recipe, error) {
 	ctx, span := tracer.Start(ctx, "recipes.generate.single")
 	defer span.End()
 	instructions := plan.Instructions()

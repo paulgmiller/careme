@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"careme/internal/ai"
@@ -27,13 +26,14 @@ const (
 var nowFn = time.Now
 
 type generatorParams struct {
-	Location     *locations.Location `json:"location,omitempty"`
-	Date         time.Time           `json:"date"`
-	Instructions string              `json:"instructions,omitempty"`
-	Directive    string              `json:"directive,omitempty"` // this is the new one that will be used. Can remove GenerationPrompt after a while.
-	LastRecipes  []string            `json:"-"`                   // this doesn't get populated until after save.
-	Fork         *mealFork           `json:"meal_fork,omitempty"`
-	RetryOf      string              `json:"retry_of,omitempty"`
+	Location       *locations.Location `json:"location,omitempty"`
+	Date           time.Time           `json:"date"`
+	Instructions   string              `json:"instructions,omitempty"`
+	Directive      string              `json:"directive,omitempty"` // this is the new one that will be used. Can remove GenerationPrompt after a while.
+	LastRecipes    []string            `json:"-"`                   // this doesn't get populated until after save.
+	ParentHash     string              `json:"parent_hash,omitempty"`
+	DismissedSlots []int               `json:"dismissed_slots,omitempty"`
+	AddedSlots     map[int]string      `json:"added_slots,omitempty"`
 	// UserID         string      `json:"user_id,omitempty"`
 	// ideally this would be a section and we'd fetch titles and other things as needed
 	// as is this records a selectio at the time of a regeneration
@@ -76,14 +76,9 @@ func (g *generatorParams) Hash() string {
 	for _, dismissed := range g.Dismissed {
 		lo.Must(io.WriteString(fnv, "dismissed"+dismissed.ComputeHash()))
 	}
-	if f := g.Fork; f != nil {
-		lo.Must(io.WriteString(fnv, "fork:"))
-		// Snapshot contents may change as the parent completes. Identity depends
-		// only on the action and the selection the viewer carries forward.
-		lo.Must0(json.NewEncoder(fnv).Encode([]any{f.ParentHash, f.Index, strings.TrimSpace(f.Note), f.Selection.SavedHashes, f.Selection.DismissedHashes}))
-	}
-	if g.RetryOf != "" {
-		lo.Must(io.WriteString(fnv, "retry:"+g.RetryOf))
+	if g.ParentHash != "" {
+		lo.Must(io.WriteString(fnv, "menu:"))
+		lo.Must0(json.NewEncoder(fnv).Encode([]any{g.ParentHash, g.DismissedSlots, g.AddedSlots}))
 	}
 	return base64.RawURLEncoding.EncodeToString(fnv.Sum(nil))
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -28,8 +27,6 @@ type Slot struct {
 	RecipeHash string        `json:"recipe_hash,omitempty"`
 	Reviewed   bool          `json:"reviewed,omitempty"`
 }
-
-var ErrInvalidSlot = errors.New("invalid meal slot")
 
 type Status struct {
 	Slots    []Slot
@@ -155,7 +152,7 @@ func (ss *Store) Complete(ctx context.Context, hash, newHash string) error {
 }
 
 // Plan publishes placeholders before any recipe workers start.
-func (ss *Store) Plan(ctx context.Context, hash string, menu ai.MenuPlan) error {
+func (ss *Store) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 
@@ -166,8 +163,8 @@ func (ss *Store) Plan(ctx context.Context, hash string, menu ai.MenuPlan) error 
 	if stored.failed() != "" || stored.Redirect != "" {
 		return fmt.Errorf("generation %s is no longer running", hash)
 	}
-	stored.Slots = make([]Slot, len(menu.Plans))
-	for i, plan := range menu.Plans {
+	stored.Slots = make([]Slot, len(plans))
+	for i, plan := range plans {
 		stored.Slots[i].Plan = plan
 	}
 	return ss.save(ctx, hash, stored)

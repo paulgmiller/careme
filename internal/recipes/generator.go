@@ -34,8 +34,8 @@ type staplesService interface {
 }
 
 type recipeSaver interface {
+	menuSourceStore
 	saveMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error)
-	SingleFromCache(context.Context, string) (*ai.Recipe, error)
 	SaveRecipe(ctx context.Context, recipes ai.Recipe) error
 }
 
@@ -46,7 +46,7 @@ type recipeCritiquer interface {
 
 type statusWriter interface {
 	Load(context.Context, string) (status.Status, error)
-	Plan(ctx context.Context, hash string, menu ai.MenuPlan) error
+	Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error
 	RecipeReady(ctx context.Context, hash string, index int, recipeHash string) error
 	RecipeDraft(ctx context.Context, hash string, index int, recipeHash string) error
 	Update(ctx context.Context, hash string, message string) error
@@ -56,7 +56,7 @@ type statusWriter interface {
 // is controlled by their job context rather than the interactive status timeout.
 type NoProgress struct{}
 
-func (NoProgress) Plan(context.Context, string, ai.MenuPlan) error        { return nil }
+func (NoProgress) Plan(context.Context, string, []ai.RecipePlan) error    { return nil }
 func (NoProgress) RecipeReady(context.Context, string, int, string) error { return nil }
 func (NoProgress) RecipeDraft(context.Context, string, int, string) error { return nil }
 func (NoProgress) Update(context.Context, string, string) error           { return nil }
@@ -113,7 +113,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	hash := p.Hash()
 	start := time.Now()
 
-	if p.Fork != nil || p.isRegeneration() {
+	if p.isRegeneration() {
 		slog.InfoContext(ctx, "Regenerating recipes for location", "location", p.String(), "dismissed_count", len(p.Dismissed))
 		ctx, span := tracer.Start(ctx, "recipes.regenerate")
 		defer span.End()
@@ -129,17 +129,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 			// TODO make configurable?
 			return ing.Grade == nil || ing.Grade.Score > producescore.IngredientGradeCutoff
 		})
-		if p.Fork != nil {
-			return g.generateFork(ctx, p, ingredients)
-		}
-		regenInstructions := regenerateInstructions(p)
-		ingMap := inputIngredientMap(ingredients)
-		replacmentCount := max(len(p.Dismissed), 1) // if no dismissed then just regenerate one and hope for better, if dismissed then regenerate all dismissed
-		plan, err := g.replacementMenuPlan(ctx, p.previousMenuPlanResponse(), regenInstructions, replacmentCount)
-		if err != nil {
-			return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
-		}
-		list, err := g.generatePlannedRecipes(ctx, p, plan, ingMap)
+		list, err := g.regenerateMenu(ctx, p, ingredients)
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate replacement recipes with AI: %w", err)
 		}
@@ -184,7 +174,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		return nil, fmt.Errorf("failed to plan recipe variety: %w", err)
 	}
 
-	list, err := g.generatePlannedRecipes(ctx, p, menuPlan, ingMap)
+	list, err := g.generatePlannedRecipes(ctx, p, menuPlan, ingMap, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate recipes with AI: %w", err)
 	}
@@ -193,7 +183,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 }
 
 func (p *generatorParams) isRegeneration() bool {
-	return len(p.Dismissed) > 0 || len(p.Saved) > 0 || strings.TrimSpace(p.previousMenuPlanResponse().ID) != ""
+	return p.ParentHash != "" || len(p.Dismissed) > 0 || len(p.Saved) > 0 || strings.TrimSpace(p.previousMenuPlanResponse().ID) != ""
 }
 
 func (g *generatorService) replacementMenuPlan(ctx context.Context, previous ai.ResponseRef, instructions []string, count int) (*ai.MenuPlan, error) {

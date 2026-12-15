@@ -10,7 +10,7 @@ import (
 	"careme/internal/locations"
 )
 
-func TestFormatShoppingListHTML_ContainsAddHideAndDetailsButtons(t *testing.T) {
+func TestFormatShoppingListHTML_ContainsAddDismissAndDetailsButtons(t *testing.T) {
 	t.Parallel()
 	// Create a shopping list with multiple recipes
 	multiRecipeList := ai.ShoppingList{
@@ -50,15 +50,15 @@ func TestFormatShoppingListHTML_ContainsAddHideAndDetailsButtons(t *testing.T) {
 	if !strings.Contains(html, `hx-post="/recipe/`) || !strings.Contains(html, `/save"`) {
 		t.Error("HTML should contain HTMX save action")
 	}
-	if !strings.Contains(html, `hx-post="/recipe/`) || !strings.Contains(html, `/dismiss"`) {
-		t.Error("HTML should contain HTMX dismiss action")
+	if !strings.Contains(html, `type="checkbox" name="dismissed"`) || !strings.Contains(html, `form="regenerateForm"`) {
+		t.Error("Dismiss should stage a slot for the menu form")
 	}
 
 	if !strings.Contains(html, `Add`) {
 		t.Error("HTML should contain Add label text")
 	}
-	if !strings.Contains(html, `Hide`) {
-		t.Error("HTML should contain Hide label text")
+	if !strings.Contains(html, `Undo dismissal`) {
+		t.Error("HTML should offer a way to undo a staged dismissal")
 	}
 	if !strings.Contains(html, `Details`) {
 		t.Error("HTML should contain Details button text")
@@ -89,8 +89,8 @@ func TestFormatShoppingListHTML_ContainsAddHideAndDetailsButtons(t *testing.T) {
 	if !strings.Contains(html, `/recipes/`) || !strings.Contains(html, `/regenerate"`) {
 		t.Error("HTML should submit regenerate with POST endpoint")
 	}
-	if !strings.Contains(html, `hx-params="instructions"`) {
-		t.Error("HTML regenerate form should submit only instructions")
+	if !strings.Contains(html, `hx-params="instructions,dismissed"`) {
+		t.Error("HTML regenerate form should submit instructions and staged dismissals")
 	}
 
 	// Check that recipes are present with their titles
@@ -156,8 +156,8 @@ func TestFormatShoppingListHTML_EnablesFinalizeWhenRecipeSaved(t *testing.T) {
 	if !strings.Contains(html, `hx-post="/recipes/`) || !strings.Contains(html, `/finalize"`) {
 		t.Error("HTML should submit finalize with HTMX POST when a recipe is saved")
 	}
-	if !strings.Contains(html, `/dismiss"`) {
-		t.Error("added recipe should show a hide action")
+	if !strings.Contains(html, `name="dismissed" value="0"`) {
+		t.Error("added recipe should allow staging a dismissal")
 	}
 	if strings.Contains(html, `/save"`) {
 		t.Error("added recipe should not show an active add action")
@@ -193,7 +193,7 @@ func TestFormatShoppingListHTML_EnablesFinalizeWhenRecipeSaved(t *testing.T) {
 	}
 }
 
-func TestFormatShoppingListHTML_ShowsRestoreOnlyWhenRecipeHidden(t *testing.T) {
+func TestFormatShoppingListHTML_PreviouslyHiddenMealStartsChecked(t *testing.T) {
 	t.Parallel()
 	listWithDismissedRecipe := ai.ShoppingList{
 		Recipes: []ai.Recipe{
@@ -215,26 +215,11 @@ func TestFormatShoppingListHTML_ShowsRestoreOnlyWhenRecipeHidden(t *testing.T) {
 	formatShoppingListHTMLForTest(t.Context(), p, listWithDismissedRecipe, true, selection, w)
 	html := assertHTTPSuccess(t, w)
 
-	if !strings.Contains(html, `/save"`) {
-		t.Error("hidden recipe should show a restore action")
+	if !strings.Contains(html, `id="dismiss-slot-`+p.Hash()+`-0" hx-preserve checked`) {
+		t.Error("expected the previously hidden meal to be staged for dismissal")
 	}
-	if strings.Contains(html, `/dismiss"`) {
-		t.Error("hidden recipe should not show an active hide action")
-	}
-	if !strings.Contains(html, `Restore`) {
-		t.Error("hidden recipe should show restore action")
-	}
-	if strings.Contains(html, `Hide`) {
-		t.Error("hidden recipe should not show hide action")
-	}
-	if strings.Contains(html, `Dismissed`) {
-		t.Error("hidden recipe should not show dismissed status text")
-	}
-	if strings.Contains(html, `✓ Added`) {
-		t.Error("hidden recipe should not show added status text")
-	}
-	if strings.Contains(html, `Details`) {
-		t.Error("hidden recipe should not show details action")
+	if strings.Contains(html, "Restore") {
+		t.Error("an open menu should let the user undo the staged dismissal")
 	}
 }
 

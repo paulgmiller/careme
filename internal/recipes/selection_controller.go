@@ -90,7 +90,7 @@ func (s *server) saveRecipeForUser(ctx context.Context, currentUser *utypes.User
 	if err != nil {
 		return nil, fmt.Errorf("load recipe: %w", err)
 	}
-	if err := s.storage.SetRecipeSaved(currentUser, userRecipe(*recipe), true /* saved */); err != nil {
+	if err := s.storage.SetRecipesSaved(currentUser, true /* saved */, userRecipe(*recipe)); err != nil {
 		return nil, fmt.Errorf("save recipe to user profile: %w", err)
 	}
 
@@ -153,7 +153,7 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, recipeErr, "failed to dismiss recipe", "step", "load recipe", "hash", recipeHash)
 		return
 	}
-	if err := s.storage.SetRecipeSaved(currentUser, userRecipe(*recipe), false /* saved */); err != nil {
+	if err := s.storage.SetRecipesSaved(currentUser, false /* saved */, userRecipe(*recipe)); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to dismiss recipe", "step", "record dismissal")
 		return
 	}
@@ -173,12 +173,12 @@ func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.Respon
 	}
 
 	// HTMX replaces the recipe card and updates the shopping list section out of band.
-	var replaceIndex *int
+	var slotIndex *int
 	if index, err := strconv.Atoi(r.FormValue("slot")); err == nil && index >= 0 {
-		replaceIndex = &index
+		slotIndex = &index
 	}
 	if err := writeShoppingRecipeCard(&response, recipe, shoppingRecipeInput{
-		ReplaceIndex:       replaceIndex,
+		SlotIndex:          slotIndex,
 		Saved:              saved,
 		Dismissed:          !saved,
 		ShoppingListHash:   shoppingListHash,
@@ -241,6 +241,14 @@ func isSingleRecipeAction(r *http.Request) bool {
 
 func userRecipe(recipe ai.Recipe) utypes.Recipe {
 	return utypes.Recipe{Title: recipe.Title, Hash: recipe.ComputeHash(), CreatedAt: time.Now()}
+}
+
+func (s *server) recordMenuDismissals(user *utypes.User, recipes []ai.Recipe) error {
+	history := make([]utypes.Recipe, 0, len(recipes))
+	for _, recipe := range recipes {
+		history = append(history, userRecipe(recipe))
+	}
+	return s.storage.SetRecipesSaved(user, false, history...)
 }
 
 func writeShoppingRecipeCard(writer io.Writer, recipe ai.Recipe, state shoppingRecipeInput) error {

@@ -409,20 +409,25 @@ func normalizeEmail(email string) string {
 	return strings.TrimSpace(strings.ToLower(email))
 }
 
-// SetRecipeSaved records the latest save or dismissal in the user's recipe history.
-func (s *Storage) SetRecipeSaved(user *utypes.User, recipe utypes.Recipe, saved bool) error {
+// SetRecipesSaved records the menu's decisions in a single profile update.
+func (s *Storage) SetRecipesSaved(user *utypes.User, saved bool, recipes ...utypes.Recipe) error {
+	if len(recipes) == 0 {
+		return nil
+	}
 	if user == nil {
 		return fmt.Errorf("user is required")
 	}
-	if strings.TrimSpace(recipe.Hash) == "" {
-		return fmt.Errorf("recipe hash is required")
-	}
-	user.LastRecipes = slices.DeleteFunc(user.LastRecipes, func(r utypes.Recipe) bool { return r.Hash == recipe.Hash })
-	user.DismissedRecipes = slices.DeleteFunc(user.DismissedRecipes, func(r utypes.Recipe) bool { return r.Hash == recipe.Hash })
-	if saved {
-		user.LastRecipes = append(user.LastRecipes, recipe)
-	} else {
-		user.DismissedRecipes = append(user.DismissedRecipes, recipe)
+	for _, recipe := range recipes {
+		if strings.TrimSpace(recipe.Hash) == "" {
+			return fmt.Errorf("recipe hash is required")
+		}
+		user.LastRecipes = slices.DeleteFunc(user.LastRecipes, func(r utypes.Recipe) bool { return r.Hash == recipe.Hash })
+		user.DismissedRecipes = slices.DeleteFunc(user.DismissedRecipes, func(r utypes.Recipe) bool { return r.Hash == recipe.Hash })
+		if saved {
+			user.LastRecipes = append(user.LastRecipes, recipe)
+		} else {
+			user.DismissedRecipes = append(user.DismissedRecipes, recipe)
+		}
 	}
 	return s.Update(user)
 }

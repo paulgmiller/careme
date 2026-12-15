@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
-	"math/rand"
-	"time"
 
 	"careme/internal/ai"
 
@@ -408,47 +405,21 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 		statusWriter: m.statuses,
 		postJobs:     m.postJobs,
 	}
-	if p.Fork != nil {
-		return g.generateFork(ctx, p, nil)
+	if p.ParentHash != "" {
+		return g.regenerateMenu(ctx, p, nil)
 	}
-	originHash := p.Hash()
-	// Keep the planning stage observable in local mock mode.
-	if err := mockGenerationDelay(ctx); err != nil {
+	var exclude []string
+	for _, recipe := range p.Saved {
+		exclude = append(exclude, recipe.Title)
+	}
+	for _, recipe := range p.Dismissed {
+		exclude = append(exclude, recipe.Title)
+	}
+	plan, err := g.aiClient.CreateMenuPlan(ctx, p.Location, nil, exclude, p.Date, nil, max(3-len(p.Saved), 0))
+	if err != nil {
 		return nil, err
 	}
-
-	// Select 3 random recipes from the pool of 20
-	// Create a new random generator with current time as seed
-	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
-	toGenerate := 3 - len(p.Saved)
-	var selectedRecipes []ai.Recipe
-	seen := map[string]bool{}
-	for _, s := range append(p.Saved, p.Dismissed...) {
-		seen[s.ComputeHash()] = true
-	}
-	indices := rng.Perm(len(mockRecipes)) // just shuffle?
-	for _, idx := range indices {
-		if toGenerate <= 0 {
-			break
-		}
-		mr := mockRecipes[idx]
-		if _, found := seen[mr.ComputeHash()]; !found {
-			mr.OriginHash = originHash
-			mr.ResponseID = uuid.NewString()
-
-			slog.InfoContext(ctx, "adding", "title", mr.Title)
-			selectedRecipes = append(selectedRecipes, mr)
-			toGenerate--
-		}
-	}
-	plan := &ai.MenuPlan{ResponseID: uuid.NewString()}
-	categories := []ai.MealCategory{ai.MealCategoryHealthy, ai.MealCategoryFancy, ai.MealCategoryLocal, ai.MealCategoryDifferent}
-	for i := range selectedRecipes {
-		recipe := &selectedRecipes[i]
-		recipe.PlanCategory = categories[i%len(categories)]
-		plan.Plans = append(plan.Plans, ai.RecipePlan{Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: recipe.PlanCategory})
-	}
-	return g.generatePlannedRecipes(ctx, p, plan, nil)
+	return g.generatePlannedRecipes(ctx, p, plan, nil, nil)
 }
 
 func (m mock) RegenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
