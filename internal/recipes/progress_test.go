@@ -149,9 +149,11 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.NotContains(t, body, "Considering 12 out of 30 ingredients")
 	assert.NotContains(t, body, "shopping-recipe-pending-")
 	assert.Contains(t, body, `/recipe/`+ready.ComputeHash()+`/save`)
+	assert.Contains(t, body, "Restore")
 	accepted = save(ready.ComputeHash())
 	require.Equal(t, http.StatusOK, accepted.Code, accepted.Body.String())
 	assert.Contains(t, accepted.Body.String(), `/recipes/`+hash+`/finalize`)
+	assert.Contains(t, poll(true), `/recipe/`+ready.ComputeHash()+`/dismiss`)
 	assert.Contains(t, poll(false), "Recipe added")
 	s.Wait()
 }

@@ -136,8 +136,7 @@ func (s *server) handleOfflineRecipeCache(w http.ResponseWriter, r *http.Request
 			http.Error(w, "no valid session found", http.StatusUnauthorized)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load user for offline recipe cache", "error", err)
-		http.Error(w, "unable to load account", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "unable to load account", "step", "load user for offline recipe cache")
 		return
 	}
 
@@ -164,8 +163,7 @@ func (s *server) handleExists(w http.ResponseWriter, r *http.Request) {
 	}
 	exists, err := s.exists(clerkUserID)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "auth user exists lookup failed", "clerk_user_id", clerkUserID, "error", err)
-		http.Error(w, "unable to check account", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "unable to check account", "step", "auth user exists lookup failed", "clerk_user_id", clerkUserID)
 		return
 	}
 
@@ -200,8 +198,7 @@ func (s *server) handleRemoveUserRecipe(w http.ResponseWriter, r *http.Request) 
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil {
 		if !errors.Is(err, auth.ErrNoSession) {
-			slog.ErrorContext(ctx, "failed to get clerk user ID", "error", err)
-			http.Error(w, "unable to load account", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "unable to load account", "step", "get clerk user ID")
 			return
 		}
 		http.Error(w, "no valid session found", http.StatusUnauthorized)
@@ -211,8 +208,7 @@ func (s *server) handleRemoveUserRecipe(w http.ResponseWriter, r *http.Request) 
 	recipeHash := strings.TrimSpace(r.FormValue("hash"))
 	removed, err := s.storage.removeRecipe(currentUser, recipeHash)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to update user when removing recipe", "error", err)
-		http.Error(w, "unable to save preferences", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "unable to save preferences", "step", "update user when removing recipe")
 		return
 	}
 	if !removed {
@@ -238,8 +234,7 @@ func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil {
 		if !errors.Is(err, auth.ErrNoSession) {
-			slog.ErrorContext(ctx, "failed to get clerk user ID", "error", err)
-			http.Error(w, "unable to load account", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "unable to load account", "step", "get clerk user ID")
 			return
 		}
 		// if session expires this is less than optimal. We want to give them just the
@@ -277,8 +272,7 @@ func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := s.storage.Update(currentUser); err != nil {
-			slog.ErrorContext(ctx, "failed to update user", "error", err)
-			http.Error(w, "unable to save preferences", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "unable to save preferences", "step", "update user")
 			return
 		}
 		success = true
@@ -289,8 +283,7 @@ func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 	userForTemplate := &userCopy
 	partner, err := s.storage.partner(currentUser)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to resolve partner", "user_id", currentUser.ID, "error", err)
-		http.Error(w, "unable to load partner", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "unable to load partner", "step", "resolve partner", "user_id", currentUser.ID)
 		return
 	}
 	partnerEmail := ""
@@ -343,8 +336,7 @@ func (s *server) handleUser(w http.ResponseWriter, r *http.Request) {
 		PartnerStage:      partnerStage,
 	}
 	if err := s.userTmpl.Execute(w, data); err != nil {
-		slog.ErrorContext(ctx, "user template execute error", "error", err)
-		http.Error(w, "template error", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "template error", "step", "user template execute error")
 	}
 }
 
@@ -427,8 +419,7 @@ func (s *server) handleFavorite(w http.ResponseWriter, r *http.Request) {
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil {
 		if !errors.Is(err, auth.ErrNoSession) {
-			slog.ErrorContext(ctx, "failed to get clerk user ID", "error", err)
-			http.Error(w, "unable to load account", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "unable to load account", "step", "get clerk user ID")
 			return
 		}
 		w.Header().Set("HX-Redirect", "/")
@@ -452,8 +443,7 @@ func (s *server) handleFavorite(w http.ResponseWriter, r *http.Request) {
 		currentUser.MailOptIn = true
 	}
 	if err := s.storage.Update(currentUser); err != nil {
-		slog.ErrorContext(ctx, "failed to update user", "error", err)
-		http.Error(w, "unable to save preferences", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "unable to save preferences", "step", "update user")
 		return
 	}
 	w.Header().Set("HX-Refresh", "true")
@@ -489,8 +479,7 @@ func (s *server) handleUnsubscribe(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid unsubscribe link", http.StatusBadRequest)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load user for unsubscribe", "user_id", userID, "error", err)
-		http.Error(w, "unable to process request", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "unable to process request", "step", "load user for unsubscribe", "user_id", userID)
 		return
 	}
 	want := s.unsubscribeFactory.UnsubscribeToken(currentUser.ID)
@@ -500,8 +489,7 @@ func (s *server) handleUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	currentUser.MailOptIn = false
 	if err := s.storage.Update(currentUser); err != nil {
-		slog.ErrorContext(ctx, "failed to disable mail opt in", "user_id", userID, "error", err)
-		http.Error(w, "unable to process request", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "unable to process request", "step", "disable mail opt in", "user_id", userID)
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")

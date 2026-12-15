@@ -13,6 +13,7 @@ import (
 	"careme/internal/providers/fullcircle"
 	"careme/internal/providers/imperfectfoods"
 	"careme/internal/providers/kroger"
+	"careme/internal/providers/lfm"
 	"careme/internal/providers/mnfoodclub"
 	"careme/internal/providers/smithbrothersfarms"
 	"careme/internal/recipes"
@@ -28,6 +29,9 @@ func TestRegisteredProvidersOwnHashPolicy(t *testing.T) {
 		provider cachekey.StoreHasher
 	}{
 		{"70500874", kroger.NewIdentityProvider()},
+		{"localfoodmarektplace_localyokels", lfm.NewIdentityProvider()},
+		{"lfm_redhills", lfm.NewIdentityProvider()},
+		{"lfm_highcountryfoodhub", lfm.NewIdentityProvider()},
 		{"imperfectfoods_demo", imperfectfoods.NewIdentityProvider()},
 		{"safeway_1142", albertsons.NewIdentityProvider()},
 		{"aldi_F100", aldi.NewIdentityProvider()},

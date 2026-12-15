@@ -41,12 +41,13 @@ type shoppingIngredientsResponse struct {
 }
 
 const shoppingPurchaseInstructions = `Merge the recipe ingredients using the supplied matching catalog.
-Combine entries with the same nonempty product id, and equivalent pantry foods without ids. Keep different product ids and incompatible forms distinct. Convert compatible units only when unambiguous; preserve distinct amounts when conversion is uncertain. Return each item's original id and first name; pantry items use an empty id.
+Combine entries with the same nonempty product id, and equivalent pantry foods without ids. Keep different product ids and incompatible forms distinct. Convert compatible units only when unambiguous; preserve distinct amounts when conversion is uncertain. Return every nonempty ingredient id exactly as supplied, including leading zeros and all wine ids, even when buy is null. Use the first name for each id. Only ingredients that started with an empty id are pantry items.
 needed is the combined recipe amount with units, before rounding for purchases. Usage notes such as "divided" do not add quantities. Remove or update approximate count annotations when merging changes their amount.
 buy is a JSON number giving the multiple of the matching catalog product's size to buy. It must have no units or words. For fixed-size products, round up to the smallest whole multiple that covers needed: 40 oz needed with a 16 oz size means needed="40 oz", buy=3; 24 oz needed with a 32 oz size means buy=1. For count-based sizes, 10 eggs needed with a 6-egg size means buy=2.
-For wine quantities expressed in bottles, each bottle counts as one catalog package, so 2 bottles means buy=2 regardless of the volume printed on the bottle.
-For products sold by weight, buy may be fractional: 8 oz needed for a product priced per 1 lb means buy=0.5. Only use fractional buying when the catalog indicates sale by weight. Never invent a size or conversion; never assume weight per clove, bunch, or cup.
-Set buy to null for pantry items, missing catalog products, empty sizes, or uncertain conversions. Retain needed for all items. Return every item in items.`
+For fixed packages, decide how many packages cover needed even when recipe and catalog units differ. Use a typical weight for the specific food and preparation to estimate volume-to-weight conversions when the package count is clear. Keep needed in recipe units. Do not treat fluid ounces as ounces of weight or use one density for all foods.
+For matched wine bottles, always use the bottle count as buy, regardless of the volume printed on the bottle. For example, 1 bottle with size 750 ml means buy=1, and 2 bottles means buy=2.
+For products sold by weight, buy may be fractional: 8 oz needed for a product priced per 1 lb means buy=0.5. Only use fractional buying when the catalog indicates sale by weight. Never invent a size or assume weight per clove or bunch.
+Set buy to null for pantry items, missing catalog products, empty sizes, or when conversion uncertainty could change the purchase quantity. Retain needed for all items. Return every item in items.`
 
 // MergeShoppingQuantities returns shopping amounts using a pre-matched catalog.
 func (c *client) MergeShoppingQuantities(ctx context.Context, ingredients []Ingredient, catalog []InputIngredient) ([]ShoppingItem, error) {
@@ -55,10 +56,10 @@ func (c *client) MergeShoppingQuantities(ctx context.Context, ingredients []Ingr
 	}
 	products := make([]InputIngredient, len(catalog))
 	byID := make(map[string]InputIngredient, len(catalog))
-	ids := make(map[string]bool, len(ingredients))
+	missingIDs := make(map[string]bool, len(ingredients))
 	for _, ingredient := range ingredients {
 		if ingredient.ProductID != "" {
-			ids[ingredient.ProductID] = true
+			missingIDs[ingredient.ProductID] = true
 		}
 	}
 	for i, product := range catalog {
@@ -99,8 +100,11 @@ func (c *client) MergeShoppingQuantities(ctx context.Context, ingredients []Ingr
 		return nil, fmt.Errorf("decode shopping ingredients: %w", err)
 	}
 	for _, item := range merged.Items {
-		if item.ProductID != "" && !ids[item.ProductID] {
+		if _, known := missingIDs[item.ProductID]; item.ProductID != "" && !known {
 			return nil, fmt.Errorf("shopping merge returned unknown product %q", item.ProductID)
+		}
+		if item.ProductID != "" {
+			missingIDs[item.ProductID] = false
 		}
 		if item.Buy != nil {
 			_, ok := byID[item.ProductID]
@@ -112,6 +116,11 @@ func (c *client) MergeShoppingQuantities(ctx context.Context, ingredients []Ingr
 			if *item.Buy <= 0 {
 				return nil, fmt.Errorf("shopping buy quantity must be positive for %q", item.Name)
 			}
+		}
+	}
+	for id, missing := range missingIDs {
+		if missing {
+			return nil, fmt.Errorf("shopping merge omitted product %q", id)
 		}
 	}
 	return merged.Items, nil

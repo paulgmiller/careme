@@ -6,10 +6,10 @@
 <body class="min-h-screen bg-gradient-to-b from-brand-50 to-white antialiased">
   {{GoogleTagNoScript}}
   <div class="print-hidden">{{template "seasonal_background" .}}</div>
-  <main class="recipe-page relative z-10 px-4 py-10">
+  <main class="recipe-page relative z-10 px-4 py-4 sm:py-10">
     <section class="mx-auto w-full max-w-4xl space-y-8">
       <div class="recipe-shell rounded-2xl border border-brand-100 bg-white/90 shadow-xl">
-        <div class="print-hidden border-b border-brand-100 p-8">
+        <div class="print-hidden border-b border-brand-100 p-4 sm:p-8">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
               <h1 class="font-display text-4xl font-extrabold tracking-tight text-brand-700">
@@ -31,23 +31,21 @@
           </div>
         </div>
 
-        <div class="p-8 space-y-8">
-          <article class="printable-recipe relative space-y-6 rounded-2xl border border-brand-100 bg-white/95 p-6 shadow-md">
-            <div class="print-hidden absolute right-4 top-4 flex items-center gap-2">
-              {{template "recipe_share_button" .}}
-              <button type="button"
-                      onclick="window.print()"
-                      class="inline-flex size-10 items-center justify-center rounded-lg bg-brand-600 text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2"
-                      aria-label="Print recipe"
-                      title="Print recipe">
-                {{template "icon_print" .}}
-              </button>
-            </div>
+        <div class="space-y-8 p-4 sm:p-8">
+          <article class="printable-recipe space-y-6 sm:rounded-2xl sm:border sm:border-brand-100 sm:bg-white/95 sm:p-6 sm:shadow-md">
             <header class="space-y-2">
-              <h2 class="pr-24 font-display text-3xl font-semibold text-brand-700">{{.Recipe.Title}}</h2>
+              <h2 class="font-display text-3xl font-semibold text-brand-700">{{.Recipe.Title}}</h2>
               <p class="text-sm text-gray-500">{{.Recipe.Description}}</p>
-              <div class="mt-4 flex flex-wrap items-center gap-3 print-hidden">
+              <div class="print-hidden flex flex-wrap items-center gap-2 pt-2">
                 {{template "recipe_save_action" .}}
+                {{template "recipe_share_button" .}}
+                <button type="button"
+                        onclick="window.print()"
+                        class="inline-flex size-10 items-center justify-center rounded-lg bg-brand-600 text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2"
+                        aria-label="Print recipe"
+                        title="Print recipe">
+                  {{template "icon_print" .}}
+                </button>
               </div>
             </header>
 
@@ -134,45 +132,49 @@
             </div>
 
             {{if .ServerSignedIn }}
-            <form method="POST"
-                  action="/recipe/{{.RecipeHash}}/question"
-                  hx-post="/recipe/{{.RecipeHash}}/question"
-                  hx-target="#question-thread"
-                  hx-swap="outerHTML"
-                  hx-disabled-elt="#question,#ask-question-submit"
-                  hx-on::before-request="document.getElementById('ask-question-submit').textContent='Asking...'; document.getElementById('question-error').classList.add('hidden');"
-                  hx-on::after-request="document.getElementById('ask-question-submit').textContent='Ask'; if(event.detail.successful){ this.reset(); }"
-                  hx-on::response-error="document.getElementById('question-error').classList.remove('hidden');"
-                  class="flex flex-col gap-3 sm:flex-row sm:items-center">
-              <label for="question" class="text-sm font-medium text-gray-700 sm:w-40">Ask Careme</label>
-              <textarea id="question"
-                     rows="1"
-                     name="question"
-                     placeholder="e.g. Can I swap the protein?"
-                     style="field-sizing: content; min-height: 2.625rem; max-height: 12rem; overflow-y: auto;"
-                     class="w-full flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400"></textarea>
-              <input type="hidden" name="recipe_title" value="{{.Recipe.Title}}" />
-              <input id="question-response-id" type="hidden" name="response_id" value="{{.ResponseID}}" />
-              <input id="question-prompt-cache-key" type="hidden" name="prompt_cache_key" value="{{.PromptCacheKey}}" />
-              <div class="flex items-center gap-2">
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <form method="POST"
+                    action="/recipe/{{.RecipeHash}}/question"
+                    hx-post="/recipe/{{.RecipeHash}}/question"
+                    {{if .QuestionDraft}}hx-replace-url="/recipe/{{.RecipeHash}}#question"{{end}}
+                    hx-target="#question-thread"
+                    hx-swap="outerHTML"
+                    hx-disabled-elt="#question,#ask-question-submit"
+                    hx-on::before-request="document.getElementById('ask-question-submit').textContent='Asking...'; document.getElementById('question-error').classList.add('hidden');"
+                    hx-on::after-request="document.getElementById('ask-question-submit').textContent='Ask'; if(event.detail.successful){ this.elements.question.value = ''; }"
+                    hx-on::response-error="document.getElementById('question-error').classList.remove('hidden');"
+                    class="flex min-w-0 flex-1 flex-col items-start gap-3 sm:flex-row sm:items-center">
+                <label for="question" class="text-sm font-medium text-gray-700 sm:w-40">Ask Careme</label>
+                <textarea id="question"
+                       rows="1"
+                       name="question"
+                       placeholder="e.g. Can I swap the protein?"
+                       style="field-sizing: content; min-height: 2.625rem; max-height: 12rem; overflow-y: auto;"
+                       class="w-full min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400">
+{{.QuestionDraft}}</textarea>
+                <input type="hidden" name="recipe_title" value="{{.Recipe.Title}}" />
+                <input id="question-response-id" type="hidden" name="response_id" value="{{.ResponseID}}" />
+                <input id="question-prompt-cache-key" type="hidden" name="prompt_cache_key" value="{{.PromptCacheKey}}" />
                 <button type="submit"
                         id="ask-question-submit"
                         class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-brand-400 disabled:text-white/90">
                   Ask
                 </button>
-                <button type="button"
-                        id="cooked-feedback-button"
-                        hx-post="/recipe/{{.RecipeHash}}/feedback"
-                        hx-vals='{"cooked":"true"}'
-                        hx-swap="none"
-                        hx-sync="#feedback-panel:queue last"
-                        hx-disabled-elt="#cooked-feedback-button"
-                        onclick="document.getElementById('feedback-panel').classList.remove('hidden'); document.getElementById('feedback-status').textContent='';"
+              </form>
+              <form method="POST"
+                    action="/recipe/{{.RecipeHash}}/feedback"
+                    hx-post="/recipe/{{.RecipeHash}}/feedback"
+                    hx-swap="none"
+                    hx-sync="#feedback-panel:queue last"
+                    hx-disabled-elt="#cooked-feedback-button"
+                    hx-on::before-request="document.getElementById('feedback-panel').classList.remove('hidden'); document.getElementById('feedback-status').textContent='';">
+                <input type="hidden" name="cooked" value="true" />
+                <button type="submit" id="cooked-feedback-button"
                         class="inline-flex items-center justify-center rounded-lg border border-brand-300 bg-white px-4 py-2.5 text-sm font-semibold text-brand-700 shadow-sm transition hover:border-brand-400 hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2 disabled:cursor-not-allowed disabled:text-brand-400">
                   {{if .Feedback.Cooked}}Update feedback{{else}}I cooked it!{{end}}
                 </button>
-              </div>
-            </form>
+              </form>
+            </div>
             <p id="question-error" class="hidden text-sm font-medium text-red-700">Could not answer your question. Please try again.</p>
             {{else}}
             <a href="{{SignInPath (print "/recipe/" .RecipeHash)}}"
@@ -333,7 +335,7 @@
 
 {{define "recipe_save_action"}}
 {{if .OriginHash}}
-<div class="recipe-save-action pt-2">
+<div class="recipe-save-action">
   {{if and .ServerSignedIn .Saved}}
   <button type="button"
           hx-post="/recipe/{{.RecipeHash}}/dismiss"

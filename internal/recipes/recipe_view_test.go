@@ -2,6 +2,7 @@ package recipes
 
 import (
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -200,9 +201,21 @@ func TestFormatRecipeHTML_NoFinalizeOrRegenerate(t *testing.T) {
 	if !strings.Contains(html, `hx-on::response-error=`) {
 		t.Error("recipe HTML should define htmx response-error behavior")
 	}
-	if !strings.Contains(html, "I cooked it!") {
-		t.Error("recipe HTML should contain I cooked it button")
+	forms := regexp.MustCompile(`(?s)<form\b[^>]*>.*?</form>`).FindAllString(html, -1)
+	var askForm, cookedForm string
+	for _, form := range forms {
+		if strings.Contains(form, `id="ask-question-submit"`) {
+			askForm = form
+		}
+		if strings.Contains(form, `id="cooked-feedback-button"`) {
+			cookedForm = form
+		}
 	}
+	assert.Contains(t, askForm, `hx-post="/recipe/`+recipe.ComputeHash()+`/question"`)
+	assert.Contains(t, askForm, `name="question"`)
+	assert.Contains(t, cookedForm, `hx-post="/recipe/`+recipe.ComputeHash()+`/feedback"`)
+	assert.Contains(t, cookedForm, `name="cooked" value="true"`)
+	assert.NotContains(t, cookedForm, `name="question"`)
 	if !strings.Contains(html, `name="stars"`) {
 		t.Error("recipe HTML should contain stars feedback controls")
 	}
@@ -483,7 +496,7 @@ func TestFormatRecipeThreadHTML_SortsNewestFirst(t *testing.T) {
 		PromptCacheKey: "careme:store-day:v1:test",
 	}, "recipe123")
 	require.NoError(t, err)
-	renderHTML(w, templates.Recipe, "recipe_thread", view)
+	renderHTML(t.Context(), w, templates.Recipe, "recipe_thread", view)
 	body := assertHTTPSuccess(t, w)
 
 	newerIndex := strings.Index(body, "newer question")
@@ -513,7 +526,7 @@ func TestFormatRecipeThreadHTML_RendersEmptyContinuationFields(t *testing.T) {
 	w := httptest.NewRecorder()
 	view, err := newRecipeThreadView(nil, true, ai.ResponseRef{}, "recipe123")
 	require.NoError(t, err)
-	renderHTML(w, templates.Recipe, "recipe_thread", view)
+	renderHTML(t.Context(), w, templates.Recipe, "recipe_thread", view)
 	body := assertHTTPSuccess(t, w)
 
 	assert.Contains(t, body, `name="response_id" value=""`)
@@ -541,7 +554,7 @@ func TestRecipeAnswersRenderLimitedMarkdown(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			renderHTML(w, templates.Recipe, tc.template, tc.view)
+			renderHTML(t.Context(), w, templates.Recipe, tc.template, tc.view)
 			body := assertHTTPSuccess(t, w)
 			isValidHTML(t, body)
 			assert.Contains(t, body, "<strong>1 cup dry basmati rice</strong>")
