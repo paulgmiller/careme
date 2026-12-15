@@ -223,6 +223,8 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	menuResponse := menuPlan.ResponseRef()
 
 	g.writeStatus(ctx, hash, menuPlan.String())
+	// TODO: Cache initial and replacement menu plans separately before recipe generation
+	// so pending cards can read the plan without copying it into generation status.
 	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
 		return nil, fmt.Errorf("publish meal plan: %w", err)
 	}
