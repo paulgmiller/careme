@@ -690,7 +690,7 @@ func (s *server) paramsForReplacement(ctx context.Context, hash string, index in
 	}
 	// Snapshot in menu order so identical selections share a fork across viewers.
 	for i, recipe := range fork.Fork.Recipes {
-		if i == index {
+		if i == index || recipe == nil {
 			continue
 		}
 		hash := recipe.ComputeHash()
@@ -713,17 +713,53 @@ func (p *generatorParams) baseSelection() recipeSelection {
 func (s *server) forkFromMenu(ctx context.Context, parent *generatorParams, hash string, index int, note string) (*generatorParams, error) {
 	var menu ai.MenuPlan
 	list, err := s.FromCache(ctx, hash)
+	if err == nil {
+		if list.Plan != nil {
+			menu = *list.Plan
+			// Finalization stores the selected recipes alongside the original full plan.
+			// Their ordering may differ, so describe those meals from their recipes.
+			if len(parent.Saved) == len(list.Recipes) {
+				menu.Plans = nil
+			}
+		}
+		return forkParams(parent, hash, index, note, menu, recipePointers(list.Recipes))
+	}
+	if !errors.Is(err, cache.ErrNotFound) {
+		return nil, err
+	}
+
+	progress, err := s.generationStatuses.Load(ctx, hash)
 	if err != nil {
 		return nil, err
 	}
-	if list.Plan != nil {
-		menu = *list.Plan
-		// Finalized lists can reorder or omit meals from the original plan.
-		if len(parent.Saved) == len(list.Recipes) {
-			menu.Plans = nil
+	if len(progress.Slots) == 0 {
+		return nil, status.ErrInvalidSlot
+	}
+	menu.ResponseID = progress.Response.ID
+	menu.PromptCacheKey = progress.Response.PromptCacheKey
+	// A nil entry follows the original run until that meal is reviewed.
+	recipes := make([]*ai.Recipe, len(progress.Slots))
+	for i, slot := range progress.Slots {
+		menu.Plans = append(menu.Plans, slot.Plan)
+		if slot.Reviewed {
+			recipes[i], err = s.SingleFromCache(ctx, slot.RecipeHash)
+			if err != nil {
+				return nil, fmt.Errorf("load reviewed meal: %w", err)
+			}
+		} else if parent.Fork != nil && i != parent.Fork.Index && i < len(parent.Fork.Recipes) {
+			recipes[i] = parent.Fork.Recipes[i]
 		}
 	}
-	return forkParams(parent, hash, index, note, menu, list.Recipes)
+	recipes = append(recipes, recipePointers(parent.Saved)...)
+	return forkParams(parent, hash, index, note, menu, recipes)
+}
+
+func recipePointers(recipes []ai.Recipe) []*ai.Recipe {
+	refs := make([]*ai.Recipe, len(recipes))
+	for i := range recipes {
+		refs[i] = &recipes[i]
+	}
+	return refs
 }
 
 // best effort attempt to set favorite store if non is thre

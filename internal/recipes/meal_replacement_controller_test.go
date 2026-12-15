@@ -56,12 +56,13 @@ func TestMealReplacementHTTP(t *testing.T) {
 	p.Instructions = "Keep dinner simple"
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	hash := p.Hash()
+	progress := s.generationStatuses.(*status.Store)
 	menu := ai.MenuPlan{ResponseID: "parent-response", Plans: []ai.RecipePlan{{Cuisine: "Tacos"}, {Cuisine: "Curry"}}}
-	original := &ai.ShoppingList{Plan: &menu, Recipes: []ai.Recipe{{Title: "Tacos"}, {Title: "Curry"}}}
-	require.NoError(t, s.SaveShoppingList(t.Context(), original, hash))
+	require.NoError(t, progress.Start(t.Context(), hash, status.InitialMessage))
+	require.NoError(t, progress.Plan(t.Context(), hash, menu))
 	path := "/recipes/" + hash + "/slots/1/replace"
 
-	// Two replicas receive the same request for a finished menu.
+	// Two replicas receive the same form from a live menu before either recipe finishes.
 	var replies [2]*httptest.ResponseRecorder
 	var wg sync.WaitGroup
 	for i, handler := range []http.Handler{mux, replicaMux} {
@@ -83,6 +84,9 @@ func TestMealReplacementHTTP(t *testing.T) {
 		assert.Equal(t, fork.Hash(), target.Query().Get("h"))
 	}
 
+	// A form opened on a pending card still addresses the same meal after it finishes.
+	original := &ai.ShoppingList{Plan: &menu, Recipes: []ai.Recipe{{Title: "Tacos"}, {Title: "Curry"}}}
+	require.NoError(t, s.SaveShoppingList(t.Context(), original, hash))
 	after := mealPost(mux, path, "make it vegetarian", false)
 	require.Equal(t, http.StatusSeeOther, after.Code)
 	target, err := url.Parse(after.Header().Get("Location"))

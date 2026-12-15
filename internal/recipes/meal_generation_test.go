@@ -71,7 +71,7 @@ func TestMealCompletionFailureDoesNotPublishReviewedRecipe(t *testing.T) {
 }
 
 func TestMealFork(t *testing.T) {
-	for _, mode := range []string{"completed", "legacy completed"} {
+	for _, mode := range []string{"completed", "legacy completed", "pending", "failed parent"} {
 		t.Run(mode, func(t *testing.T) {
 			c := cache.NewInMemoryCache()
 			progress := status.NewStore(c)
@@ -80,13 +80,20 @@ func TestMealFork(t *testing.T) {
 			menu := ai.MenuPlan{ResponseID: "parent response", PromptCacheKey: "parent routing", Plans: []ai.RecipePlan{{Cuisine: "curry"}, {Cuisine: "tacos"}}}
 			tacos := &ai.Recipe{Title: "original tacos", OriginHash: parent.Hash(), ResponseID: "exact result"}
 			soup := &ai.Recipe{Title: "saved soup"}
-			recipes := []ai.Recipe{{Title: "curry"}, *tacos, *soup}
+			recipes := []*ai.Recipe{nil, nil, soup}
 			if mode == "legacy completed" {
 				menu = ai.MenuPlan{}
+			}
+			if mode == "completed" || mode == "legacy completed" {
+				recipes[0] = &ai.Recipe{Title: "curry"}
+				recipes[1] = tacos
 			}
 			fork, err := forkParams(parent, parent.Hash(), 0, "  vegetarian  ", menu, recipes)
 			require.NoError(t, err)
 			require.NoError(t, progress.Start(t.Context(), fork.Hash(), ""))
+			require.NoError(t, progress.Start(t.Context(), parent.Hash(), ""))
+			require.NoError(t, progress.Plan(t.Context(), parent.Hash(), menu))
+			generated := make(chan string, 3)
 			replacement := &ai.MenuPlan{ResponseID: "fork response", Plans: []ai.RecipePlan{{Cuisine: "risotto"}}}
 			client := steeringAIClient{
 				captureGenerateAIClient: &captureGenerateAIClient{menuPlan: replacement},
@@ -97,20 +104,51 @@ func TestMealFork(t *testing.T) {
 					return replacement, nil
 				},
 				generate: func(_ context.Context, in []string, ref ai.ResponseRef) (*ai.Recipe, error) {
-					assert.Equal(t, "fork response", ref.ID)
-					assert.Contains(t, strings.Join(in, " "), "vegetarian")
-					return &ai.Recipe{Title: "risotto", ResponseID: "risotto"}, nil
+					title := "risotto"
+					assert.Equal(t, ref.ID == "fork response", strings.Contains(strings.Join(in, " "), "vegetarian"))
+					if strings.Contains(strings.Join(in, " "), "tacos") {
+						title = "recovered tacos"
+						assert.Equal(t, menu.ResponseRef(), ref)
+					}
+					generated <- title
+					return &ai.Recipe{Title: title, ResponseID: title}, nil
 				},
 			}
 			g := newTestGenerator(t, client, steeringCritiquer{critique: func(context.Context, ai.Recipe) (*ai.RecipeCritique, error) {
 				return &ai.RecipeCritique{OverallScore: 10}, nil
 			}}, fixedStaplesService{}, progress, rio)
-			got, err := g.GenerateRecipes(t.Context(), fork)
-			require.NoError(t, err)
-			require.Len(t, got.Recipes, 3)
-			assert.Equal(t, "risotto", got.Recipes[0].Title)
-			assert.Equal(t, *tacos, got.Recipes[1])
-			assert.Equal(t, *soup, got.Recipes[2])
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			type result struct {
+				list *ai.ShoppingList
+				err  error
+			}
+			done := make(chan result, 1)
+			go func() { list, err := g.GenerateRecipes(ctx, fork); done <- result{list, err} }()
+			select {
+			case title := <-generated:
+				require.Equal(t, "risotto", title)
+			case <-ctx.Done():
+				t.Fatal("replacement did not start")
+			}
+			switch mode {
+			case "pending":
+				require.NoError(t, rio.SaveRecipe(ctx, *tacos))
+				require.NoError(t, progress.RecipeReady(ctx, parent.Hash(), 1, tacos.ComputeHash()))
+			case "failed parent":
+				require.NoError(t, progress.Fail(ctx, parent.Hash(), errors.New("failed")))
+			}
+			got := <-done
+			require.NoError(t, got.err)
+			require.Len(t, got.list.Recipes, 3)
+			assert.Equal(t, "risotto", got.list.Recipes[0].Title)
+			assert.Equal(t, *soup, got.list.Recipes[2])
+			if mode == "failed parent" {
+				assert.Equal(t, "recovered tacos", got.list.Recipes[1].Title)
+			} else {
+				assert.Equal(t, *tacos, got.list.Recipes[1])
+				assert.Empty(t, generated)
+			}
 		})
 	}
 }

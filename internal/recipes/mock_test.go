@@ -168,7 +168,11 @@ func TestMockForkReplacesOnlyRequestedMeal(t *testing.T) {
 	require.NoError(t, statuses.Start(ctx, parent.Hash(), "planning"))
 	original, err := m.GenerateRecipes(ctx, parent)
 	require.NoError(t, err)
-	fork, err := forkParams(parent, parent.Hash(), 1, "something different", *original.Plan, original.Recipes)
+	recipes := make([]*ai.Recipe, len(original.Recipes))
+	for i := range original.Recipes {
+		recipes[i] = &original.Recipes[i]
+	}
+	fork, err := forkParams(parent, parent.Hash(), 1, "something different", *original.Plan, recipes)
 	require.NoError(t, err)
 	require.NoError(t, statuses.Start(ctx, fork.Hash(), "planning"))
 	result, err := m.GenerateRecipes(ctx, fork)

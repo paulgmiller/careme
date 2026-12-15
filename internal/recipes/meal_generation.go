@@ -37,7 +37,13 @@ func (g *generatorService) generatePlannedRecipes(ctx context.Context, p *genera
 
 func (g *generatorService) resolveMeal(ctx context.Context, p *generatorParams, index int, plan ai.RecipePlan, response ai.ResponseRef, ingredients map[string]ai.InputIngredient) (*ai.Recipe, error) {
 	if fork := p.Fork; fork != nil && index != fork.Index {
-		return &fork.Recipes[index], nil
+		retained, err := g.parentRecipe(ctx, fork, index)
+		if err != nil || retained != nil {
+			return retained, err
+		}
+		if original := fork.Menu.ResponseRef(); original.ID != "" {
+			response = original
+		}
 	}
 	ctx, span := tracer.Start(ctx, "recipes.generate.single")
 	defer span.End()

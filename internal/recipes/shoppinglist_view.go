@@ -192,7 +192,9 @@ func shoppingRecipeViews(recipes []ai.Recipe, progress shoppingProgress, listHas
 			return nil, err
 		}
 	}
-	if !progress.Generating {
+	// The final list follows the same slot order, with saved recipes at the end.
+	// Their final indices are known once the plan has been published.
+	if !progress.Generating || len(progress.Slots) > 0 {
 		for i := range views {
 			views[i].ReplaceIndex = &i
 			views[i].ShoppingListHash = listHash

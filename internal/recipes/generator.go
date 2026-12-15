@@ -34,6 +34,7 @@ type staplesService interface {
 }
 
 type recipeSaver interface {
+	SingleFromCache(context.Context, string) (*ai.Recipe, error)
 	SaveRecipe(ctx context.Context, recipes ai.Recipe) error
 }
 
@@ -43,6 +44,7 @@ type recipeCritiquer interface {
 }
 
 type statusWriter interface {
+	Load(context.Context, string) (status.Status, error)
 	Plan(ctx context.Context, hash string, menu ai.MenuPlan) error
 	RecipeReady(ctx context.Context, hash string, index int, recipeHash string) error
 	RecipeDraft(ctx context.Context, hash string, index int, recipeHash string) error
@@ -57,6 +59,10 @@ func (NoProgress) Plan(context.Context, string, ai.MenuPlan) error        { retu
 func (NoProgress) RecipeReady(context.Context, string, int, string) error { return nil }
 func (NoProgress) RecipeDraft(context.Context, string, int, string) error { return nil }
 func (NoProgress) Update(context.Context, string, string) error           { return nil }
+
+func (NoProgress) Load(context.Context, string) (status.Status, error) {
+	return status.Status{}, fmt.Errorf("background generation has no interactive progress")
+}
 
 type postRecipe interface {
 	RecipeReady(context.Context, ai.Recipe, string, time.Time) error

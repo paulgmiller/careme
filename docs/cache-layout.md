@@ -78,6 +78,11 @@ the replacement request. Its parameters use the existing `params/` prefix and
 create-only write, so repeated submissions can share a generation. The source
 menu continues to serve its original recipes.
 
+The generation status records the planner response alongside its meal slots so a
+fork can request a substitute while the source is still cooking. The fork reuses
+reviewed source recipes by hash. If the source fails before publishing a retained
+recipe, the fork generates that recipe from its original plan.
+
 Whole-generation web retries persist `retry_of` in the existing `params/` payload.
 Its parent generation hash contributes to the new hash only when present, so
 existing hashes stay unchanged. Concurrent retries of the same parent share one

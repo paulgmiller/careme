@@ -489,6 +489,10 @@ func (panicStaplesService) FetchWines(context.Context, string, []string, time.Ti
 	panic("unexpected call to FetchWines")
 }
 
+func (noopRecipeSaver) SingleFromCache(context.Context, string) (*ai.Recipe, error) {
+	panic("unexpected parent recipe lookup")
+}
+
 func (noopRecipeSaver) SaveRecipe(context.Context, ai.Recipe) error {
 	return nil
 }
@@ -1553,6 +1557,10 @@ func TestGenerateRecipesPublishesSlotBeforeCritique(t *testing.T) {
 			assert.True(t, published.Slots[0].Reviewed)
 		})
 	}
+}
+
+func (noopstatuswriter) Load(context.Context, string) (status.Status, error) {
+	panic("unexpected parent progress lookup")
 }
 
 func TestRegenerateRecipeRunsCompletionWithoutPersisting(t *testing.T) {

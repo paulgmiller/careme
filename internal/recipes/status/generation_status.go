@@ -32,6 +32,7 @@ type Slot struct {
 var ErrInvalidSlot = errors.New("invalid meal slot")
 
 type Status struct {
+	Response ai.ResponseRef
 	Slots    []Slot
 	Message  string
 	Failed   string
@@ -39,11 +40,12 @@ type Status struct {
 }
 
 type payload struct {
-	Slots     []Slot    `json:"slots,omitempty"`
-	Message   string    `json:"message,omitempty"`
-	StartedAt time.Time `json:"started_at"`
-	Error     string    `json:"error,omitempty"`
-	Redirect  string    `json:"redirect,omitempty"`
+	Response  ai.ResponseRef `json:"response,omitzero"`
+	Slots     []Slot         `json:"slots,omitempty"`
+	Message   string         `json:"message,omitempty"`
+	StartedAt time.Time      `json:"started_at"`
+	Error     string         `json:"error,omitempty"`
+	Redirect  string         `json:"redirect,omitempty"`
 }
 
 func (p payload) failed() string {
@@ -166,6 +168,7 @@ func (ss *Store) Plan(ctx context.Context, hash string, menu ai.MenuPlan) error 
 	if stored.failed() != "" || stored.Redirect != "" {
 		return fmt.Errorf("generation %s is no longer running", hash)
 	}
+	stored.Response = menu.ResponseRef()
 	stored.Slots = make([]Slot, len(menu.Plans))
 	for i, plan := range menu.Plans {
 		stored.Slots[i].Plan = plan
@@ -208,6 +211,7 @@ func (ss *Store) Load(ctx context.Context, hash string) (Status, error) {
 	}
 	return Status{
 		Slots:    stored.Slots,
+		Response: stored.Response,
 		Message:  stored.Message,
 		Failed:   stored.failed(),
 		Redirect: stored.Redirect,

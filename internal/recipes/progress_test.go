@@ -84,8 +84,8 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.NotContains(t, body, `href="/recipe/`+draft.ComputeHash()+`"`)
 	assert.Contains(t, body, `id="shopping-recipe-`+strings.TrimRight(ready.ComputeHash(), "=")+`-details" hx-preserve`)
 	assert.NotContains(t, body, `<dialog`, "progress swaps must leave the dialog and focused note in place")
-	assert.NotContains(t, body, `data-replace-url="/recipes/`+hash+`/slots/0/replace"`)
-	assert.NotContains(t, body, `data-replace-url="/recipes/`+hash+`/slots/1/replace"`)
+	assert.Contains(t, body, `data-replace-url="/recipes/`+hash+`/slots/0/replace"`)
+	assert.Contains(t, body, `data-replace-url="/recipes/`+hash+`/slots/1/replace"`)
 	assert.Contains(t, body, `/recipe/`+ready.ComputeHash()+`/save`)
 	assert.Contains(t, body, `/recipe/`+ready.ComputeHash()+`/dismiss`)
 	assert.NotContains(t, body, `/recipe/pending-0/save`)
@@ -94,7 +94,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.NotContains(t, body, `/recipes/`+hash+`/finalize`)
 
 	save := func(recipeHash string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/save", strings.NewReader(url.Values{"h": {hash}}.Encode()))
+		req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/save", strings.NewReader(url.Values{"h": {hash}, "slot": {"1"}}.Encode()))
 		req.SetPathValue("hash", recipeHash)
 		req.Header.Set("HX-Request", "true")
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -105,7 +105,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	accepted := save(ready.ComputeHash())
 	require.Equal(t, http.StatusOK, accepted.Code, accepted.Body.String())
 	assert.Contains(t, accepted.Body.String(), `/recipes/`+hash+`/finalize`)
-	assert.NotContains(t, accepted.Body.String(), `data-replace-url="/recipes/`+hash+`/slots/1/replace"`)
+	assert.Contains(t, accepted.Body.String(), `data-replace-url="/recipes/`+hash+`/slots/1/replace"`)
 	assert.Contains(t, poll(true), "Recipe added")
 	dismiss := httptest.NewRequest(http.MethodPost, "/recipe/"+ready.ComputeHash()+"/dismiss", strings.NewReader(url.Values{"h": {hash}}.Encode()))
 	dismiss.SetPathValue("hash", ready.ComputeHash())
