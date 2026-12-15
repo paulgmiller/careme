@@ -73,17 +73,17 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	p, err := paramsForAction(ctx, hash, currentUser.ID, instructions, s.recipeio)
+	currentList, err := s.listForRegeneration(ctx, hash)
+	if err != nil {
+		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "hash", hash)
+		return
+	}
+	p, err := s.paramsForAction(ctx, hash, currentUser.ID, instructions, currentList)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
 	}
-	if len(p.Dismissed) == 0 {
-		currentList, err := s.FromCache(ctx, hash)
-		if err != nil {
-			httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "load recipe list for regeneration", "hash", hash)
-			return
-		}
+	if len(p.Dismissed) == 0 && len(currentList.Recipes) > 0 {
 		p.Dismissed = recipesNotSaved(currentList.Recipes, p.Saved)
 	}
 	AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
@@ -139,14 +139,14 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	p, err := paramsForAction(ctx, hash, userid, "", s.recipeio)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
 	currentList, err := s.FromCache(ctx, hash)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "load shopping list for finalize", "hash", hash)
+		return
+	}
+	p, err := s.paramsForAction(ctx, hash, userid, "", currentList)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if len(p.Saved) == 0 {
@@ -184,16 +184,44 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 	redirectToHash(w, r, newHash)
 }
 
+// listForRegeneration uses the persisted plan while its recipes are still being written.
+func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.ShoppingList, error) {
+	list, err := s.FromCache(ctx, hash)
+	if err == nil {
+		if list.Plan == nil {
+			return nil, fmt.Errorf("shopping list %s has no menu plan", hash)
+		}
+		return list, nil
+	}
+	if !errors.Is(err, cache.ErrNotFound) {
+		return nil, err
+	}
+	plan, err := s.menuPlanFromCache(ctx, hash)
+	if err != nil {
+		return nil, fmt.Errorf("load menu plan: %w", err)
+	}
+	progress, err := s.generationStatuses.Load(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	list = &ai.ShoppingList{Plan: plan}
+	for _, slot := range progress.Slots {
+		if slot.Reviewed {
+			recipe, err := s.SingleFromCache(ctx, slot.RecipeHash)
+			if err != nil {
+				return nil, err
+			}
+			list.Recipes = append(list.Recipes, *recipe)
+		}
+	}
+	return list, nil
+}
+
 // paramsForAction merges old params saved recipes with current saved/dismissed selection into new params.
-func paramsForAction(ctx context.Context, hash, userID, instructions string, io recipeio) (*generatorParams, error) {
+func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructions string, currentList *ai.ShoppingList) (*generatorParams, error) {
 	baseParams, err := io.ParamsFromCache(ctx, hash)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load recipe parameters")
-	}
-	// good place to fetch meal plan? except we want to kill paramsForAction?
-	currentList, err := io.FromCache(ctx, hash)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load recipe list")
 	}
 
 	selection, err := io.loadRecipeSelection(ctx, userID, hash)
