@@ -12,12 +12,25 @@ type cookingMethodDisplay struct {
 	Emoji string
 }
 
+var categoryEmoji = map[ai.MealCategory]string{
+	ai.MealCategoryHealthy:   "🥗",
+	ai.MealCategoryFancy:     "🎩",
+	ai.MealCategoryLocal:     "📍",
+	ai.MealCategoryDifferent: "🧭",
+}
+
 type recipePropertyDisplay struct {
+	Category       ai.MealCategory
 	Time           string
 	Servings       string
 	Cost           string
 	Calories       string
 	CookingMethods []cookingMethodDisplay
+}
+
+//unexport:ignore called by html/template
+func (d recipePropertyDisplay) CategoryEmoji() string {
+	return categoryEmoji[d.Category]
 }
 
 // newRecipePropertyDisplay also supports recipes cached before structured properties

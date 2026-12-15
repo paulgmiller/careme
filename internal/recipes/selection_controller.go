@@ -173,6 +173,7 @@ func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.Respon
 
 	// HTMX replaces the recipe card and updates the shopping list section out of band.
 	if err := writeShoppingRecipeCard(&response, recipe, shoppingRecipeInput{
+		Category:           ai.MealCategory(r.FormValue("category")),
 		Saved:              saved,
 		Dismissed:          !saved,
 		ShoppingListHash:   shoppingListHash,
