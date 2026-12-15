@@ -2932,7 +2932,7 @@ func TestParamsForAction_PreservesBaseSavedSelectionAndDropsBaseDismissedWhenSel
 
 	list, err := s.FromCache(t.Context(), originHash)
 	require.NoError(t, err)
-	updated, err := paramsForAction(t.Context(), originHash, "user-1", "make it vegetarian", s.recipeio, list)
+	updated, err := paramsForAction(t.Context(), originHash, "user-1", "make it vegetarian", s.recipeio, list.Recipes)
 	if err != nil {
 		t.Fatalf("paramsForAction failed: %v", err)
 	}
@@ -2977,7 +2977,7 @@ func TestParamsForAction_MergesSelectionAndRemovesOppositeRecipes(t *testing.T) 
 
 	list, err := s.FromCache(t.Context(), originHash)
 	require.NoError(t, err)
-	updated, err := paramsForAction(t.Context(), originHash, "user-1", "", s.recipeio, list)
+	updated, err := paramsForAction(t.Context(), originHash, "user-1", "", s.recipeio, list.Recipes)
 	if err != nil {
 		t.Fatalf("paramsForAction failed: %v", err)
 	}

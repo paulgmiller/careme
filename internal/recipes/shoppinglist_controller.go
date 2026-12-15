@@ -69,7 +69,6 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to load menu plan")
 		return
 	}
-	currentList.Plan = plan
 
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil {
@@ -93,11 +92,13 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	p, err := paramsForAction(ctx, hash, currentUser.ID, instructions, s.recipeio, currentList)
+	p, err := paramsForAction(ctx, hash, currentUser.ID, instructions, s.recipeio, currentList.Recipes)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
 	}
+	p.PreviousMenuPlanResponseID = plan.ResponseID
+	p.PreviousMenuPlanPromptCacheKey = plan.PromptCacheKey
 	if len(p.Dismissed) == 0 {
 		p.Dismissed = recipesNotSaved(currentList.Recipes, p.Saved)
 	}
@@ -177,10 +178,14 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to load recipe list", http.StatusBadRequest)
 		return
 	}
-	p, err := paramsForAction(ctx, hash, userid, "", s.recipeio, currentList)
+	p, err := paramsForAction(ctx, hash, userid, "", s.recipeio, currentList.Recipes)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if currentList.Plan != nil {
+		p.PreviousMenuPlanResponseID = currentList.Plan.ResponseID
+		p.PreviousMenuPlanPromptCacheKey = currentList.Plan.PromptCacheKey
 	}
 	if len(p.Saved) == 0 {
 		// ui does not allow this
@@ -218,7 +223,7 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 }
 
 // paramsForAction merges old params saved recipes with current saved/dismissed selection into new params.
-func paramsForAction(ctx context.Context, hash, userID, instructions string, io recipeio, currentList *ai.ShoppingList) (*generatorParams, error) {
+func paramsForAction(ctx context.Context, hash, userID, instructions string, io recipeio, recipes []ai.Recipe) (*generatorParams, error) {
 	baseParams, err := io.ParamsFromCache(ctx, hash)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load recipe parameters")
@@ -232,14 +237,10 @@ func paramsForAction(ctx context.Context, hash, userID, instructions string, io 
 	params := *baseParams
 	params.Instructions = instructions
 	params.PriorSavedHashes = lo.Map(baseParams.Saved, func(r ai.Recipe, _ int) string { return r.ComputeHash() })
-	if currentList.Plan != nil {
-		params.PreviousMenuPlanResponseID = currentList.Plan.ResponseID
-		params.PreviousMenuPlanPromptCacheKey = currentList.Plan.PromptCacheKey
-	}
 	originalSelection := selectionFromSaved(baseParams.Saved)
 	selection = originalSelection.override(selection)
 	all := append(params.Saved, params.Dismissed...)
-	all = append(all, currentList.Recipes...)
+	all = append(all, recipes...)
 	localRecipes := lo.SliceToMap(all,
 		func(r ai.Recipe) (string, *ai.Recipe) {
 			return r.ComputeHash(), &r
