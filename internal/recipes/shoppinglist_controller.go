@@ -51,28 +51,23 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	instructions := strings.TrimSpace(r.FormValue(queryArgInstructions))
 
-	plan, err := s.savedMenuPlan(ctx, hash)
+	currentList, plan, err := s.shoppingListAndMenuPlan(ctx, hash)
 	if errors.Is(err, cache.ErrNotFound) {
 		http.Error(w, "A saved menu plan is required to try again.", http.StatusConflict)
 		return
 	}
 	if err != nil {
-		httpx.InternalError(ctx, w, err, "failed to load menu plan")
+		httpx.InternalError(ctx, w, err, "failed to load menu for regeneration")
 		return
 	}
 
 	var recipes []ai.Recipe
-	currentList, err := s.FromCache(ctx, hash)
-	switch {
-	case err == nil:
+	if currentList != nil {
 		recipes = currentList.Recipes
-	case errors.Is(err, cache.ErrNotFound):
+	} else {
 		// TODO: Once selection and generation support pending meal IDs:
 		// recipes, err = s.reviewedRecipesFromProgress(ctx, hash)
 		http.Error(w, "Wait for the recipes to finish before trying again.", http.StatusConflict)
-		return
-	default:
-		httpx.InternalError(ctx, w, err, "failed to load recipes for regeneration")
 		return
 	}
 
@@ -125,20 +120,17 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	redirectToHashWithConversion(w, r, newHash, templates.RecipeGenerationConversion)
 }
 
-// Older completed lists store their menu inside the shopping list.
-func (s *server) savedMenuPlan(ctx context.Context, hash string) (*ai.MenuPlan, error) {
+// The menu plan is available before the completed shopping list is written.
+func (s *server) shoppingListAndMenuPlan(ctx context.Context, hash string) (*ai.ShoppingList, *ai.MenuPlan, error) {
+	list, err := s.FromCache(ctx, hash)
+	if err != nil && !errors.Is(err, cache.ErrNotFound) {
+		return nil, nil, err
+	}
+	if list != nil && list.Plan != nil {
+		return list, list.Plan, nil
+	}
 	plan, err := s.menuPlanFromCache(ctx, hash)
-	if !errors.Is(err, cache.ErrNotFound) {
-		return plan, err
-	}
-	completed, err := s.FromCache(ctx, hash)
-	if err != nil {
-		return nil, err
-	}
-	if completed.Plan == nil {
-		return nil, cache.ErrNotFound
-	}
-	return completed.Plan, nil
+	return list, plan, err
 }
 
 func shoppingListArgs(args map[string]string) string {
