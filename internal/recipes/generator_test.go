@@ -860,6 +860,8 @@ func TestGenerateRecipes_SortsMenuPlanIngredientsByGradeThenProductID(t *testing
 		return &ai.IngredientGrade{Score: score}
 	}
 	staples := fixedStaplesService{ingredients: []ai.InputIngredient{
+		{ProductID: "ungraded"},
+		{ProductID: "low", Grade: grade(2)},
 		{ProductID: "product-c", Description: "C", Grade: grade(9)},
 		{ProductID: "product-b", Description: "B", Grade: grade(7)},
 		{ProductID: "product-a", Description: "A", Grade: grade(7)},
@@ -1651,13 +1653,11 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			assert.Equal(t, []string{"winner", "winner"}, client.generateMenuResponseIDs)
 			instructions := instructionsForAnchor(t, client.generateInstructions, "Soup")
 			require.Len(t, list.Recipes[1].Ingredients, 1)
-			ingredient := list.Recipes[1].Ingredients[0]
+			assert.Equal(t, "7", list.Recipes[1].Ingredients[0].AisleNumber)
 			if action == "regenerate" {
 				assert.NotContains(t, instructions, p.Directive)
-				assert.Equal(t, "7", ingredient.AisleNumber)
 			} else {
 				assert.Contains(t, instructions, p.Directive)
-				assert.Empty(t, ingredient.AisleNumber)
 			}
 		})
 	}

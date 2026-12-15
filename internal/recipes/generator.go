@@ -121,14 +121,6 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	if err != nil {
 		return nil, fmt.Errorf("failed to get staples: %w", err)
 	}
-	originalCount := len(ingredients)
-	ingredients = lo.Filter(ingredients, func(ing ai.InputIngredient, _ int) bool {
-		if ing.Grade == nil {
-			return regenerating
-		}
-		return ing.Grade.GetScore() > producescore.IngredientGradeCutoff
-	})
-	ingMap := inputIngredientMap(ingredients)
 
 	var menuPlan *ai.MenuPlan
 	if regenerating {
@@ -137,8 +129,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 			return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
 		}
 	} else {
-		g.writeStatus(ctx, hash, status.Ingredients(ingredients, originalCount))
-		menuPlan, err = g.initialMenuPlan(ctx, p, ingredients)
+		menuPlan, err = g.initialMenuPlan(ctx, hash, p, ingredients)
 		if err != nil {
 			return nil, fmt.Errorf("failed to plan recipe variety: %w", err)
 		}
@@ -155,6 +146,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		return nil, fmt.Errorf("publish meal plan: %w", err)
 	}
 
+	ingMap := inputIngredientMap(ingredients)
 	results, err := parallelism.MapWithErrorsI(menuPlan.Plans, func(plan ai.RecipePlan, index int) (*ai.Recipe, error) {
 		ctx, span := tracer.Start(ctx, "recipes.generate.single")
 		defer span.End()
@@ -164,8 +156,6 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		}
 		// TODO(ingredient-neighbors): Look up the nearest 20 neighbors for each of
 		// plan.AnchorIngredient and plan.SideVegetable in p.Location.ID's catalog.
-		// Retain the full catalog before the menu-planning grade filter above so
-		// this can add candidates beyond the ingredients already in menuResponse.
 		// Merge by ProductID, append their InputIngredientsToTSV output to these
 		// instructions, and use a per-recipe metadata map for enrichment/critique
 		// below; do not mutate the shared ingMap from these parallel callbacks.
@@ -210,7 +200,12 @@ func (p *generatorParams) isRegeneration() bool {
 	return len(p.Dismissed) > 0 || len(p.Saved) > 0 || strings.TrimSpace(p.previousMenuPlanResponse().ID) != ""
 }
 
-func (g *generatorService) initialMenuPlan(ctx context.Context, p *generatorParams, ingredients []ai.InputIngredient) (*ai.MenuPlan, error) {
+func (g *generatorService) initialMenuPlan(ctx context.Context, hash string, p *generatorParams, catalog []ai.InputIngredient) (*ai.MenuPlan, error) {
+	ingredients := lo.Filter(catalog, func(ing ai.InputIngredient, _ int) bool {
+		return ing.Grade.GetScore() > producescore.IngredientGradeCutoff
+	})
+	g.writeStatus(ctx, hash, status.Ingredients(ingredients, len(catalog)))
+
 	// Prompt caching requires byte-for-byte identical prefixes. Keep the ingredient
 	// TSV deterministic while the menu planner supplies variety itself.
 	slices.SortStableFunc(ingredients, func(a, b ai.InputIngredient) int {
