@@ -7,6 +7,7 @@ import (
 	"hash"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -161,14 +162,7 @@ func searchBaseURLAndStoreID(locationID string) (string, string, bool) {
 func productToIngredient(product query.PathwaySearchProduct, _ int) ai.InputIngredient {
 	productID := strings.TrimSpace(product.ID)
 	description := strings.TrimSpace(product.Name)
-	size := sizeText(product)
-	var soldBy string
-	switch product.SellByWeight {
-	case "P":
-		soldBy = "weight"
-	case "I":
-		soldBy = "unit"
-	}
+	size, soldBy := purchaseUnit(product)
 	regularPrice := float32Ptr(product.BasePrice)
 	salePrice := float32Ptr(product.Price)
 	// how does shelf relate to aisle?
@@ -186,13 +180,32 @@ func productToIngredient(product query.PathwaySearchProduct, _ int) ai.InputIngr
 	})
 }
 
-// this is a bit squirely shouldn't we take one ratehr than joiing both?
-func sizeText(product query.PathwaySearchProduct) string {
-	sizeParts := lo.Compact([]string{product.ItemSizeQty, product.UnitOfMeasure})
-	if len(sizeParts) == 0 {
-		return ""
+func purchaseUnit(product query.PathwaySearchProduct) (size, soldBy string) {
+	size = strings.Join(lo.Compact([]string{product.ItemSizeQty, product.UnitOfMeasure}), " ")
+	switch product.SellByWeight {
+	case "I":
+		return size, "unit"
+	case "P":
+		// P describes pricing. For fixed packs, itemSizeQty can be the
+		// price basis (1 LB), while the weight limits describe the pack.
+		minimum, minErr := strconv.ParseFloat(product.MinWeight, 64)
+		maximum, maxErr := strconv.ParseFloat(product.MaxWeight, 64)
+		if minErr == nil && maxErr == nil && minimum > 0 && minimum == maximum {
+			if strings.EqualFold(product.UnitOfMeasure, "LB") {
+				size = strconv.FormatFloat(minimum, 'f', -1, 64) + " LB"
+			}
+			return size, "unit"
+		}
+		if product.DisplayUnitQuantityText != nil {
+			switch strings.ToLower(strings.TrimSpace(*product.DisplayUnitQuantityText)) {
+			case "ea", "each":
+				return size, "unit"
+			case "lb", "lbs":
+				return size, "weight"
+			}
+		}
 	}
-	return strings.Join(sizeParts, " ")
+	return size, ""
 }
 
 func float32Ptr(value float64) *float32 {

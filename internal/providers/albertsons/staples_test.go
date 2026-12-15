@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -247,9 +248,46 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
+func TestFixedSalmonPackFromSearch(t *testing.T) {
+	raw, err := os.ReadFile("query/acmeresp.json")
+	require.NoError(t, err)
+	var payload struct {
+		Response struct {
+			Docs []query.PathwaySearchProduct
+		}
+	}
+	require.NoError(t, json.Unmarshal(raw, &payload))
+	i := slices.IndexFunc(payload.Response.Docs, func(p query.PathwaySearchProduct) bool { return p.ID == "970115396" })
+	require.NotEqual(t, -1, i)
+	got := productToIngredient(payload.Response.Docs[i], 0)
+	assert.Equal(t, "unit", got.SoldBy)
+	assert.Equal(t, "2 LB", got.Size)
+	require.NotNil(t, got.PriceSale)
+	assert.Equal(t, float32(17.98), *got.PriceSale)
+}
+
 func TestSeafoodSaleMethod(t *testing.T) {
-	for code, want := range map[string]string{"P": "weight", "I": "unit", "": "", "unknown": ""} {
-		got := productToIngredient(query.PathwaySearchProduct{Name: "Salmon Fillet", ItemSizeQty: "1", UnitOfMeasure: "LB", SellByWeight: code}, 0)
-		assert.Equal(t, want, got.SoldBy, "sellByWeight=%q", code)
+	for _, tc := range []struct {
+		name, code, min, max string
+		display              *string
+		wantMethod, wantSize string
+	}{
+		{"fixed fractional pack", "P", "1.50", "1.500", nil, "unit", "1.5 LB"},
+		{"fixed overrides price unit", "P", "2", "2.000", new("lb"), "unit", "2 LB"},
+		{"variable pack sold each", "P", "1", "2", new("ea"), "unit", "1 LB"},
+		{"by the pound", "P", "0.25", "5", new("LB"), "weight", "1 LB"},
+		{"price code alone", "P", "", "", nil, "", "1 LB"},
+		{"zero limits", "P", "0", "0", nil, "", "1 LB"},
+		{"per item", "I", "", "", nil, "unit", "1 LB"},
+		{"unknown", "", "", "", nil, "", "1 LB"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := productToIngredient(query.PathwaySearchProduct{
+				Name: "Salmon Fillet", ItemSizeQty: "1", UnitOfMeasure: "LB",
+				SellByWeight: tc.code, MinWeight: tc.min, MaxWeight: tc.max, DisplayUnitQuantityText: tc.display,
+			}, 0)
+			assert.Equal(t, tc.wantMethod, got.SoldBy)
+			assert.Equal(t, tc.wantSize, got.Size)
+		})
 	}
 }

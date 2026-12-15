@@ -99,12 +99,13 @@ func TestMergeShoppingQuantitiesSendsIngredientsAndCatalog(t *testing.T) {
 
 func TestMergeShoppingPurchaseResults(t *testing.T) {
 	for _, tc := range []struct {
-		name, output, size, wantErr string
-		pantry                      bool
-		buy                         *float64
+		name, output, size, soldBy, wantErr string
+		pantry                              bool
+		buy                                 *float64
 	}{
 		{name: "whole size multiple", output: `{"items":[{"id":"pork","name":"Pork","needed":"40 oz","buy":3}]}`, size: "16 oz", buy: new(float64(3))},
-		{name: "weight fraction", output: `{"items":[{"id":"pork","name":"Pork","needed":"8 oz","buy":0.5}]}`, size: "1 lb", buy: new(0.5)},
+		{name: "weight fraction", output: `{"items":[{"id":"pork","name":"Pork","needed":"8 oz","buy":0.5}]}`, size: "1 lb", soldBy: "weight", buy: new(0.5)},
+		{name: "fixed pack fraction", output: `{"items":[{"id":"pork","name":"Pork","needed":"24 oz","buy":0.75}]}`, size: "2 LB", soldBy: "unit", buy: new(1.0)},
 		{name: "pantry", pantry: true, output: `{"items":[{"id":"","name":"Saffron","needed":"1 pinch","buy":null}]}`},
 		{name: "uncertain conversion", output: `{"items":[{"id":"pork","name":"Pork","needed":"1 cup","buy":null}]}`, size: "16 oz"},
 		{name: "unknown product", output: `{"items":[{"id":"invented","name":"Pork","needed":"24 oz","buy":1}]}`, wantErr: "unknown product"},
@@ -119,7 +120,7 @@ func TestMergeShoppingPurchaseResults(t *testing.T) {
 			if tc.pantry {
 				ingredient = Ingredient{Name: "Saffron", Quantity: "1 pinch"}
 			}
-			got, err := client.MergeShoppingQuantities(t.Context(), []Ingredient{ingredient}, []InputIngredient{{ProductID: "pork", Description: "Pork", Size: tc.size}})
+			got, err := client.MergeShoppingQuantities(t.Context(), []Ingredient{ingredient}, []InputIngredient{{ProductID: "pork", Description: "Pork", Size: tc.size, SoldBy: tc.soldBy}})
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
 				assert.Nil(t, got)

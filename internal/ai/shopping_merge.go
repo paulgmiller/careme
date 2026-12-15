@@ -108,7 +108,7 @@ func (c *client) MergeShoppingQuantities(ctx context.Context, ingredients []Ingr
 			missingIDs[item.ProductID] = false
 		}
 		if item.Buy != nil {
-			_, ok := byID[item.ProductID]
+			product, ok := byID[item.ProductID]
 			// TODO: Restore the product.Size == "" check after MNFoodClub / TC Farm,
 			// Whole Foods, HEB, and farmers market providers populate Size.
 			if item.ProductID == "" || !ok {
@@ -116,6 +116,9 @@ func (c *client) MergeShoppingQuantities(ctx context.Context, ingredients []Ingr
 			}
 			if *item.Buy <= 0 {
 				return nil, fmt.Errorf("shopping buy quantity must be positive for %q", item.Name)
+			}
+			if product.SoldBy == "unit" {
+				*item.Buy = math.Ceil(*item.Buy)
 			}
 		}
 	}
