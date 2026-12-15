@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 
 	"careme/internal/auth"
+	"careme/internal/httpx"
 	"careme/internal/templates"
 	utypes "careme/internal/users/types"
 )
@@ -117,8 +117,7 @@ func (h landingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	user, err := h.users.FromRequest(ctx, r, h.authClient)
 	if err != nil && !errors.Is(err, auth.ErrNoSession) {
-		slog.ErrorContext(ctx, "failed to get campaign user", "error", err)
-		http.Error(w, "unable to load account", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "unable to load account", "step", "get campaign user")
 		return
 	}
 	data := struct {
@@ -137,8 +136,7 @@ func (h landingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data.Title = h.campaign.Title
 	data.Description = h.campaign.Blurb
 	if err := templates.CampaignLanding.Execute(w, data); err != nil {
-		slog.ErrorContext(ctx, "campaign template execute error", "error", err)
-		http.Error(w, "template error", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "template error", "step", "campaign template execute error")
 	}
 }
 

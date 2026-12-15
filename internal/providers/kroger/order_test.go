@@ -67,7 +67,11 @@ func transferResponse(t *testing.T, a *OrderHandler, response *httptest.Response
 	result := savedResult(t, a, "list-hash")
 	assert.Equal(t, "no-store", response.Header().Get("Cache-Control"))
 	require.Equal(t, http.StatusSeeOther, response.Code, response.Body.String())
-	assert.Equal(t, "/recipes?h=list-hash#shopping-list-section", response.Header().Get("Location"))
+	if result.Status == ordertypes.TransferFailed {
+		assert.Equal(t, mustOrderRequest(t).ReturnURL, response.Header().Get("Location"))
+	} else {
+		assert.Equal(t, result.CartURL, response.Header().Get("Location"))
+	}
 	return result
 }
 
@@ -139,7 +143,7 @@ func TestKrogerOrderPostsFoodAndWineAndPreventsDuplicates(t *testing.T) {
 	setOrderField(t, form, "return_url", "/recipes?h=different")
 	repeatResponse := postOrder(mux, form)
 	assert.Equal(t, http.StatusSeeOther, repeatResponse.Code)
-	assert.Equal(t, "/recipes?h=different", repeatResponse.Header().Get("Location"))
+	assert.Equal(t, query.CartURL, repeatResponse.Header().Get("Location"))
 	assert.Equal(t, query, savedResult(t, a, "list-hash"))
 	var repeated ordertypes.Transfer
 	require.NoError(t, a.loadJSON(t.Context(), transferKey("mock-clerk-user-id", "list-hash"), &repeated))
@@ -481,7 +485,7 @@ func TestKrogerShopperTokenIsReusedAcrossTransfers(t *testing.T) {
 	second.Set("idempotency_key", "another-list")
 	response = postOrder(mux, second)
 	assert.Equal(t, http.StatusSeeOther, response.Code)
-	assert.Equal(t, "/recipes?h=list-hash#shopping-list-section", response.Header().Get("Location"))
+	assert.Equal(t, "https://www.qfc.com/cart", response.Header().Get("Location"))
 	assert.Equal(t, 2, adds)
 	assert.Equal(t, 1, exchanges)
 	token, err := a.loadToken(t.Context(), "mock-clerk-user-id")

@@ -13,6 +13,7 @@ import (
 	"careme/internal/providers/fullcircle"
 	"careme/internal/providers/imperfectfoods"
 	"careme/internal/providers/kroger"
+	"careme/internal/providers/lfm"
 	"careme/internal/providers/mnfoodclub"
 	"careme/internal/providers/smithbrothersfarms"
 	"careme/internal/recipes"
@@ -28,6 +29,9 @@ func TestRegisteredProvidersOwnHashPolicy(t *testing.T) {
 		provider cachekey.StoreHasher
 	}{
 		{"70500874", kroger.NewIdentityProvider()},
+		{"localfoodmarektplace_localyokels", lfm.NewIdentityProvider()},
+		{"lfm_redhills", lfm.NewIdentityProvider()},
+		{"lfm_highcountryfoodhub", lfm.NewIdentityProvider()},
 		{"imperfectfoods_demo", imperfectfoods.NewIdentityProvider()},
 		{"safeway_1142", albertsons.NewIdentityProvider()},
 		{"aldi_F100", aldi.NewIdentityProvider()},
@@ -52,8 +56,8 @@ func TestRegisteredProvidersOwnHashPolicy(t *testing.T) {
 func TestForStorePreservesExistingHashes(t *testing.T) {
 	// Captured from generatorParams.LocationHash before extraction.
 	hashes := map[string]string{
-		"safeway_1142": "tCtsYBvO05c", "heb_540": "CMClGf16aHw",
-		"aldi_F100": "2XFP-Eq4418", "publix_1847": "1ZjBLr7Mego", "farmersmarket_1": "g7OOZpxYEww",
+		"safeway_1142": "tCtsYBvO05c",
+		"aldi_F100":    "2XFP-Eq4418", "publix_1847": "1ZjBLr7Mego", "farmersmarket_1": "g7OOZpxYEww",
 		"wholefoods_10216": "3NnJs9GPTj4", "walmart_1": "WiU9sDZCk_E",
 	}
 	for id, want := range hashes {
@@ -71,6 +75,14 @@ func TestForStorePreservesExistingHashes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHEBCatalogIdentityRefreshesSnapshotsWithoutDescriptions(t *testing.T) {
+	date := time.Date(2025, 9, 17, 0, 0, 0, 0, time.UTC)
+	params := recipes.DefaultParams(&locations.Location{ID: "heb_540"}, date)
+	const oldHash = "CMClGf16aHw"
+	assert.NotEqual(t, oldHash, params.LocationHash())
+	assert.NotEqual(t, oldHash, params.Hash())
 }
 
 func TestKrogerCatalogIdentityRefreshesSnapshotsWithoutItemUPCs(t *testing.T) {

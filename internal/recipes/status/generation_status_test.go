@@ -207,6 +207,7 @@ func TestRecipeProgressConcurrentCompletionAndFailure(t *testing.T) {
 	plans := make([]ai.RecipePlan, 12)
 	for i := range plans {
 		plans[i].Cuisine = fmt.Sprintf("Cuisine %d", i)
+		plans[i].Category = ai.MealCategoryFancy
 	}
 	require.NoError(t, store.Plan(t.Context(), hash, plans))
 	var wg sync.WaitGroup

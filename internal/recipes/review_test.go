@@ -43,7 +43,7 @@ func TestDraftCardHasDetailsButNoLinksOrAdd(t *testing.T) {
 	require.NoError(t, progress.Start(t.Context(), p.Hash(), "Reviewing"))
 	require.NoError(t, progress.Plan(t.Context(), p.Hash(), []ai.RecipePlan{{Cuisine: "Italian"}}))
 	recipe := ai.Recipe{Title: "Dinner", Instructions: []string{"Cook the beans."}, OriginHash: p.Hash()}
-	require.NoError(t, s.SaveRecipe(t.Context(), recipe))
+	require.NoError(t, s.saveRecipe(t.Context(), recipe))
 	require.NoError(t, progress.RecipeDraft(t.Context(), p.Hash(), 0, recipe.ComputeHash()))
 	poll := func() string {
 		req := httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil)

@@ -55,6 +55,36 @@ func (s *stubGradeBackend) GradeIngredients(_ context.Context, ingredients []ai.
 	return out, nil
 }
 
+func TestCatalogGraderRejectsBlankDescriptionsBeforeCacheOrModel(t *testing.T) {
+	cacheBackend := cache.NewInMemoryCache()
+	backend := &stubGradeBackend{}
+	manager := catalogGrader{grader: newCachingGrader(backend, newStore(cacheBackend))}
+	named := ai.InputIngredient{ProductID: "peppers", Description: "Serrano peppers"}
+	blank := ai.InputIngredient{ProductID: "blank", Description: "  "}
+	key := cacheKey(testIngredientGradeCacheVersion + "/" + ingredientHash(blank))
+	// An attempted lookup for the unnamed item would fail to decode this entry.
+	require.NoError(t, cacheBackend.Put(t.Context(), key, "invalid JSON", cache.Unconditional()))
+	pregraded := ai.InputIngredient{ProductID: "pregraded", Grade: &ai.IngredientGrade{Score: 9}, Embedding: ai.IngredientEmbedding{1}}
+
+	graded, err := manager.GradeIngredients(t.Context(), []ai.InputIngredient{blank, named, pregraded})
+	require.NoError(t, err)
+	require.Len(t, graded, 3)
+	assert.Equal(t, [][]ai.InputIngredient{{named}}, backend.calls)
+	assert.Equal(t, 10, graded[0].Grade.Score)
+	for _, item := range graded[1:] {
+		assert.Equal(t, &ai.IngredientGrade{Score: 0, Reason: "Missing ingredient description"}, item.Grade)
+		assert.Empty(t, item.Embedding)
+	}
+	assert.Equal(t, 9, pregraded.Grade.Score)
+}
+
+func TestManagerRejectsEntirelyUnnamedCatalog(t *testing.T) {
+	manager := NewManager(&config.Config{}, cache.NewInMemoryCache(), http.DefaultClient)
+	graded, err := manager.GradeIngredients(t.Context(), []ai.InputIngredient{{ProductID: "blank", Description: "  "}})
+	require.ErrorContains(t, err, "none of 1 ingredients have a description")
+	assert.Nil(t, graded)
+}
+
 func TestCachingGraderBatchesMissingIngredientsInChunksOf30(t *testing.T) {
 	cacheStore := newStore(cache.NewInMemoryCache())
 	backend := &stubGradeBackend{}
@@ -239,39 +269,16 @@ func TestMultiGraderBatchesUniqueIngredientsInChunksOf30(t *testing.T) {
 	assert.Equal(t, []int{5, 30, 30}, callSizes)
 }
 
-type embeddingTransport func(*http.Request) (*http.Response, error)
+type gradingTransport func(*http.Request) (*http.Response, error)
 
-func (f embeddingTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func TestManagerBackfillsEmbeddingWithoutRegrading(t *testing.T) {
-	c := cache.NewInMemoryCache()
-	calls := 0
-	httpClient := &http.Client{Transport: embeddingTransport(func(r *http.Request) (*http.Response, error) {
-		calls++
-		require.Equal(t, "/v1/embeddings", r.URL.Path)
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"data":[{"index":0,"embedding":[1,0]}]}`)), Request: r}, nil
-	})}
-	cfg := &config.Config{AI: config.AIConfig{APIKey: "test"}, IngredientGrading: config.IngredientGradingConfig{Enable: true}}
-	ingredient := ai.InputIngredient{ProductID: "broccoli", Description: "Broccoli", Grade: &ai.IngredientGrade{Score: 8, Reason: "already graded"}}
-	got, err := NewEnrichingGrader(cfg, c, httpClient).GradeIngredients(t.Context(), []ai.InputIngredient{ingredient})
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	require.NotEmpty(t, got[0].Embedding)
-	assert.Equal(t, ingredient.Grade, got[0].Grade)
-	// A different grader still resolves the same embedding cache entry.
-	cfg.IngredientGrading.Model = "another-grader"
-	got, err = NewEnrichingGrader(cfg, c, httpClient).GradeIngredients(t.Context(), []ai.InputIngredient{ingredient})
-	require.NoError(t, err)
-	require.NotEmpty(t, got[0].Embedding)
-	assert.Equal(t, 1, calls)
-}
+func (f gradingTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestManagerUsesAndCachesDecisionGrades(t *testing.T) {
 	const answer = `{"type":"score","name":"ingredient_score","score":7.6,"confidence":0.9,"probabilities":[{"value":7,"label":"8","probability":0.4},{"value":8,"label":"9","probability":0.6}]}`
 	cacheBackend := cache.NewInMemoryCache()
 	cfg := &config.Config{AI: config.AIConfig{APIKey: "test-key"}, IngredientGrading: config.IngredientGradingConfig{Enable: true, Model: "decisions"}}
 	calls := 0
-	client := &http.Client{Transport: embeddingTransport(func(req *http.Request) (*http.Response, error) {
+	client := &http.Client{Transport: gradingTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
 		assert.Equal(t, "/v1/decisions", req.URL.Path)
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"model":"gpt-6-luna","answers":[` + answer + `],"usage":{"input_tokens":10,"total_tokens":10}}`)), Request: req}, nil

@@ -28,9 +28,12 @@ import (
 	"careme/internal/recipes/critique"
 	"careme/internal/recipes/status"
 	"careme/internal/routing"
+	"careme/internal/static"
 	"careme/internal/templates"
 	"careme/internal/users"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/net/html"
 )
 
@@ -116,22 +119,17 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 		}
 	}
 
-	// Submit the actual native form and follow its redirect back to the shopping list.
+	// Submit the native form and follow the redirect to the mock cart.
 	form := url.Values{
 		"idempotency_key":  {stdhtml.UnescapeString(extractHiddenValue(t, finalizedBody, "idempotency_key"))},
 		"transfer_request": {stdhtml.UnescapeString(extractHiddenValue(t, finalizedBody, "transfer_request"))},
 	}
-	transferredBody := mustPostFormBody(t, client, srv.URL+"/mock/order-transfers", form)
-	if !strings.Contains(transferredBody, "Review cart") || strings.Contains(transferredBody, `name="transfer_request"`) {
-		t.Fatalf("expected saved cart link to replace transfer form: %s", transferredBody)
-	}
-	var input ordertypes.TransferRequest
-	if err := json.Unmarshal([]byte(form.Get("transfer_request")), &input); err != nil {
-		t.Fatal(err)
-	}
-	cartURL := srv.URL + "/mock/order-transfers/" + url.PathEscape(form.Get("idempotency_key"))
-	readMockCart := func() ordertypes.Transfer {
-		response := mustGet(t, client, cartURL)
+	postCart := func() ordertypes.Transfer {
+		t.Helper()
+		response, err := client.PostForm(srv.URL+"/mock/order-transfers", form)
+		if err != nil {
+			t.Fatal(err)
+		}
 		defer func() { _ = response.Body.Close() }()
 		if response.StatusCode != http.StatusOK {
 			t.Fatalf("mock cart returned %d", response.StatusCode)
@@ -142,7 +140,15 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 		}
 		return result
 	}
-	transfer := readMockCart()
+	transfer := postCart()
+	transferredBody := mustGetBody(t, client, srv.URL+finalizeRedirect)
+	if !strings.Contains(transferredBody, "Review cart") || strings.Contains(transferredBody, `name="transfer_request"`) {
+		t.Fatalf("expected saved cart link to replace transfer form: %s", transferredBody)
+	}
+	var input ordertypes.TransferRequest
+	if err := json.Unmarshal([]byte(form.Get("transfer_request")), &input); err != nil {
+		t.Fatal(err)
+	}
 	if transfer.Status != ordertypes.TransferApplied || len(transfer.Items) != len(input.Items) {
 		t.Fatalf("unexpected mock cart: %+v", transfer)
 	}
@@ -152,8 +158,7 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 		}
 	}
 	// Reposting the native form reuses its result.
-	_ = mustPostFormBody(t, client, srv.URL+"/mock/order-transfers", form)
-	repeated := readMockCart()
+	repeated := postCart()
 	if !reflect.DeepEqual(transfer, repeated) {
 		t.Fatalf("duplicate submission changed mock cart: %+v", repeated)
 	}
@@ -258,6 +263,36 @@ func TestHomeShowsFavoriteStoreChefNotesEvenWhenNameLookupFails(t *testing.T) {
 	}
 }
 
+func TestChefNotesReturnToStoreForm(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+	client := srv.Client()
+	search := "/locations?zip=90005"
+	store := extractLocationID(t, mustGetBody(t, client, srv.URL+search))
+	mustPostFormBody(t, client, srv.URL+"/user", url.Values{"favorite_store": {store}})
+	draft := url.Values{"location": {store}, "chef_notes": {"Use beans & rice."}, "zip": {"90005"}, "instructions": {"Cook for two."}}
+	for _, path := range []string{"/", "/locations"} {
+		body := mustGetBody(t, client, srv.URL+path+"?"+draft.Encode())
+		require.Contains(t, body, `id="chef-notes-`+store+`"`)
+		assert.Equal(t, 1, strings.Count(body, "Use beans &amp; rice.</textarea>"))
+		assert.Regexp(t, `type="checkbox"[^>]* checked`, body)
+		assert.Contains(t, body, `method="POST" action="/recipes"`)
+		if path == "/locations" {
+			// Each store has two quick-build forms and an editable Chef notes form.
+			assert.Equal(t, 2, strings.Count(body, `name="instructions" value="Use beans &amp; rice."`))
+			assert.Equal(t, 2, strings.Count(body, `name="instructions" value="Cook for two."`))
+			assert.Equal(t, 1, strings.Count(body, "Cook for two.</textarea>"))
+		}
+	}
+	mustPostFormBody(t, client, srv.URL+"/user", url.Values{"favorite_store": {"70500874"}})
+	resp := mustGet(t, client, srv.URL+"/?"+draft.Encode())
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+	require.Equal(t, "/", resp.Request.URL.Path)
+	body := readAll(t, resp.Body)
+	assert.Contains(t, body, `id="chef-notes-70500874"`)
+	assert.Contains(t, body, "Use beans &amp; rice.</textarea>")
+}
+
 func TestHomeRoutesAreExplicit(t *testing.T) {
 	srv := newTestServer(t)
 	defer srv.Close()
@@ -290,13 +325,13 @@ func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 
 	cfg := &config.Config{Mocks: config.MockConfig{Enable: true}}
+	mockAuth := auth.Mock(cfg)
+	cacheStore := cache.NewInMemoryCache()
 	err := templates.Init(cfg) // initialize templates so they don't hit the file system during tests
 	if err != nil {
 		t.Fatalf("failed to create templates %v", err)
 	}
 
-	// Location lookups write their cache asynchronously, beyond HTTP response completion.
-	cacheStore := cache.NewInMemoryCache()
 	userStorage := users.NewStorage(cacheStore)
 	postJobs := recipes.PostRecipeJobs{recipes.NewRecipeImageGenerator(recipes.NewImageStore(cacheStore), recipes.NewMockImageGen()), recipes.NewMockWineGenerator(cacheStore)}
 
@@ -313,13 +348,10 @@ func newTestServer(t *testing.T) *httptest.Server {
 		t.Fatalf("failed to create location server: %v", err)
 	}
 
-	mockAuth := auth.Mock(cfg)
-
 	rootMux := http.NewServeMux()
-	appRoutes := routing.Wrap(rootMux, func(h http.Handler) http.Handler {
-		return mockAuth.WithAuthHTTP(appMiddleware(h))
-	})
-	infraRoutes := routing.Wrap(rootMux, baseMiddleware)
+	appRoutes := routing.Wrap(rootMux, updateSessionCookie)
+	infraRoutes := rootMux
+	static.Register(infraRoutes)
 	locationServer := locations.NewServer(locationStorage, centroids, userStorage, fakeProduceScorer{})
 	locationServer.Register(appRoutes, mockAuth)
 	utfactory := users.FakeUnsubscribeTokenFactory()
@@ -336,7 +368,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 	farmersMarketStore := farmersmarket.NewStore(cacheStore)
 	farmersMarketUploader := farmersmarket.NewUploader(farmersMarketStore)
 	farmersmarket.NewHandler(farmersMarketUploader, cacheStore, mockAuth, farmersmarket.MockExtractor{}).Register(appRoutes)
-	campaigns.Register(appRoutes, userStorage, mockAuth)
+	campaigns.Register(appRoutes, userStorage, mockAuth, locationStorage, recipes.IO(cacheStore))
 	home{userStorage, locationStorage, mockAuth}.register(appRoutes)
 
 	ro := &readyOnce{}
@@ -344,7 +376,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 
 	infraRoutes.Handle("/ready", ro)
 
-	return httptest.NewServer(rootMux)
+	return httptest.NewServer(rootMiddleware(mockAuth, rootMux))
 }
 
 func newTestClient(t *testing.T) *http.Client {

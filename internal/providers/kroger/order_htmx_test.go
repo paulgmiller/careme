@@ -26,7 +26,7 @@ func TestCartTransferBrowserLoginRedirect(t *testing.T) {
 	assert.NotContains(t, response.Body.String(), "Connect account")
 }
 
-func TestCartTransferBrowserReturnsToShoppingList(t *testing.T) {
+func TestCartTransferBrowserReopensSavedDestination(t *testing.T) {
 	for _, status := range []ordertypes.TransferStatus{ordertypes.TransferPending, ordertypes.TransferFailed, ordertypes.TransferApplied} {
 		t.Run(string(status), func(t *testing.T) {
 			a := orderFixture(t, func(*http.Request) (*http.Response, error) {
@@ -37,7 +37,11 @@ func TestCartTransferBrowserReturnsToShoppingList(t *testing.T) {
 			require.NoError(t, a.saveJSON(t.Context(), transferKey("mock-clerk-user-id", transfer.TransferID), transfer, cache.Unconditional()))
 			response := postOrder(orderMux(a), orderForm())
 			assert.Equal(t, http.StatusSeeOther, response.Code)
-			assert.Equal(t, mustOrderRequest(t).ReturnURL, response.Header().Get("Location"))
+			if status == ordertypes.TransferFailed {
+				assert.Equal(t, mustOrderRequest(t).ReturnURL, response.Header().Get("Location"))
+			} else {
+				assert.Equal(t, transfer.CartURL, response.Header().Get("Location"))
+			}
 		})
 	}
 }
@@ -60,6 +64,6 @@ func TestCartTransferNativePostRedirectsToCart(t *testing.T) {
 	saveShopper(t, a, time.Now().Add(time.Hour))
 	response := postOrder(orderMux(a), orderForm())
 	assert.Equal(t, http.StatusSeeOther, response.Code)
-	assert.Equal(t, "/recipes?h=list-hash#shopping-list-section", response.Header().Get("Location"))
+	assert.Equal(t, "https://www.qfc.com/cart", response.Header().Get("Location"))
 	assert.Empty(t, response.Header().Get("HX-Redirect"))
 }

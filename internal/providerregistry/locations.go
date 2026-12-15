@@ -15,15 +15,15 @@ import (
 	"careme/internal/parallelism"
 	"careme/internal/providers/albertsons"
 	"careme/internal/providers/aldi"
+	"careme/internal/providers/boxofgood"
 	"careme/internal/providers/fullcircle"
 	"careme/internal/providers/heb"
 	"careme/internal/providers/imperfectfoods"
 	"careme/internal/providers/kroger"
-	"careme/internal/providers/localyokels"
+	"careme/internal/providers/lfm"
 	"careme/internal/providers/mnfoodclub"
 	"careme/internal/providers/publix"
 	"careme/internal/providers/smithbrothersfarms"
-	"careme/internal/providers/walmart"
 	"careme/internal/providers/wegmans"
 	"careme/internal/providers/wholefoods"
 
@@ -48,7 +48,7 @@ func (f Factory) NewLocationBackends(centroids locations.CentroidByZip) ([]locat
 		func(context.Context) (locations.LocationBackend, error) {
 			return kroger.NewLocationBackendFromConfig(cfg, httpClient)
 		},
-		func(context.Context) (locations.LocationBackend, error) { return walmart.NewClient(cfg.Walmart) },
+		// TODO: Restore Walmart discovery when store details and inventory are supported.
 		func(ctx context.Context) (locations.LocationBackend, error) {
 			return aldi.NewLocationBackendFromConfig(ctx, cfg, centroids)
 		},
@@ -71,14 +71,14 @@ func (f Factory) NewLocationBackends(centroids locations.CentroidByZip) ([]locat
 			return farmersmarket.NewContainerLocationBackend()
 		},
 	}
-	// TODO: Replace this temporary production gate with provider configuration.
-	if cfg.ResolvedPublicOrigin() != "https://careme.cooking" {
+	if f.previewProvidersEnabled() {
 		factories = append([]locationBackendFactory{
+			func(context.Context) (locations.LocationBackend, error) { return boxofgood.NewLocationBackend(), nil },
 			func(context.Context) (locations.LocationBackend, error) {
 				return imperfectfoods.NewLocationBackend(), nil
 			},
 			func(context.Context) (locations.LocationBackend, error) {
-				return localyokels.NewLocationBackend(), nil
+				return lfm.NewLocationBackend(), nil
 			},
 			func(context.Context) (locations.LocationBackend, error) {
 				return fullcircle.NewLocationBackend(), nil

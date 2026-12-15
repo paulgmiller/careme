@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"html/template"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"careme/internal/cache"
+	"careme/internal/httpx"
 	"careme/internal/recipes/feedback"
 
 	utypes "careme/internal/users/types"
@@ -87,8 +87,7 @@ func AdminUsersPage(storage *Storage) http.Handler {
 
 		list, err := storage.List(r.Context())
 		if err != nil {
-			slog.ErrorContext(r.Context(), "failed to list users for admin page", "error", err)
-			http.Error(w, "unable to load users", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "unable to load users", "step", "list users for admin page")
 			return
 		}
 		filtered := filterAdminUsers(list)
@@ -131,8 +130,7 @@ func AdminUsersPage(storage *Storage) http.Handler {
 		if err := adminUsersPageTmpl.Execute(w, struct {
 			Users []adminUserView
 		}{Users: views}); err != nil {
-			slog.ErrorContext(r.Context(), "failed to render admin users page", "error", err)
-			http.Error(w, "unable to render users", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "unable to render users", "step", "render admin users page")
 			return
 		}
 	})
@@ -156,10 +154,19 @@ var adminUserDetailPageTmpl = template.Must(template.New("admin-user-detail").Pa
   {{if .FavoriteStore}}<p><code>{{.FavoriteStore}}</code></p>{{else}}<p>No favorite store saved.</p>{{end}}
   <h2>Cooking preferences</h2>
   {{if .Directive}}<p style="white-space: pre-wrap">{{.Directive}}</p>{{else}}<p>No cooking preferences saved.</p>{{end}}
-  <h2>Saved recipes ({{len .Recipes}})</h2>
-  {{if .Recipes}}
-  <ul>{{range .Recipes}}<li>{{if .URL}}<a href="{{.URL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</li>{{end}}</ul>
-  {{else}}<p>No saved recipes.</p>{{end}}
+  <h2>Saved recipes ({{len .Saved}})</h2>
+  {{if .Saved}}
+  <ul>
+  {{range .Saved}}<li><a href="/recipe/{{.Hash}}">{{.Title}}</a></li>{{end}}
+  </ul>
+  {{end}}
+  <h2>Dismissed recipes ({{len .Dismissed}})</h2>
+  {{if .Dismissed}}
+  <ul>
+  {{range .Dismissed}}<li><a href="/recipe/{{.Hash}}">{{.Title}}</a></li>{{end}}
+  </ul>
+  {{end}}
+
 </body>
 </html>`))
 
@@ -183,25 +190,8 @@ func AdminUserDetailPage(storage *Storage) http.Handler {
 				http.NotFound(w, r)
 				return
 			}
-			slog.ErrorContext(r.Context(), "failed to load user for admin detail page", "user_id", id, "error", err)
-			http.Error(w, "unable to load user", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "unable to load user", "step", "load user for admin detail page", "user_id", id)
 			return
-		}
-
-		type recipeView struct {
-			Title string
-			URL   string
-		}
-		recipes := make([]recipeView, 0, len(user.LastRecipes))
-		for _, recipe := range user.LastRecipes {
-			recipeURL := ""
-			if recipe.Hash != "" {
-				recipeURL = "/recipe/" + url.PathEscape(recipe.Hash)
-			}
-			recipes = append(recipes, recipeView{
-				Title: recipe.Title,
-				URL:   recipeURL,
-			})
 		}
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -211,10 +201,13 @@ func AdminUserDetailPage(storage *Storage) http.Handler {
 			Emails        []string
 			FavoriteStore string
 			Directive     string
-			Recipes       []recipeView
-		}{ID: user.ID, Emails: user.Email, FavoriteStore: user.FavoriteStore, Directive: user.Directive, Recipes: recipes}); err != nil {
-			slog.ErrorContext(r.Context(), "failed to render admin user detail page", "user_id", id, "error", err)
-			http.Error(w, "unable to render user", http.StatusInternalServerError)
+			Saved         []utypes.Recipe
+			Dismissed     []utypes.Recipe
+		}{
+			ID: user.ID, Emails: user.Email, FavoriteStore: user.FavoriteStore,
+			Directive: user.Directive, Saved: user.LastRecipes, Dismissed: user.DismissedRecipes,
+		}); err != nil {
+			httpx.InternalError(r.Context(), w, err, "unable to render user", "step", "render admin user detail page", "user_id", id)
 		}
 	})
 }

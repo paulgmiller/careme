@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,8 +60,7 @@ func (s *server) handleSingle(w http.ResponseWriter, r *http.Request) {
 	}
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil && !errors.Is(err, auth.ErrNoSession) {
-		slog.ErrorContext(ctx, "failed to get user from request", "error", err)
-		http.Error(w, "unable to load account", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "unable to load account", "step", "get user from request")
 		return
 	}
 	signedIn := currentUser != nil
@@ -130,6 +130,7 @@ func (s *server) handleSingle(w http.ResponseWriter, r *http.Request) {
 				Name: "Unknown Location",
 			}, time.Now())
 			writeRecipePage(ctx, w, recipeViewInput{
+				questionDraft:      r.URL.Query().Get("question"),
 				params:             p,
 				recipe:             *recipe,
 				saved:              false,
@@ -142,14 +143,13 @@ func (s *server) handleSingle(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		slog.ErrorContext(ctx, "No origin hash for recipe", "hash", hash, "error", err)
+		slog.ErrorContext(ctx, "No origin hash for recipe", "hash", hash)
 		http.Error(w, "no orginin hash", http.StatusInternalServerError)
 		return
 	}
 	p, err := s.ParamsFromCache(ctx, recipe.OriginHash)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to load params for hash", "origin hash", recipe.OriginHash, "hash", hash, "error", err)
-		http.Error(w, "recipe's origin shpppinglist not found or expired", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "recipe's origin shpppinglist not found or expired", "step", "load params for hash", "origin hash", recipe.OriginHash, "hash", hash)
 		return
 	}
 	saved := false
@@ -162,6 +162,7 @@ func (s *server) handleSingle(w http.ResponseWriter, r *http.Request) {
 
 	slog.InfoContext(ctx, "serving recipe by hash", "hash", hash, "signedIn", signedIn)
 	writeRecipePage(ctx, w, recipeViewInput{
+		questionDraft:      r.URL.Query().Get("question"),
 		params:             p,
 		recipe:             *recipe,
 		saved:              saved,
@@ -180,14 +181,14 @@ func (s *server) handleRecipeImagePanel(w http.ResponseWriter, r *http.Request) 
 	hash := r.PathValue("hash")
 	exists, err := s.images.Exists(r.Context(), hash)
 	if err != nil {
-		http.Error(w, "check recipe image: "+err.Error(), http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "failed to check recipe image")
 		return
 	}
 	if !exists {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	renderHTML(w, templates.Recipe, "recipe_image", recipeImageView{
+	renderHTML(r.Context(), w, templates.Recipe, "recipe_image", recipeImageView{
 		Hash: hash, HasImage: true, Thumbnail: r.URL.Query().Get("view") == "shopping",
 	})
 }
@@ -210,8 +211,7 @@ func (s *server) serveCachedImage(w http.ResponseWriter, r *http.Request, imageI
 			http.Error(w, "recipe image not found", http.StatusNotFound)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load cached recipe image", "image", imageID, "error", err)
-		http.Error(w, "failed to load recipe image", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to load recipe image", "step", "load cached recipe image", "image", imageID)
 		return
 	}
 	defer func() {
@@ -223,8 +223,7 @@ func (s *server) serveCachedImage(w http.ResponseWriter, r *http.Request, imageI
 	imageReader := bufio.NewReader(imageBody)
 	header, err := imageReader.Peek(512)
 	if err != nil && !errors.Is(err, bufio.ErrBufferFull) && !errors.Is(err, io.EOF) {
-		slog.ErrorContext(ctx, "failed to sniff cached recipe image", "image", imageID, "error", err)
-		http.Error(w, "failed to load recipe image", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to load recipe image", "step", "sniff cached recipe image", "image", imageID)
 		return
 	}
 
@@ -250,17 +249,21 @@ func (s *server) handleQuestion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing recipe hash", http.StatusBadRequest)
 		return
 	}
-	_, ok := s.clerk.GetUserIDFromRequest(r)
-	if !ok {
-		redirectToSignIn(w, r, http.StatusUnauthorized)
-		return
-	}
-
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
-	question := strings.TrimSpace(r.FormValue("question"))
+	draft := r.FormValue("question")
+	if _, ok := s.clerk.GetUserIDFromRequest(r); !ok {
+		returnTo := "/recipe/" + url.PathEscape(hash)
+		if draft != "" {
+			returnTo += "?question=" + url.QueryEscape(draft) + "#question"
+		}
+		redirectHTMXToSignIn(w, r, returnTo)
+		return
+	}
+
+	question := strings.TrimSpace(draft)
 	if question == "" {
 		http.Error(w, "missing question", http.StatusBadRequest)
 		return
@@ -283,15 +286,13 @@ func (s *server) handleQuestion(w http.ResponseWriter, r *http.Request) {
 	previous := ai.ResponseRef{ID: responseID, PromptCacheKey: promptCacheKey}
 	answer, err := s.generator.AskQuestion(ctx, questionForModel, previous)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to answer question", "hash", hash, "error", err)
-		http.Error(w, "failed to answer question", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to answer question", "hash", hash)
 		return
 	}
 
 	thread, err := s.threadFromCache(ctx, hash)
 	if err != nil && !errors.Is(err, cache.ErrNotFound) {
-		slog.ErrorContext(ctx, "failed to load recipe thread", "hash", hash, "error", err)
-		http.Error(w, "failed to load recipe thread", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to load recipe thread", "hash", hash)
 		return
 	}
 	thread = append(thread, RecipeThreadEntry{
@@ -301,7 +302,7 @@ func (s *server) handleQuestion(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:  time.Now(),
 	})
 	if err := s.saveThread(ctx, hash, thread); err != nil {
-		http.Error(w, "failed to save question", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to save question")
 		return
 	}
 
@@ -310,13 +311,17 @@ func (s *server) handleQuestion(w http.ResponseWriter, r *http.Request) {
 		PromptCacheKey: promptCacheKey,
 	}, hash)
 	if err != nil {
-		http.Error(w, "failed to render question answers", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to render question answers")
 		return
 	}
-	renderHTML(w, templates.Recipe, "recipe_thread", view)
+	renderHTML(ctx, w, templates.Recipe, "recipe_thread", view)
 }
 
 func (s *server) handleRegenerateSingleRecipe(w http.ResponseWriter, r *http.Request) {
+	if httpx.IsHTMX(r) {
+		http.Error(w, "use the recipe form to regenerate", http.StatusBadRequest)
+		return
+	}
 	ctx := r.Context()
 	hash := strings.TrimSpace(r.PathValue("hash"))
 	if hash == "" {
@@ -357,11 +362,11 @@ func (s *server) handleRegenerateSingleRecipe(w http.ResponseWriter, r *http.Req
 
 	if userErr != nil {
 		if errors.Is(userErr, auth.ErrNoSession) {
-			redirectToSignIn(w, r, http.StatusUnauthorized)
+			logSignInRequired(r)
+			http.Redirect(w, r, signInPath("/recipe/"+url.PathEscape(hash)), http.StatusSeeOther)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load user for recipe regeneration", "hash", hash, "error", userErr)
-		http.Error(w, "unable to load account", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, userErr, "unable to load account", "step", "load user for recipe regeneration", "hash", hash)
 		return
 	}
 	if recipeErr != nil {
@@ -369,8 +374,7 @@ func (s *server) handleRegenerateSingleRecipe(w http.ResponseWriter, r *http.Req
 			http.Error(w, "recipe not found", http.StatusNotFound)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load recipe for regeneration", "hash", hash, "error", recipeErr)
-		http.Error(w, "failed to load recipe", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, recipeErr, "failed to load recipe", "step", "load recipe for regeneration", "hash", hash)
 		return
 	}
 	if threadErr != nil {
@@ -378,8 +382,7 @@ func (s *server) handleRegenerateSingleRecipe(w http.ResponseWriter, r *http.Req
 			http.Error(w, "ask a question before refreshing this recipe", http.StatusBadRequest)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load recipe thread for regeneration", "hash", hash, "error", threadErr)
-		http.Error(w, "failed to load recipe questions", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, threadErr, "failed to load recipe questions", "step", "load recipe thread for regeneration", "hash", hash)
 		return
 	}
 	responseID := latestThreadResponseID(thread)
@@ -402,8 +405,7 @@ func (s *server) handleRegenerateSingleRecipe(w http.ResponseWriter, r *http.Req
 			return
 		}
 	} else if !errors.Is(err, cache.ErrNotFound) {
-		slog.ErrorContext(ctx, "failed to load recipe regeneration job", "hash", hash, "job_id", id, "error", err)
-		http.Error(w, "failed to prepare recipe refresh", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to prepare recipe refresh", "step", "load recipe regeneration job", "hash", hash, "job_id", id)
 		return
 	}
 
@@ -413,8 +415,7 @@ func (s *server) handleRegenerateSingleRecipe(w http.ResponseWriter, r *http.Req
 			redirectToRecipeRegeneration(w, r, hash, id)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to create recipe regeneration job", "hash", hash, "response_id", responseID, "error", err)
-		http.Error(w, "failed to prepare recipe refresh", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to prepare recipe refresh", "step", "create recipe regeneration job", "hash", hash, "response_id", responseID)
 		return
 	}
 
@@ -451,8 +452,7 @@ func (s *server) handleSingleRecipeRegeneration(w http.ResponseWriter, r *http.R
 			http.Error(w, "recipe regeneration not found", http.StatusNotFound)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load recipe regeneration job", "hash", hash, "job_id", jobID, "error", err)
-		http.Error(w, "failed to load recipe refresh", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to load recipe refresh", "step", "load recipe regeneration job", "hash", hash, "job_id", jobID)
 		return
 	}
 
@@ -480,7 +480,7 @@ func (s *server) handleFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := s.clerk.GetUserIDFromRequest(r); !ok {
-		redirectToSignIn(w, r, http.StatusUnauthorized)
+		redirectHTMXToSignIn(w, r, httpx.RequestPath(r))
 		return
 	}
 	if err := r.ParseForm(); err != nil {
@@ -492,8 +492,7 @@ func (s *server) handleFeedback(w http.ResponseWriter, r *http.Request) {
 	existing, err := s.FeedbackFromCache(ctx, hash)
 	if err != nil {
 		if !errors.Is(err, cache.ErrNotFound) {
-			slog.ErrorContext(ctx, "failed to load existing feedback", "hash", hash, "error", err)
-			http.Error(w, "failed to load existing feedback", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "failed to load existing feedback", "hash", hash)
 			return
 		}
 	} else {
@@ -535,15 +534,14 @@ func (s *server) handleFeedback(w http.ResponseWriter, r *http.Request) {
 
 	feedback.UpdatedAt = time.Now()
 	if err := s.SaveFeedback(ctx, hash, feedback); err != nil {
-		http.Error(w, "failed to save feedback", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to save feedback")
 		return
 	}
 
 	httpx.SetHTMLContentType(w)
 	_, err = fmt.Fprint(w, `<span class="inline-flex items-center gap-1 text-sm font-medium text-green-700"><span aria-hidden="true">✓</span><span class="sr-only">Saved</span></span>`)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to write feedback response", "hash", hash, "error", err)
-		http.Error(w, "failed to write response", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to write response", "step", "write feedback response", "hash", hash)
 	}
 }
 
@@ -568,9 +566,10 @@ func (s *server) kickSingleRecipeRegeneration(ctx context.Context, id string, cu
 			return
 		}
 		replacement.OriginHash = recipe.OriginHash
+		replacement.PlanCategory = recipe.PlanCategory
 		oldHash := recipe.ComputeHash()
 		replacement.ParentHash = oldHash
-		if err := s.SaveRecipe(ctx, *replacement); err != nil {
+		if err := s.saveRecipe(ctx, *replacement); err != nil {
 			slog.ErrorContext(ctx, "failed to save", "job", id, "error", err)
 			return
 		}
@@ -605,8 +604,8 @@ func parseFeedbackBool(value string) (bool, error) {
 func writeRecipePage(ctx context.Context, w http.ResponseWriter, input recipeViewInput) {
 	view, err := newRecipePageView(ctx, input)
 	if err != nil {
-		http.Error(w, "render HTML: "+err.Error(), http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to render HTML")
 		return
 	}
-	renderHTML(w, templates.Recipe, "recipe.html", view)
+	renderHTML(ctx, w, templates.Recipe, "recipe.html", view)
 }

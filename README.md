@@ -36,7 +36,7 @@ The application is configured via environment variables:
   - Images continue to use standard image generation; the Images API does not expose a flex service tier. Text spend logs include the returned service tier and apply flex rates when served on flex.
 ### Optional 
 - `MNFOODCLUB_ORDER_API_URL` and `MNFOODCLUB_ORDER_ACCESS_TOKEN` - opt into the proposed Food Club ordering API for MN Food Club, TC Farm, and Nelson Grass Farm. Set the partner API base URL and its dedicated bearer token; these are separate from BigCommerce catalog credentials. The partner endpoint must be supplied before real use.
-- `INSTACART_API_KEY` - server-side Instacart Developer Platform key enabling shopping-list handoff for Albertsons family store IDs (including Safeway and Haggen).
+- `INSTACART_API_KEY` - server-side Instacart Developer Platform key enabling shopping-list handoff for Kroger, Albertsons family stores (including Safeway and Haggen), ALDI, H-E-B, and Publix. Production requires a production key in the `careme` namespace’s `instacart` secret.
 - `INSTACART_BASE_URL` - optional; defaults to `https://connect.instacart.com` for nonlocal origins. `deploy/deploy.sh` explicitly selects `https://connect.dev.instacart.tools` for `caremetest` staging. A localhost or loopback `PUBLIC_ORIGIN` always selects the development endpoint, even if this setting specifies production. Use a development key locally and in staging.
 - `KROGER_CART_TOKEN_KEY` - base64-encoded 32-byte encryption key enabling Kroger cart transfer. Register `${PUBLIC_ORIGIN}/kroger/callback` as a redirect URI with Kroger and grant `cart.basic:write`; keep this key stable so existing connections remain usable.
 - `OPENROUTER_API_KEY` - OpenRouter API key for cached recipe critique generation
@@ -85,7 +85,7 @@ Implement `recipes.StaplesBackend`: `IsID`, `Signature`, `FetchStaples`, and
 they do not add products to a cart. Return `ai.InputIngredient` entries with
 stable product IDs, descriptions, and available size, price, and aisle details.
 Wine lookup is part of the current interface; providers without it should return
-an explicit unsupported error. `FetchPantry` is an optional additional interface.
+an explicit unsupported error.
 
 Register the backend in `providerregistry.Factory.NewStaplesBackends` in
 `internal/providerregistry/staples.go`, and its identity in
@@ -112,8 +112,7 @@ asks the provider for the current viewer's saved handoff during server rendering
 Confirmed or possibly applied writes show a cart link instead of the form;
 transfer-read failures fail the page. There is no browser status fetch.
 Kroger, the opt-in MN Food Club adapter, and Instacart use this browser handoff.
-Configured Kroger and MN Food Club destinations use their native providers;
-Instacart is currently offered only for Albertsons family store IDs, including Safeway and Haggen. Mock mode uses only the mock provider.
+Instacart is offered for Kroger, Albertsons family stores (including Safeway and Haggen), ALDI, H-E-B, and Publix. For Kroger stores, configured Instacart replaces the native Kroger option; without an Instacart key, configured native Kroger ordering remains available. MN Food Club uses its native provider. Mock mode uses only the mock provider.
 Instacart creates a shoppable list; users choose their retailer and add products
 to their cart there. Food Club’s
 partner API remains a proposal; configure it only against an agreed endpoint. Users review amounts and complete
@@ -198,7 +197,9 @@ See [docs/cache-layout.md](docs/cache-layout.md) for the authoritative cache key
 
 Run `careme -campaigns` to generate recipes and images for advertised stores with `Generate: true`, processing one campaign at a time through recipe and image generation. Ingredient grading and recipe images within each campaign remain concurrent. MN Food Club, TC Farm, and Nelson Grass Farm use weekly recipe hashes anchored to Monday in their local timezone (`America/Chicago`); other enabled stores use daily hashes. There is no hour or weekday restriction on generation; cached lists and images prevent repeated work for the same recipe hash. Smith Brothers Farms generation remains disabled, with its campaign redirect active. The job creates its own flex AI client and exits with an error if any due store fails. It reuses cached shopping lists and images, and retries incomplete work even when parameters were saved by an earlier attempt.
 
-For the three MNFoodClub storefronts and Smith Brothers Farms, recipe requests throughout the week resolve to Monday's list, including explicit dates within that week. The week switches on Monday at the existing 9 AM local store-day boundary. Previously shared hash links keep their original lists.
+Opening a store campaign such as `/c/issaquah` looks up the completed shopping list for the current store day. A hit opens `/recipes?h=<hash>`. A miss opens the nearby stores page at the advertised store, where the shopper can choose to start generation with `POST /recipes`.
+
+For the three MNFoodClub storefronts and Smith Brothers Farms, the campaign lookup uses Monday's list throughout the week. The week switches on Monday at the existing 9 AM local store-day boundary. Previously shared hash links keep their original lists.
 
 `deploy/cronjob-careme-advertised-recipes.yaml` runs the application image directly on `ADVERTISED_RECIPES_SCHEDULE`, at the top of each hour from 6–10 AM Pacific in production (`0 6-10 * * *`, `America/Los_Angeles`), with the same store, AI, auth, storage, and telemetry credentials used by the mail job. These five daily starts cover the store-day boundary across US timezones, plus one hour afterward. Cached output prevents duplicate generation within the same store day or week, and retries can finish incomplete work after 9 AM. It no longer calls the web server's generation endpoint. Kubernetes prevents overlapping scheduled runs and allows four job retries (five attempts total).
 
@@ -292,7 +293,7 @@ assembled. Failed API pages fail the import without partial results.
 With grading disabled,
 the displayed 10/10 scores are placeholders, not quality assessments. Enable
 grading with `INGREDIENT_GRADING_ENABLE=true` and configure `AI_API_KEY` to use
-the existing grading and nearest-ingredient lookup. Wine candidates include every
+ingredient grading. Wine candidates include every
 page of the Wine & Wine Alternatives category (BigCommerce category 178), using
 the same stock and pricing rules. Requested wine styles do not restrict this list.
 
@@ -360,7 +361,7 @@ on the next uncached weekly ingredient fetch. Ingredient and recipe hashes use
 Monday's date, switching weeks at 9 AM local time on Monday. No Smith Brothers
 Farms account credentials are required. Wine lookup is unsupported.
 
-### Ingredient embedding lookup
+### Ingredient grading
 
 Ingredient grading and wine pairing default to `gpt-6-luna` with reasoning
 disabled. Set `INGREDIENT_GRADING_MODEL=decisions` to use the OpenAI Decisions API
@@ -370,59 +371,66 @@ and requires `AI_API_KEY`. Each uncached ingredient gets its own Decisions
 request, with up to 64 concurrent requests per grader instance. Explicit model names select the
 Responses grader; recipe generation uses `gpt-6.1-sol` and meal planning uses `gpt-6.1-sol`.
 
-With `AI_API_KEY` configured and `INGREDIENT_GRADING_ENABLE=1`, grading stores an
-OpenAI `text-embedding-3-small` embedding of each ingredient description alongside
-its grade, using a separate embedding cache keyed by model, dimensions, and
-description. Existing grades are reused when missing embeddings are filled in;
-changing the grader does not invalidate embeddings.
-
-Find the nearest ingredient in a store's current staple catalog:
-
-```sh
-INGREDIENT_GRADING_ENABLE=1 go run ./cmd/ingredients -location 70100023 -ingredient "broccoli"
-```
-
-Add `-limit 10` for more neighbors. Results are JSON with ingredient metadata,
-grade, and cosine similarity, ordered from closest to furthest. The first lookup
-may fetch and grade the store catalog; subsequent lookups reuse cached product
-grades and embeddings. Store provider credentials are the same as for the
-existing ingredients command. Recipe generation context is unchanged.
-
 See [Kroger staples diagnostics and query study](docs/kroger-staples-study.md) for catalog inspection and query optimization.
 
-### Local Yokels ingredients
+### Local Food Marketplace preview
 
-Local Yokels Market uses the public Local Food Marketplace storefront at
-<https://localyokels.localfoodmarketplace.com/Products>. The provider reads the
-public JSON catalog used by its JavaScript directly, without first fetching HTML.
-Local Yokels configures the observed defaults `subPeriodId=4` and `locId=5`.
-We have not established whether these represent recurring distribution days or
-changing shopping periods, or when either default changes; revisit them if the
-catalog stops matching the storefront. The shared reader supplies the fixed
-`ShowAll`, custom list `0`, empty category, and calling page `Products` values.
-It retains the full catalog, including featured
-products, for ingredient grading and caching, with the first available purchase
-unit per product and its producer, size, and regular/sale price. Unavailable
-products and sold-out units are excluded. Catalog errors fail the complete fetch.
-The former meat, vegetable, dairy/egg, fruit, and pasta selection IDs remain as
-commented-out constants in the provider for possible filtering later.
+The LFM provider uses one registry of known storefronts for nearby searches,
+staples, and mock carts. It is enabled on preview and local origins. Storefronts
+can use an LFM subdomain or their own domain.
 
-Wine lookup uses the same full-catalog fetch and selects the full Beer, Wine, and
-Cider category (1220). It returns all beer, wine, and cider candidates for
-recipe pairing regardless of requested styles. Staples remain unfiltered.
+Stores with public priced inventory support staples and local mock carts.
 
-The Seattle storefront is available as `localfoodmarektplace_localyokels` at 8416 5th Ave NE;
-nearby searches use that fixed store location in Seattle, WA 98115 with the normal
-nearby-store radius. TODO: Widen discovery to cover Local Yokels' delivery area.
-No storefront credentials are needed. The staples registry uses the shared
-Bright Data proxy-aware HTTP client for Local Yokels catalog requests.
-Catalog snapshots use the normal daily store cache boundary at 9 AM.
+| Storefront | Careme location ID | Market or pickup site |
+| --- | --- | --- |
+| [Local Yokels Market](https://localyokels.localfoodmarketplace.com/Products) | `localfoodmarektplace_localyokels` (existing ID) | Seattle, WA |
+| [High Country Food Hub](https://highcountryfoodhub.localfoodmarketplace.com/Products) | `lfm_highcountryfoodhub` | Boone, NC |
+| [Red Hills Online Farmers Market](https://www.rhomarket.com/Products) | `lfm_redhills` | Tallahassee, FL |
+| [Farmstand Local Foods](https://shop.farmstandlocalfoods.com/Products) | `lfm_farmstandlocalfoods` | Seattle, WA (location only, no public priced inventory) |
+| [Delivered Fresh](https://deliveredfresh.localfoodmarketplace.com/Products) | `lfm_deliveredfresh` | Columbia Cross Roads, PA |
+| [Dreaming Out Loud Wholesale](https://dolwholesale.localfoodmarketplace.com/Products) | `lfm_dreamingoutloudwholesale` | Washington, DC (wholesale, Marion Barry Avenue market) |
+| [Fair Share Farm](https://fairsharefarm.localfoodmarketplace.com/Products) | `lfm_fairsharefarm` | Pfafftown, NC |
+| [Fiddlehead Farm](https://shop.fiddlehead-farm.ca/Products) | `lfm_fiddleheadfarm` | Demorestville, ON |
+| [Green Mountain Farm Direct](https://shop.greenmountainfarmdirect.org/Products) | `lfm_greenmountainfarmdirect` | Newport, VT (institutional and wholesale distribution office) |
+| [Harvest Drop](https://shop.harvestdrop.com/Products) | `lfm_harvestdrop` | Windsor, NJ (delivery hub) |
+| [Market-to-Go at Grow Oak Ridge](https://growoakridge.localfoodmarketplace.com/Products) | `lfm_markettogo` | Oak Ridge, TN (winter pickup) |
+| [Robinette Farms](https://robinettefarms.localfoodmarketplace.com/Products) | `lfm_robinettefarms` | Martell, NE |
+| [Rosebird Farms Marketplace](https://rosebird.localfoodmarketplace.com/Products) | `lfm_rosebird` | Kingman, AZ |
+| [Sustʻāinable Molokai Mobile Market](https://molokaimobilemarket.com/Products) | `lfm_sustainablemolokai` | Kaunakakai, HI (Education Center pickup) |
+| [WFM2Go](https://wfm2go.localfoodmarketplace.com/Products) | `lfm_wfm2go` | Wolfville, NS (farmers’ market pickup) |
+| [Yellowstone Valley Food Hub](https://yvfoodhub.localfoodmarketplace.com/Products) | `lfm_yellowstonevalleyfoodhub` | Billings, MT |
 
-```bash
-INGREDIENT_GRADING_ENABLE=false go run ./cmd/ingredients -location localfoodmarektplace_localyokels -verbose
-LOCALYOKELS_LIVE=1 go test ./internal/providers/localyokels -run TestLiveLocalYokels -v
+Canadian storefronts use their published local prices and can be found by coordinates.
+
+On a catalog fetch, Careme reads the selected shopping period and location from
+the storefront’s `/Products` page and uses them to request
+`POST /api/ProductApi/getProducts`. It keeps the first available purchase unit
+per product, including the producer, size, price, and sale price where available.
+The daily ingredient snapshot uses the storefront’s product and purchase-unit
+IDs for the shopping list.
+
+```sh
+INGREDIENT_GRADING_ENABLE=false go run ./cmd/ingredients -location lfm_highcountryfoodhub -verbose
+LFM_LIVE=1 go test ./internal/providers/lfm -run TestLivePublicCatalogs -count=1 -v
 ```
 
-The catalog reader lives in `internal/localfoodmarketplace` for reuse by other
-Local Food Marketplace storefronts. Farmstand Local Foods uses the same endpoint
-and request format; it is not registered as a provider yet.
+#### Store list and remaining gaps
+
+Add storefronts to [the shared registry](internal/providers/lfm/stores.go).
+For each entry, collect the market name, canonical shopping URL, verified
+pickup or market address and coordinates, and whether a signed-out shopper
+can see available, priced units. Record any wine or alcoholic beverage category
+IDs for pairing. Local Yokels uses its Beer, Wine, and Cider category (1220).
+Preserve stable Careme IDs for saved lists.
+Each map pin locates a market, distribution hub, or pickup site. The catalog reflects
+the storefront’s selected fulfillment option, which can differ from that address.
+Pickup-point addresses, delivery ZIP codes, and their corresponding LFM location
+and distribution-day IDs are needed for fulfillment-specific discovery and inventory.
+
+Preview ordering saves a mock cart in Careme. Real ordering needs site-issued
+credentials, a verified mapping from the Careme shopper to the LFM customer,
+and validation of the chosen distribution day, location, and purchase units.
+LFM documents order creation. A shopper-reviewable cart handoff and safe retries
+of an order with the same external ID still need partner verification.
+See [cart transfers](docs/ordering.md) and the
+[LFM integration reference](https://integration.localfoodmarketplace.com/scalar/).

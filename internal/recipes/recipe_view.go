@@ -22,13 +22,14 @@ type recipeImageView struct {
 
 type recipePageView struct {
 	templates.Page
+	QuestionDraft           string
 	Location                locations.Location
 	Date                    string
 	Recipe                  ai.Recipe
 	Steps                   []recipeStepView
 	Saved                   bool
 	DisplayIngredients      []ai.Ingredient
-	PropertyDisplay         recipePropertyDisplay
+	Badges                  []recipeBadge
 	OriginHash              string
 	ResponseID              string
 	PromptCacheKey          string
@@ -48,6 +49,7 @@ type recipePageView struct {
 }
 
 type recipeViewInput struct {
+	questionDraft      string
 	params             *generatorParams
 	recipe             ai.Recipe
 	saved              bool
@@ -97,13 +99,14 @@ func newRecipePageView(ctx context.Context, input recipeViewInput) (recipePageVi
 	}
 	data := recipePageView{
 		Page:                    templates.NewPage(ctx),
+		QuestionDraft:           input.questionDraft,
 		Location:                *input.params.Location,
 		Date:                    input.params.Date.Format("2006-01-02"),
 		Recipe:                  recipe,
 		Steps:                   steps,
 		Saved:                   input.saved,
 		DisplayIngredients:      ingredientsForDisplay(recipe.Ingredients, input.wineRecommendation),
-		PropertyDisplay:         newRecipePropertyDisplay(recipe),
+		Badges:                  recipeBadges(recipe),
 		OriginHash:              recipe.OriginHash,
 		ResponseID:              activeResponseID,
 		PromptCacheKey:          recipe.PromptCacheKey,

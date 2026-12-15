@@ -72,9 +72,11 @@ func TestFoodClubOrderingForAllStorefronts(t *testing.T) {
 			response := httptest.NewRecorder()
 			mux.ServeHTTP(response, r)
 			assert.Equal(t, http.StatusSeeOther, response.Code)
-			assert.Equal(t, input.ReturnURL, response.Header().Get("Location"))
+
 			view, err = builder.OrderView(t.Context(), input)
 			require.NoError(t, err)
+			assert.NotEmpty(t, view.ReviewCartURL)
+			assert.Equal(t, view.ReviewCartURL, response.Header().Get("Location"))
 			body.Reset()
 			require.NoError(t, templates.ShoppingList.ExecuteTemplate(&body, "shopping_order_form", view))
 			assert.Contains(t, body.String(), "Review cart")

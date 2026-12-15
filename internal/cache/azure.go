@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
@@ -45,6 +46,7 @@ func newBlobCache(container string, transport http.RoundTripper) (*blobCache, er
 	// The service URL for blob endpoints is usually in the form: http(s)://<account>.blob.core.windows.net/
 	client, err := azblob.NewClientWithSharedKeyCredential(fmt.Sprintf("https://%s.blob.core.windows.net/", accountName), cred, &azblob.ClientOptions{
 		Transport: &http.Client{Transport: transport},
+		Retry:     policy.RetryOptions{MaxRetries: 5},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create blob client: %w", err)

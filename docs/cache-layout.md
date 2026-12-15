@@ -107,15 +107,17 @@ migrated before they can load parameters or regenerate against current entries.
 | `location/` | JSON `locations.Location` keyed by store ID for providers without a location-cache version | `internal/locations/storage.go` location lookups and searches | `internal/locations/storage.go` lookup by ID |
 | `location/kroger-v2/` | JSON `locations.Location` keyed by Kroger store ID, preserving the API chain name | Kroger location lookups and searches via `internal/locations/storage.go` | Kroger lookup by ID via `internal/locations/storage.go` |
 | `shoppinglist/` | JSON `ai.ShoppingList` keyed by shopping hash; created atomically with `IfNoneMatch`, retaining the first completed result. Regeneration and finalization use hashes derived from their new parameters. | `internal/recipes/io.go` (`SaveShoppingList`) | `internal/recipes/io.go` (`FromCache`) |
+| `menuplan/` | Full `ai.MenuPlan` keyed by generation hash, including ordered meal ideas and planner response reference. The first writer wins before recipe progress is published. | `internal/recipes/io.go` (`saveMenuPlan`) | Recipe generation workers sharing the same generation hash |
 | `kroger_cart_tokens/` | AES-GCM encrypted Kroger OAuth tokens keyed by Careme user ID | Kroger order handler OAuth callback and refresh | Kroger order handler |
 | `mock_order_transfers/` | Shared cart-transfer results for all location IDs when mocks are enabled, keyed by authenticated user and idempotency key | Mock order POST | Mock order view builder and local cart-review route |
+| `lfm_mock_order_transfers/` | Preview LFM mock carts, keyed by authenticated user and idempotency key | LFM mock transfer POST | LFM preview order view and local mock cart review |
 | `mnfoodclub_order_transfers/` | Shared transfer results keyed by Careme user and form idempotency key; transfer_id is the partner ID | MN Food Club order POST and server-side status refresh | Provider form route and order view builder |
 | `instacart_order_transfers/` | Shared JSON `Transfer` keyed by Careme user ID and finalized-list idempotency key | Instacart order handler | Instacart order handler and cache-bound order view |
 | `kroger_order_transfers/` | Shared `orders/types.Transfer` results keyed by authenticated user and transfer ID | Kroger transfer POST and OAuth callback | Provider browser POST and OAuth callback |
 | `kroger_oauth_continuations/` | Posted request, user ID, idempotency key, and issued timestamp keyed by user and random OAuth state | Kroger authorization start | OAuth callback; accepted for ten minutes |
-| `shopping_quantities/v7/` | JSON `[]shoppingPurchaseGroup` containing merged amounts, nullable buy quantities, product names, selected variant IDs, sizes, and aisle details for food only (wine picks are appended at page render) keyed directly by finalized shopping-list hash (`shopping_quantities/v7/<hash>`) | Finalize (Build Shopping List) handler | Shopping-list page handler (which posts displayed food and wine to Kroger) |
+| `shopping_quantities/v7/` | JSON `[]shoppingPurchaseGroup` containing merged amounts, nullable buy quantities, ingredient names, selected variant IDs, sizes, and aisle details for food and selected wine, keyed directly by finalized shopping-list hash (`shopping_quantities/v7/<hash>`) | Finalize (Build Shopping List) handler | Shopping-list page handler (which posts displayed food and wine to Kroger) |
 | `ingredients/` | JSON `[]ai.InputIngredient` keyed by location hash for staple caches, or by location/date/normalized wine style set for wine candidate caches | `internal/recipes/io.go` (`SaveInputIngredients`, `SaveIngredients`) via `internal/recipes/staples.go` (`FetchStaples`, `FetchWines`) | `internal/recipes/io.go` (`InputIngredientsFromCache`, `IngredientsFromCache`) via `internal/recipes/staples.go` (`FetchStaples`, `FetchWines`) and `internal/ingredients/server.go` |
-| `pantry/query-categories-v1/` | JSON `[]ai.InputIngredient` keyed by the store-day location hash; categories include each originating Kroger pantry search term. This version bypasses older pantry snapshots without query categories. | `internal/recipes/staples.go` (`FetchPantry`) | `internal/recipes/staples.go` (`FetchPantry`) |
+| `pantry/query-categories-v1/` | JSON `[]ai.InputIngredient` keyed by the store-day location hash; categories include each originating Kroger pantry search term. This version bypasses older pantry snapshots without query categories. | Inactive | Inactive |
 | `params/` | JSON `generatorParams` keyed by shopping hash; params no longer embed the resolved staple filter list | `internal/recipes/io.go` (`SaveParams`) | `internal/recipes/io.go` (`ParamsFromCache`) |
 | `generation_status/` | JSON generation attempt (`started_at`, optional rolling `message`, optional reported `error`, optional result `redirect`, ordered `slots` containing meal-plan metadata and a final `recipe_hash` once each recipe finishes generation and revision) keyed by shopping hash for a full plan or by the URL-safe regeneration ID for a single-recipe update; older JSON records without slots show the planning stage | `internal/recipes/status/generation_status.go` via full-plan and single-recipe generation handlers, with progress updates from `internal/recipes/generator.go` | `internal/recipes/status/generation_status.go` via progressive shopping-list polling, single-recipe spinner, result redirect, and retry handling |
 | `recipe_prompts/` | JSON `ai.PromptRecord` (`created_at`, `response_id`, `model`, optional `instructions`, optional `previous_response_id`, OpenAI `input`) keyed by `<response_id>.json` for recipe generation evals | `internal/recipes/prompts/recorder.go` via `internal/ai/client.go` for successful initial generation and regeneration responses | Admin prompt endpoints in `internal/recipes/prompts/admin.go` and eval-building workflows that find the response ID on `shoppinglist/` records, then join prompt fields with `recipe_critiques/` |
@@ -128,12 +130,12 @@ migrated before they can load parameters or regenerate against current entries.
 | `recipe_feedback/` | JSON `feedback.Feedback` (`cooked`, `stars`, `comment`, `updated_at`) per recipe hash | `internal/recipes/feedback.go` (`SaveFeedback`) using `internal/recipes/feedback/model.go` (`Marshal`) via `internal/recipes/server.go` (`handleFeedback`) | `internal/recipes/feedback.go` (`FeedbackFromCache`) using `internal/recipes/feedback/model.go` (`Decode`) and `internal/recipes/server.go` (`handleSingle`, `handleFeedback`) |
 | `recipe_critiques/` | JSON `ai.RecipeCritique` (`schema_version`, `overall_score`, `summary`, `strengths`, `issues`, `suggested_fixes`, `model`, `critiqued_at`) per recipe hash | `internal/recipes/critique.go` (`SaveCritique`) via `internal/recipes/generator.go` (`GenerateRecipes`) after OpenAI recipe generation/regeneration | `internal/recipes/critique.go` (`CritiqueFromCache`) for internal analysis and future tuning workflows |
 | `ingredient_grades/` | JSON `ai.InputIngredient` with embedded `grade` (`score`, `reason`); embeddings are excluded keyed by `<cache_version>/<ingredient_hash>` | `internal/ingredients/grading/store.go` (`Save`) via `internal/ingredients/grading/cache.go` (`GradeIngredients`) during recipe ingredient prioritization and admin inspection | `internal/ingredients/grading/store.go` (`Load`) via `internal/ingredients/grading/cache.go` (`GradeIngredients`) and `internal/ingredients/server.go` (`GET /ingredients/{hash}/graded`) |
-| `ingredient_embeddings/` | JSON embedding vector keyed by `<embedding_model>/<dimensions>/description-v1/<SHA256(trimmed_description)>` | `internal/ingredients/embeddings` after grading | `internal/ingredients/embeddings`, independently of grade cache hits |
+| `ingredient_embeddings/` | JSON embedding vector keyed by `<embedding_model>/<dimensions>/description-v1/<SHA256(trimmed_description)>` | Inactive | Inactive |
 | `ingredient_grade_reviews/` | JSON `gradereview.Review` with the graded ingredient snapshot (without embeddings), human verdict (`too_high`, `correct`, or `too_low`), and review time, keyed by `catalog-v1/<ingredient_hash>/<score>`; reviews are shared across stores for the same ingredient and score. Legacy `<cache_version>/<ingredient_hash>` reviews remain stored separately | Standalone `cmd/ingredientreview` web app | Offline ingredient-grade evaluation and calibration workflows |
 | `locations/` in the `farmersmarket` backend | JSON shared farmers market metadata (`id`, submitted names, average lat/lon, nearest ZIP, photo count, timestamps) keyed by farmers market location ID | `internal/farmersmarket` upload handler/store | `internal/farmersmarket` location backend and upload merge logic |
 | `inventory/` in the `farmersmarket` backend | JSON `{cached_at, ingredients}` keyed by `<farmersmarket_location_id>/<YYYY-MM-DD>.json`; item brand is the visible farm/stall/store name when available, otherwise `Farmers market` | `internal/farmersmarket` upload handler/store after GPT image extraction | `internal/farmersmarket` staples provider reads the freshest cached list from the last 24 hours via recipe generation |
 | `analysis_jobs/` in the `farmersmarket` backend | JSON farmers market photo analysis progress (`user_id`, `state`, photo/ingredient counts, message, redirect URL, error, timestamps) keyed by random upload job ID | `internal/farmersmarket` htmx upload handler while photo analysis runs | `internal/farmersmarket` status polling endpoint so any web replica can render progress |
-| `users/` | JSON `users/types.User` by user ID, including up to two seven-day shopping-list pointers labeled with store names, an optional `partner_id`, and an optional incoming `pending_partner_id`; the reserved partner-sharing-disabled ID occupies the partner slot without identifying another user | `internal/users/storage.go` (`Update` and partner relationship operations) | `internal/users/storage.go` (`GetByID`, `List`, and partner lookup) |
+| `users/` | JSON `users/types.User` by user ID, including saved recipe summaries in `last_recipes`, 14-day dismissal summaries in `dismissed_recipes`, up to two seven-day shopping-list pointers labeled with store names, an optional `partner_id`, and an optional incoming `pending_partner_id`; the reserved partner-sharing-disabled ID occupies the partner slot without identifying another user | `internal/users/storage.go` (`Update` and partner relationship operations) | `internal/users/storage.go` (`GetByID`, `List`, and partner lookup) |
 | `email2user/` | Plain text user ID keyed by normalized email | `internal/users/storage.go` (`FindOrCreateFromClerk`) | `internal/users/storage.go` (`GetByEmail`) |
 | `location-store-requests/` | JSON `{store_id, zip, requested_at}` for stores present in location search but not yet supported for staples | `internal/locations/locations.go` (`POST /locations/request-store`) | Operational triage from shared cache/blob storage |
 | `aldi/stores/` | JSON `aldi.StoreSummary` keyed by prefixed ALDI location ID | `cmd/aldi` and `internal/providers/aldi` cache helpers | `internal/providers/aldi` location backend |
@@ -190,11 +192,11 @@ Recipe hashes are used by or stored in:
 - `wine_recommendations/<hash>`, `recipe_thread/<hash>`, `recipe_feedback/<hash>`, and `recipe_critiques/<hash>`.
 - recipe-regeneration job identity.
 - `recipe_selection/<user_id>/<origin_hash>` values in `saved_hashes` and `dismissed_hashes`.
-- `users/<user_id>` entries in `last_recipes[].hash`.
+- `users/<user_id>` entries in `last_recipes[].hash` and `dismissed_recipes[].hash`.
 
 Compatibility implications:
 
-- Shopping purchase recommendations use `shopping_quantities/v7/`. Older quantity records are not read. Build merges and caches quantities before finalizing and redirecting; product names, optional selected variant IDs, sizes, and aisle details are saved with the merged list so page loads only read the cached result and never reload ingredient catalogs. The first successful merge is stored directly under the finalized shopping-list hash, which includes the selected recipes, store, and date. Later wine picks or catalog changes do not regenerate that snapshot. The catalog is filtered to recipe product IDs before merging. Only cached staples for the saved plan’s store and date supply product sizes for food merging. Pantry and wine candidate catalogs are not read. The first wine pick from each saved recipe bypasses the merger and is appended unchanged to the cached list under Wine, with no buy calculation. Missing catalog snapshots leave needs unresolved; other cache errors stop the request.
+- Shopping purchase recommendations use `shopping_quantities/v7/`. Existing v7 records remain readable. New snapshots preserve ingredient names in `Name` for display and order matching, without overwriting them with catalog titles. Build combines food and the first selected wine from each recipe, merges quantities, and caches the prepared rows before redirecting. Selected variant IDs, sizes, and aisle details are saved so page loads never reload catalogs or call the quantity model. The first successful merge is stored directly under the finalized shopping-list hash, which includes recipes, store, and date. Later wine picks or catalog changes do not regenerate that snapshot. The catalog is filtered to referenced product IDs before merging. Missing food catalog snapshots leave needs unresolved; other cache errors stop the request. Wine is optional only after its polling deadline expires.
 - Recipes with no structured properties omit the structured-properties payload, preserving their legacy hash exactly.
 - Adding any structured property to an otherwise identical legacy recipe produces a new hash and therefore a new recipe identity.
 - Changing a structured-property value or cooking-method order also produces a new identity.
@@ -202,6 +204,15 @@ Compatibility implications:
 - If the structured-property layout changes in the future, introduce an explicit marker such as `recipe-properties-v2` and document its migration behavior here.
 
 ## Notes
+
+Recipe cooldown history lives in `users/<user_id>`: `last_recipes` contains saved
+recipes and `dismissed_recipes` contains recent dismissals, using the same recipe
+summary shape. Saving or dismissing moves the recipe between these lists and
+refreshes its timestamp. Dismissals at least 14 days old (twice the seven-day cooldown window) are
+pruned on user reads and writes; saved recipes are retained. The former `recipe_decisions/`
+records are no longer read or written and can be removed. Menu-specific
+`recipe_selection/` records are retained independently for historical analysis;
+they capture the latest saved/dismissed state per menu, not an action log.
 
 - Cache backend selection is in `internal/cache/azure.go` (`MakeCache`).
 - Most app caches use the default cache created via `cache.MakeCache()` / `cache.EnsureCache("recipes")`.
@@ -234,29 +245,16 @@ Compatibility implications:
 - Live `smithbrothersfarms_*` store IDs use the lowercase hexadecimal SHA-256 hash of the ordered produce, meat/poultry, dairy/eggs, yogurt, organic harvest-box, and standard harvest-box URLs followed by the parser version (`v1`), joined with newlines with no trailing newline. They use the existing `ingredients/` layout with the store-local shopping date anchored to Monday after applying the 9 AM boundary, matching MN Food Club’s weekly policy. Ingredient and recipe hashes are shared throughout that shopping week; non-Monday daily hashes are no longer used for new requests, while existing shared hash links retain their saved lists. No new cache container or key prefix is added. Box contents are fetched live on a cache miss and replace whole-box products. Synthetic ingredient IDs use `smithbrothersfarms_<box-slug>_<SHA-256 of bullet text>`, keeping the two boxes distinct and IDs stable across list reordering. Each box ingredient includes its box name and a preassigned 10/10 produce-share grade, with no individual price or quantity.
 - Smith Brothers Farms searches use the stable `smithbrothersfarms_delivery` ID with the current search coordinates in either approximate delivery box. All `smithbrothersfarms_*` IDs bypass reads and writes in `location/`. Lookup by the stable ID resolves to the Kent headquarters coordinates. Ingredient and recipe caches use the stable ID and backend signature; seasonal contents refresh on the next uncached weekly fetch.
 - Full Circle's `fullcircle_delivery` catalog uses the existing `ingredients/` layout, with the store-local shopping date anchored to Monday after the 9 AM boundary. The signature is lowercase hexadecimal SHA-256 of `fullcircle-public-catalog-v2` followed by each ordered category URL and name (Dairy, Meat, Grains & Rice), then each temporary produce-box ingredient's product ID, description, and size, joined with newlines and no trailing newline. This invalidates catalog-only snapshots and automatically invalidates ingredient and recipe hashes when box contents or quantities change. No new cache prefix or container is added. Live product IDs use `fullcircle_<ProductListingId>`; the ten user-supplied box items use `fullcircle_produce_box_<lowercase_name_with_underscores>`, retain quantities in `Size`, have no individual prices, and carry preassigned 10/10 produce-share grades. Public sample CSA contents remain excluded; the temporary box is supplied by the user rather than fetched from an account.
+- H-E-B store hashes use `heb-full-display-name-v1/` followed by the JSON staple category definitions. New requests fetch a fresh catalog with descriptions from H-E-B’s `fullDisplayName` field.
 - Staple `ingredients/` cache keys derive from location ID, date, and a versioned backend staple signature (for example `kroger-staples-v1` or `wholefoods-staples-v1`), so Kroger and Whole Foods locations do not share staple caches and staple-definition changes can invalidate caches intentionally.
 - Recipe image cache keys are stable per recipe hash, so prompt or model changes do not orphan previously generated images.
 - Recipe records store `instructions` as a string array. Each string may contain the constrained Markdown supported by the instruction renderer: plain paragraphs and `- ` bullet lists.
 - Do not create nested keys under `recipe/<hash>` (for example `recipe/<hash>/wine`) because `FileCache` stores `recipe/<hash>` as a file path.
 
-### Ingredient embeddings
+### Ingredient grades and embeddings
 
-The opt-in enriching grader used by the ingredients command resolves description embeddings through OpenAI's
-`text-embedding-3-small` model with 256 dimensions. Vectors are independent fields
-on `ai.InputIngredient` (JSON `embeddings`), and their authoritative cache is
-`ingredient_embeddings/`. Grade records exclude vectors; staple snapshots can
-include them. Prices, product IDs, brands, and grades are excluded from embedding
-input. Identical trimmed descriptions share an embedding across products/stores.
-
-Responses grade cache versions depend on the grading model and prompt; Decisions
-versions also include the rubric and score conversion. Embedding keys
-include the embedding model, dimensions, input format version, and SHA-256 of the
-trimmed description. Changing the grader reuses embeddings, while changing the
-embedding configuration leaves grades intact. Existing grades without vectors
-receive embeddings without regrading. The embedding service always resolves the
-configured cache rather than trusting unversioned vectors in staple snapshots.
-Old combined grade/embedding cache entries remain on disk and are not migrated.
-Grading-disabled mode does not request or store embeddings.
+Existing ingredient vectors use `ingredient_embeddings/<model>/<dimensions>/description-v1/<SHA256(trimmed_description)>`.
+Embedding lookups are disabled. The grading cache stores scores and reasons separately.
 
 The default ingredient grader changed from `gpt-5.6-luna` to `gpt-6-luna` on
 2026-09-29. This produces a different model-derived grade cache version in the
@@ -273,10 +271,6 @@ suffix ensures older grades without distributions are refreshed. The rubric,
 score conversion, and Responses grade versions are unchanged.
 Wine pairing now uses `gpt-6-luna`, while existing
 `wine_recommendations/<recipe_hash>` records from the current version are reused.
-
-The ingredients CLI fetches the selected store's current staple catalog, reuses
-cached grades and embeddings, embeds the query description, and ranks that
-catalog by cosine similarity. It does not search other stores or filter by grade.
 
 ## Ordering handoffs
 
@@ -369,16 +363,21 @@ pending transfers without changing the idempotent POST result. Older applied
 rows with no `post_response` use their original `response`. These records
 survive restarts independently of Careme's `mnfoodclub_order_transfers/` cache.
 
-- Local Yokels uses the exact store ID `localfoodmarektplace_localyokels` and the daily 9 AM
-  store-day boundary. Renaming the location from `localyokels_market` changes
-  location, ingredient, and recipe cache identities; previous snapshots are not
-  reused for the new ID. Its signature is
-  `https://localyokels.localfoodmarketplace.com/all-products/v3`, covering the host,
-  full-catalog policy, and parser version. This bypasses earlier category-filtered
-  snapshots. The complete available catalog is graded and cached using the
-  existing `ingredients/` prefix; no cache container is added. Product IDs retain
-  the storefront's `uniqueId` (product ID plus producer GUID), and selected
-  variant IDs retain the purchase unit's numeric `puId`.
-  Wine lookups select Beer, Wine, and Cider category 1220 from the full catalog and use the existing
-  location/date/style wine cache keys under `ingredients/`; staples remain
-  unfiltered.
+### Local Food Marketplace catalogs
+
+Public LFM catalogs use the store ID, the daily 9 AM store-day boundary, and
+`<storefront base URL>/all-products/v3` in the existing ingredient-cache hash.
+Local Yokels keeps its established ID `localfoodmarektplace_localyokels` and
+signature. The other public catalogs have distinct IDs and hosts. Product
+references retain the storefront’s `uniqueId` and the selected unit’s `puId`.
+Staples and wine candidates use the existing ingredient and wine cache paths.
+
+Shopping rows retain ingredient names and selected variant IDs under the existing `shopping_quantities/v7/` prefix. Older snapshots retain their saved names; any former `CatalogName` fields are ignored when decoding. Instacart uses selected Kroger variant IDs as UPCs when creating new links. Existing links remain reusable under `instacart_order_transfers/`; no cache invalidation occurs.
+
+### Box of Good preview
+
+The `boxofgood_demo` location uses the existing ingredient and recipe cache
+layouts and the store-local shopping day with the 9 AM boundary. The signature
+is `boxofgood-live-v1`. On a staples cache miss, the provider reads the public
+grocery catalog and the dated Family Fruit, Veg & Salad menu together. The
+Stanwood pickup reference uses the existing location cache layout.

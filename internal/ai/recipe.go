@@ -74,6 +74,7 @@ type Recipe struct {
 	DrinkPairing   string           `json:"drink_pairing"`
 	WineStyles     []string         `json:"wine_styles"`
 	ResponseID     string           `json:"response_id,omitempty" jsonschema:"-"`      // not in schema
+	PlanCategory   MealCategory     `json:"plan_category,omitempty" jsonschema:"-"`    // assigned by the menu plan
 	OriginHash     string           `json:"origin_hash,omitempty" jsonschema:"-"`      // not in schema
 	ParentHash     string           `json:"parent_hash,omitempty" jsonschema:"-"`      // regeneration metadata, not in schema
 	PromptCacheKey string           `json:"prompt_cache_key,omitempty" jsonschema:"-"` // server-owned cache routing metadata
@@ -86,7 +87,7 @@ func (r Recipe) ResponseRef() ResponseRef {
 
 // ComputeHash calculates the fnv128 hash of the recipe content
 func (r *Recipe) ComputeHash() string {
-	// OriginHash, ParentHash, PromptCacheKey, and Saved are intentionally excluded because they describe provenance or UI state,
+	// PlanCategory, OriginHash, ParentHash, and PromptCacheKey are intentionally excluded because they describe provenance or UI state,
 	// not the recipe content itself. If ancestor links ever need to affect identity, that
 	// is a separate model change and should not happen implicitly here.
 	fnv := fnv.New128a()
@@ -153,9 +154,11 @@ Create a practical, flavorful recipe using the provided sale ingredients, season
 - User instructions override defaults unless they make a recipe unsafe, uncookable, or impossible with the available ingredients.
 - Unless the user asks for vegetarian or vegan food, include a protein plus at least one vegetable and/or starch.
 - Include pastas, noodles, stir-fries, stews, braises, curries, casseroles, or other compositions when they fit the ingredients.
+- Plan weeknight dinners around one or two pots or pans when practical. Cook compatible components in the same pan and mix or season directly on the sheet pan or in the serving bowl. Use another vessel when capacity, timing, or safe handling calls for it.
 - Prioritize sale ingredients by value and quality. Only use prices from the input; never invent prices.
 - Pantry items are allowed when common and inexpensive. Ingredients explicitly requested by the user are also allowed when absent from the TSV; leave their id empty and do not invent prices.
 - ` + saltSeasoningStandard + `
+- For frozen meat, poultry, or finfish, give a safe thawing step and realistic timing before cooking it with the method best suited to the dish. Allow for a refrigerator thaw ahead of time or microwave defrosting immediately before cooking. Only cook it from frozen when the user explicitly requests that method; a frozen product name or a short time budget is not such a request. Quick-thaw shellfish such as shrimp may be thawed just before cooking or cooked from frozen when the method suits them.
 - When doneness matters, recommend the doneness that best suits the dish and give one concise target or pull temperature, plus a brief rest when useful. Do not name the FDA, USDA, or other government agencies; quote official food-safety guidance; compare the recommended doneness with alternate regulatory temperatures; or add a temperature disclaimer. Careme provides a separate temperature guide beside the recipe.
 - Aim for healthy unless otherwise stated. Calorie estimates must be reasonable for the stated quantities and servings.
 - Include wine pairing guidance when useful; otherwise explain briefly why a pairing is not needed.
@@ -185,8 +188,12 @@ Do not include these checks in the output.`
 
 func responseToRecipe(ctx context.Context, category, model, promptCacheKey string, resp *responses.Response) (*Recipe, error) {
 	slog.InfoContext(ctx, "API usage", "ai_category", category, "model", model, responseUsageLogAttr(model, resp.Usage, string(resp.ServiceTier)))
+	answer, err := structuredOutputText(resp)
+	if err != nil {
+		return nil, err
+	}
 	var recipe Recipe
-	if err := json.Unmarshal([]byte(resp.OutputText()), &recipe); err != nil {
+	if err := json.Unmarshal([]byte(answer), &recipe); err != nil {
 		return nil, fmt.Errorf("failed to parse AI response: %w", err)
 	}
 	recipe.WineStyles = normalizeRecipeWineStyles(recipe.WineStyles)
