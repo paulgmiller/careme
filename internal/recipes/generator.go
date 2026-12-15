@@ -109,14 +109,11 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	start := time.Now()
 
 	regenerating := p.isRegeneration()
-	operation := "recipes.generate"
-	if regenerating {
-		operation = "recipes.regenerate"
-	}
-	ctx, span := tracer.Start(ctx, operation)
+	ctx, span := tracer.Start(ctx, "recipes.generate")
 	defer span.End()
 	slog.InfoContext(ctx, "Generating recipes for location", "location", p.String(), "dismissed_count", len(p.Dismissed))
 	if regenerating {
+		span.SetAttributes(attribute.Bool("regenerating", true))
 		g.writeStatus(ctx, hash, status.Regen(p.Instructions, p.Dismissed))
 	}
 
@@ -159,7 +156,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	}
 
 	results, err := parallelism.MapWithErrorsI(menuPlan.Plans, func(plan ai.RecipePlan, index int) (*ai.Recipe, error) {
-		ctx, span := tracer.Start(ctx, operation+".single")
+		ctx, span := tracer.Start(ctx, "recipes.generate.single")
 		defer span.End()
 		recipeInstructions := plan.Instructions()
 		if !regenerating {
