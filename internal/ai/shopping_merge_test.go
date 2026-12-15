@@ -100,21 +100,26 @@ func TestMergeShoppingQuantitiesSendsIngredientsAndCatalog(t *testing.T) {
 func TestMergeShoppingPurchaseResults(t *testing.T) {
 	for _, tc := range []struct {
 		name, output, size, wantErr string
+		pantry                      bool
 		buy                         *float64
 	}{
 		{name: "whole size multiple", output: `{"items":[{"id":"pork","name":"Pork","needed":"40 oz","buy":3}]}`, size: "16 oz", buy: new(float64(3))},
 		{name: "weight fraction", output: `{"items":[{"id":"pork","name":"Pork","needed":"8 oz","buy":0.5}]}`, size: "1 lb", buy: new(0.5)},
-		{name: "pantry", output: `{"items":[{"id":"","name":"Saffron","needed":"1 pinch","buy":null}]}`},
+		{name: "pantry", pantry: true, output: `{"items":[{"id":"","name":"Saffron","needed":"1 pinch","buy":null}]}`},
 		{name: "uncertain conversion", output: `{"items":[{"id":"pork","name":"Pork","needed":"1 cup","buy":null}]}`, size: "16 oz"},
 		{name: "unknown product", output: `{"items":[{"id":"invented","name":"Pork","needed":"24 oz","buy":1}]}`, wantErr: "unknown product"},
-		{name: "pantry cannot buy", output: `{"items":[{"id":"","name":"Saffron","needed":"1 pinch","buy":1}]}`, wantErr: "requires a catalog product"},
+		{name: "pantry cannot buy", pantry: true, output: `{"items":[{"id":"","name":"Saffron","needed":"1 pinch","buy":1}]}`, wantErr: "requires a catalog product"},
 		{name: "missing size", output: `{"items":[{"id":"pork","name":"Pork","needed":"24 oz","buy":1}]}`, buy: new(float64(1))},
 		{name: "zero buy", output: `{"items":[{"id":"pork","name":"Pork","needed":"24 oz","buy":0}]}`, size: "16 oz", wantErr: "must be positive"},
 		{name: "negative buy", output: `{"items":[{"id":"pork","name":"Pork","needed":"24 oz","buy":-1}]}`, size: "16 oz", wantErr: "must be positive"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := NewClient(testAIConfig(config.DefaultRecipeModel), &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) { return shoppingMergeHTTPResponse(req, tc.output), nil })}, nil)
-			got, err := client.MergeShoppingQuantities(t.Context(), []Ingredient{{ProductID: "pork", Name: "Pork", Quantity: "24 oz"}}, []InputIngredient{{ProductID: "pork", Description: "Pork", Size: tc.size}})
+			ingredient := Ingredient{ProductID: "pork", Name: "Pork", Quantity: "24 oz"}
+			if tc.pantry {
+				ingredient = Ingredient{Name: "Saffron", Quantity: "1 pinch"}
+			}
+			got, err := client.MergeShoppingQuantities(t.Context(), []Ingredient{ingredient}, []InputIngredient{{ProductID: "pork", Description: "Pork", Size: tc.size}})
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
 				assert.Nil(t, got)
@@ -125,6 +130,15 @@ func TestMergeShoppingPurchaseResults(t *testing.T) {
 			assert.Equal(t, tc.buy, got[0].Buy)
 		})
 	}
+}
+
+func TestMergeShoppingQuantitiesRejectsLostWineID(t *testing.T) {
+	client := NewClient(testAIConfig(config.DefaultRecipeModel), &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return shoppingMergeHTTPResponse(req, `{"items":[{"id":"","name":"Riesling","needed":"1 bottle","buy":null}]}`), nil
+	})}, nil)
+	got, err := client.MergeShoppingQuantities(t.Context(), []Ingredient{{ProductID: "0089955210227", Name: "Riesling", Quantity: "1 bottle"}}, []InputIngredient{{ProductID: "0089955210227", Description: "Riesling", Size: "750 ml"}})
+	require.ErrorContains(t, err, "omitted product")
+	assert.Nil(t, got)
 }
 
 func TestMergeShoppingQuantitiesDecodeFailure(t *testing.T) {

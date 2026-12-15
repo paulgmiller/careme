@@ -33,7 +33,7 @@ type shoppingRecipeView struct {
 	ShoppingListHash   string
 	ServerSignedIn     bool
 	DisplayIngredients []ai.Ingredient // merged food and wine
-	PropertyDisplay    recipePropertyDisplay
+	Badges             []recipeBadge
 	InstructionsHTML   []template.HTML
 	Saved              bool
 	Dismissed          bool
@@ -111,7 +111,7 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 	if instructions == "" && input.list.Plan != nil {
 		instructions = input.list.Plan.ChefNoteSuggestion
 	}
-	recipeViews, err := shoppingRecipeViews(input.list.Recipes, input.progress, input.hash, input.selection, input.wineRecommendations, input.recipeImages, serverSignedIn)
+	recipeViews, err := shoppingRecipeViews(input)
 	if err != nil {
 		return shoppingListPageView{}, fmt.Errorf("recipe rendering error: %w", err)
 	}
@@ -154,19 +154,18 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 // shoppingRecipeViews renders slots first, followed by the list's recipes.
 // During generation the list contains only carried-forward saved recipes;
 // completed lists contain every recipe and have no slots.
-func shoppingRecipeViews(recipes []ai.Recipe, progress shoppingProgress, listHash string, selection recipeSelection,
-	wines map[string]*ai.WineSelection, images map[string]bool, signedIn bool,
-) ([]shoppingRecipeView, error) {
+func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, error) {
+	progress, recipes := input.progress, input.list.Recipes
 	views := make([]shoppingRecipeView, 0, len(progress.Slots)+len(recipes))
 	appendRecipe := func(recipe ai.Recipe, ready bool) error {
 		hash := recipe.ComputeHash()
 		view, err := newShoppingRecipeView(recipe, shoppingRecipeInput{
-			ShoppingListHash:   listHash,
-			ServerSignedIn:     signedIn,
-			Saved:              selection.isSaved(hash),
-			Dismissed:          selection.isDismissed(hash),
-			HasImage:           images[hash],
-			WineRecommendation: wines[hash],
+			ShoppingListHash:   input.hash,
+			ServerSignedIn:     input.currentUser != nil,
+			Saved:              input.selection.isSaved(hash),
+			Dismissed:          input.selection.isDismissed(hash),
+			HasImage:           input.recipeImages[hash],
+			WineRecommendation: input.wineRecommendations[hash],
 			Ready:              ready,
 		})
 		if err != nil {
@@ -178,9 +177,12 @@ func shoppingRecipeViews(recipes []ai.Recipe, progress shoppingProgress, listHas
 	for index, slot := range progress.Slots {
 		if slot.RecipeHash == "" {
 			views = append(views, shoppingRecipeView{
-				Title:       slot.Plan.Cuisine + "  " + slot.Plan.DishFormat,
-				Description: "using " + slot.Plan.AnchorIngredient + " and " + slot.Plan.SideVegetable,
-				Hash:        "pending-" + strconv.Itoa(index),
+				Recipe: ai.Recipe{
+					Title:       slot.Plan.Cuisine + "  " + slot.Plan.DishFormat,
+					Description: "using " + slot.Plan.AnchorIngredient + " and " + slot.Plan.SideVegetable,
+				},
+				Badges: categoryBadges(slot.Plan.Category),
+				Hash:   "pending-" + strconv.Itoa(index),
 			})
 		} else if err := appendRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed); err != nil {
 			return nil, err
@@ -230,7 +232,7 @@ func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppin
 		ShoppingListHash:   state.ShoppingListHash,
 		ServerSignedIn:     state.ServerSignedIn,
 		DisplayIngredients: ingredientsForDisplay(recipe.Ingredients, state.WineRecommendation),
-		PropertyDisplay:    newRecipePropertyDisplay(recipe),
+		Badges:             recipeBadges(recipe),
 		InstructionsHTML:   instructionsHTML,
 		Saved:              state.Saved,
 		Dismissed:          state.Dismissed,

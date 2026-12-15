@@ -42,6 +42,7 @@ func TestRecipeComputeHash(t *testing.T) {
 		t.Fatalf("Hash changed by json marshalling: %s", hash1)
 	}
 
+	recipe.PlanCategory = MealCategoryFancy
 	recipe.OriginHash = "somehashvalue"
 	recipe.ParentHash = "parenthashvalue"
 
@@ -148,9 +149,10 @@ func TestRecipeSerializesMarkdownInstructions(t *testing.T) {
 	}
 }
 
-func TestRecipeSchemaLeavesServerOwnedIngredientFieldsOut(t *testing.T) {
+func TestRecipeSchemaLeavesServerOwnedFieldsOut(t *testing.T) {
 	client := NewClient(testAIConfig(config.DefaultRecipeModel), nil, nil)
 	properties := schemaProperties(t, client.recipeSchema)
+	assert.NotContains(t, properties, "plan_category")
 	ingredients := schemaObject(t, properties["ingredients"])
 	items := schemaObject(t, ingredients["items"])
 	ingredientProperties := schemaProperties(t, items)

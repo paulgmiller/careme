@@ -133,9 +133,11 @@ hx-sync="this:drop"
         </a>
         {{end}}
       </div>
+      {{$hasDetails := or .Ingredients .Instructions}}
+      {{if or .Ready $hasDetails}}
       <div class="flex flex-wrap items-center gap-3 sm:col-start-1 sm:row-start-2">
         {{template "shopping_recipe_actions" .}}
-        {{if or .Ingredients .Instructions}}
+        {{if $hasDetails}}
         <button type="button"
                 onclick="var d=this.closest('article').querySelector('details'); if (d) d.open=!d.open;"
                 class="inline-flex items-center justify-center rounded-lg border-2 border-brand-400 bg-brand-50 px-4 py-2 text-sm font-medium text-brand-700 transition hover:bg-brand-100 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
@@ -143,20 +145,23 @@ hx-sync="this:drop"
         </button>
         {{end}}
       </div>
+      {{end}}
     </header>
 
-    {{if or .Ingredients .Instructions}}
-    <div class="space-y-3 text-sm text-ink-600 sm:col-start-1 sm:row-start-3">
-      {{template "recipe_properties" .PropertyDisplay}}
+    {{if .Badges}}
+    <div class="space-y-3 text-sm text-ink-600 sm:col-start-1">
+      {{template "recipe_properties" .Badges}}
+      {{if $hasDetails}}
       {{if .Health}}
       <p><span class="font-semibold text-brand-700">Health:</span> {{.Health}}</p>
       {{end}}
       <p><span class="font-semibold text-brand-700">Drink pairing:</span> {{.DrinkPairing}}</p>
+      {{end}}
     </div>
     {{end}}
   </div>
 
-  {{if or .Ingredients .Instructions}}
+  {{if $hasDetails}}
   <!-- Preserve expansion for unchanged recipes; content edits change DOMID. -->
   <details id="{{.DOMID}}-details" hx-preserve class="space-y-4">
     <summary class="hidden">Details</summary>
@@ -211,12 +216,12 @@ hx-sync="this:drop"
 
 {{define "shopping_recipe_actions"}}
 {{if .Ready}}
-<div class="shopping-recipe-actions flex flex-wrap items-center gap-3">
+<div class="shopping-recipe-actions flex flex-wrap items-center gap-3"
+     hx-vals='{"h":"{{.ShoppingListHash}}"}'>
   {{if .Dismissed}}
   {{if .ServerSignedIn}}
   <button type="button"
           hx-post="/recipe/{{.Hash}}/save"
-          hx-vals='{"h":"{{.ShoppingListHash}}"}'
           hx-target="closest .shopping-recipe-card"
           hx-swap="outerHTML"
           hx-disabled-elt="this"
@@ -228,7 +233,6 @@ hx-sync="this:drop"
   {{if not .Saved}}
   <button type="button"
           hx-post="/recipe/{{.Hash}}/save"
-          hx-vals='{"h":"{{.ShoppingListHash}}"}'
           hx-target="closest .shopping-recipe-card"
           hx-swap="outerHTML"
           hx-disabled-elt="this"
@@ -244,7 +248,6 @@ hx-sync="this:drop"
   {{if .ServerSignedIn}}
   <button type="button"
           hx-post="/recipe/{{.Hash}}/dismiss"
-          hx-vals='{"h":"{{.ShoppingListHash}}"}'
           hx-target="closest .shopping-recipe-card"
           hx-swap="outerHTML"
           hx-disabled-elt="this"

@@ -14,7 +14,7 @@ import (
 	"careme/internal/providers/heb"
 	"careme/internal/providers/imperfectfoods"
 	"careme/internal/providers/kroger"
-	"careme/internal/providers/localyokels"
+	"careme/internal/providers/lfm"
 	"careme/internal/providers/mnfoodclub"
 	"careme/internal/providers/publix"
 	"careme/internal/providers/smithbrothersfarms"
@@ -45,7 +45,7 @@ func staplesIdentities() []cachekey.StoreHasher {
 		imperfectfoods.NewIdentityProvider(),
 		boxofgood.NewIdentityProvider(),
 		kroger.NewIdentityProvider(),
-		localyokels.NewIdentityProvider(),
+		lfm.NewIdentityProvider(),
 		albertsons.NewIdentityProvider(),
 		heb.NewIdentityProvider(),
 		aldi.NewIdentityProvider(),

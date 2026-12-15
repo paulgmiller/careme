@@ -1,4 +1,4 @@
-// Package mockorder supplies local cart transfers for every location in mock mode.
+// Package mockorder saves simulated cart transfers locally for eligible stores.
 package mockorder
 
 import (
@@ -17,32 +17,50 @@ import (
 	"careme/internal/routing"
 )
 
-const transferURL = "/mock/order-transfers"
+type destination struct {
+	transferURL string
+	cachePrefix string
+	accepts     func(string) bool
+}
+
+func ForAllLocations() destination {
+	return destination{
+		transferURL: "/mock/order-transfers",
+		cachePrefix: "mock_order_transfers/",
+		accepts:     func(string) bool { return true },
+	}
+}
+
+func ForLFM(hasInventory func(string) bool) destination {
+	return destination{
+		transferURL: "/lfm/mock/order-transfers",
+		cachePrefix: "lfm_mock_order_transfers/",
+		accepts:     hasInventory,
+	}
+}
 
 type handler struct {
+	destination
 	cache cache.Cache
 	auth  auth.AuthClient
 }
 
-func NewHandler(c cache.Cache, authClient auth.AuthClient) *handler {
-	return &handler{cache: c, auth: authClient}
+func (d destination) Register(routes routing.Registrar, c cache.Cache, authClient auth.AuthClient) {
+	h := handler{destination: d, cache: c, auth: authClient}
+	routes.Handle("POST "+d.transferURL, http.NewCrossOriginProtection().Handler(http.HandlerFunc(h.transfer)))
+	routes.HandleFunc("GET "+d.transferURL+"/{id}", h.cart)
 }
 
-func (h *handler) Register(routes routing.Registrar) {
-	routes.Handle("POST "+transferURL, http.NewCrossOriginProtection().Handler(http.HandlerFunc(h.transfer)))
-	routes.HandleFunc("GET "+transferURL+"/{id}", h.cart)
-}
-
-func transferKey(userID, id string) string {
-	return "mock_order_transfers/" + userID + "/" + id
+func (d destination) transferKey(userID, id string) string {
+	return d.cachePrefix + userID + "/" + id
 }
 
 func validKey(id string) bool {
 	return strings.TrimSpace(id) != "" && len(id) <= 255 && !strings.ContainsAny(id, "/\\") && id != "." && id != ".."
 }
 
-func readTransfer(ctx context.Context, c cache.Cache, userID, id string) (ordertypes.Transfer, error) {
-	reader, err := c.Get(ctx, transferKey(userID, id))
+func (d destination) readTransfer(ctx context.Context, c cache.Cache, userID, id string) (ordertypes.Transfer, error) {
+	reader, err := c.Get(ctx, d.transferKey(userID, id))
 	if err != nil {
 		return ordertypes.Transfer{}, err
 	}
@@ -52,12 +70,15 @@ func readTransfer(ctx context.Context, c cache.Cache, userID, id string) (ordert
 	return transfer, err
 }
 
-// OrderView handles all locations, including IDs from providers without real ordering.
-func OrderView(ctx context.Context, c cache.Cache, input ordertypes.OrderViewInput) (*ordertypes.OrderView, error) {
+// OrderView offers the local cart only for locations this destination accepts.
+func (d destination) OrderView(ctx context.Context, c cache.Cache, input ordertypes.OrderViewInput) (*ordertypes.OrderView, error) {
+	if !d.accepts(input.Location.ID) {
+		return nil, nil
+	}
 	if input.UserID == "" {
 		return nil, fmt.Errorf("mock order view requires an authenticated user ID")
 	}
-	transfer, err := readTransfer(ctx, c, input.UserID, input.ListKey)
+	transfer, err := d.readTransfer(ctx, c, input.UserID, input.ListKey)
 	if err == nil {
 		switch transfer.Status {
 		case ordertypes.TransferApplied, ordertypes.TransferPending:
@@ -75,7 +96,7 @@ func OrderView(ctx context.Context, c cache.Cache, input ordertypes.OrderViewInp
 	if err != nil {
 		return nil, fmt.Errorf("encode mock transfer: %w", err)
 	}
-	return &ordertypes.OrderView{TransferURL: transferURL, TransferLabel: "Add to mock cart", IdempotencyKey: input.ListKey, TransferRequestJSON: string(body)}, nil
+	return &ordertypes.OrderView{TransferURL: d.transferURL, TransferLabel: "Add to mock cart", IdempotencyKey: input.ListKey, TransferRequestJSON: string(body)}, nil
 }
 
 func (h *handler) transfer(w http.ResponseWriter, r *http.Request) {
@@ -90,6 +111,10 @@ func (h *handler) transfer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid mock transfer", http.StatusBadRequest)
 		return
 	}
+	if !h.accepts(input.Location.ID) {
+		http.Error(w, "Unsupported mock cart location", http.StatusBadRequest)
+		return
+	}
 	id := r.PostForm.Get("idempotency_key")
 	returnURL, err := url.Parse(input.ReturnURL)
 	if err != nil || returnURL.IsAbs() || returnURL.Host != "" || !strings.HasPrefix(input.ReturnURL, "/") || strings.HasPrefix(returnURL.Path, "//") || strings.ContainsAny(returnURL.Path, "\\\r\n") || !validKey(id) || len(input.Items) == 0 {
@@ -101,10 +126,10 @@ func (h *handler) transfer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Sign in to transfer your cart", http.StatusUnauthorized)
 		return
 	}
-	transfer, err := readTransfer(r.Context(), h.cache, userID, id)
+	transfer, err := h.readTransfer(r.Context(), h.cache, userID, id)
 	if errors.Is(err, cache.ErrNotFound) {
 		// The mock accepts purchase quantities without external product matching.
-		transfer = ordertypes.Transfer{TransferID: id, Status: ordertypes.TransferApplied, CartURL: transferURL + "/" + url.PathEscape(id)}
+		transfer = ordertypes.Transfer{TransferID: id, Status: ordertypes.TransferApplied, CartURL: h.transferURL + "/" + url.PathEscape(id)}
 		for _, item := range input.Items {
 			quantity := item.PackageQuantity()
 			if quantity == 0 {
@@ -117,7 +142,7 @@ func (h *handler) transfer(w http.ResponseWriter, r *http.Request) {
 			httpx.InternalError(r.Context(), w, err, "Unable to encode mock transfer")
 			return
 		}
-		if err := h.cache.Put(r.Context(), transferKey(userID, id), string(body), cache.IfNoneMatch()); err != nil {
+		if err := h.cache.Put(r.Context(), h.transferKey(userID, id), string(body), cache.IfNoneMatch()); err != nil && !errors.Is(err, cache.ErrAlreadyExists) {
 			httpx.InternalError(r.Context(), w, err, "Unable to save mock transfer")
 			return
 		}
@@ -140,7 +165,7 @@ func (h *handler) cart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Sign in to review your cart", http.StatusUnauthorized)
 		return
 	}
-	transfer, err := readTransfer(r.Context(), h.cache, userID, r.PathValue("id"))
+	transfer, err := h.readTransfer(r.Context(), h.cache, userID, r.PathValue("id"))
 	if errors.Is(err, cache.ErrNotFound) {
 		http.NotFound(w, r)
 		return
