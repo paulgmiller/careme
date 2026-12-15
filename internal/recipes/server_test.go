@@ -1309,7 +1309,7 @@ func (c *captureKickgenerationGenerator) GenerateRecipes(ctx context.Context, p 
 	if c.shoppingList != nil {
 		return c.shoppingList, nil
 	}
-	return &ai.ShoppingList{}, nil
+	return &ai.ShoppingList{Plan: &ai.MenuPlan{}, Recipes: p.Saved}, nil
 }
 
 func (c *captureKickgenerationGenerator) RegenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
@@ -2555,8 +2555,8 @@ func TestHandleRegenerate_GuestUsesRemainingGenerationAndRedirects(t *testing.T)
 	require.Equal(t, "resp-menu-original", captured.PreviousMenuPlanResponseID)
 	require.Equal(t, "careme:store-day:v1:test", captured.PreviousMenuPlanPromptCacheKey)
 	require.Empty(t, captured.Saved)
-	require.Len(t, captured.Dismissed, 1)
-	require.Equal(t, recipe.ComputeHash(), captured.Dismissed[0].ComputeHash())
+	require.Empty(t, captured.Dismissed)
+	require.Equal(t, []mealSource{{Hash: originHash, PlanHash: recipe.ComputeHash()}}, captured.Kept)
 	require.Empty(t, captured.LastRecipes)
 }
 
@@ -2704,7 +2704,7 @@ func TestHandleRecipes_ReturnFromSignInPreservesChefNoteWithoutRegenerating(t *t
 	}
 }
 
-func TestHandleRegenerate_PassesPriorSavedHashesAndDismissesUnsavedRecipesToGenerator(t *testing.T) {
+func TestHandleRegenerate_PassesPriorSavedHashesAndKeepsUnsavedRecipes(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	storage := users.NewStorage(cacheStore)
@@ -2771,9 +2771,8 @@ func TestHandleRegenerate_PassesPriorSavedHashesAndDismissesUnsavedRecipesToGene
 	if len(captured.Saved) != 2 {
 		t.Fatalf("expected both current saved recipes, got %#v", captured.Saved)
 	}
-	if len(captured.Dismissed) != 1 || captured.Dismissed[0].ComputeHash() != available.ComputeHash() {
-		t.Fatalf("expected only unsaved current recipes to be dismissed, got %#v", captured.Dismissed)
-	}
+	require.Empty(t, captured.Dismissed)
+	require.Equal(t, []mealSource{{Hash: originHash, PlanHash: available.ComputeHash()}}, captured.Kept)
 }
 
 func TestHandleRegenerate_AllRecipesSavedDoesNotCarryBaseDismissed(t *testing.T) {

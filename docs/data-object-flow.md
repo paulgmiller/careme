@@ -53,10 +53,10 @@ Regeneration entry:
 
 `handleRegenerate` calls `paramsForAction(...)`, which:
 1. Loads old `params` from `params/<hash>`.
-2. Loads current `shoppingList` from `shoppinglist/<hash>`.
+2. Uses the completed shopping list or the saved `menuplan/<hash>` and progress while recipes are running.
 3. Loads `recipeSelection` for `(user_id, hash)`.
-4. Merges selection state into params (`mergeParamsWithSelection`), applies new instructions, and carries the latest response id when needed.
-5. Computes a new hash from the updated params.
+4. Sends hidden meals and the chef note to the planner using the menu response. Added recipes stay saved.
+5. Includes untouched meals in the new hash as references to their original generation and recipe plan hash. Replacements start immediately. The list waits for reviewed results before publication.
 
 Then:
 1. New params is saved at `params/<new_hash>`.
