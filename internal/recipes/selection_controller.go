@@ -174,7 +174,7 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) canDismissMenuMeal(ctx context.Context, hash string) (bool, error) {
-	_, err := s.savedMenuPlan(ctx, hash, nil)
+	_, err := s.savedMenuPlan(ctx, hash)
 	if errors.Is(err, cache.ErrNotFound) {
 		// Built shopping lists keep their existing Hide and Restore actions.
 		return s.Cache.Exists(ctx, shoppingQuantityCachePrefix+hash)

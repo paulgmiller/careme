@@ -51,22 +51,28 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	instructions := strings.TrimSpace(r.FormValue(queryArgInstructions))
 
-	currentList, err := s.FromCache(ctx, hash)
-	if errors.Is(err, cache.ErrNotFound) {
-		http.Error(w, "Wait for the recipes to finish before trying again.", http.StatusConflict)
-		return
-	}
-	if err != nil {
-		httpx.InternalError(ctx, w, err, "failed to load recipes for regeneration")
-		return
-	}
-	plan, err := s.savedMenuPlan(ctx, hash, currentList)
+	plan, err := s.savedMenuPlan(ctx, hash)
 	if errors.Is(err, cache.ErrNotFound) {
 		http.Error(w, "A saved menu plan is required to try again.", http.StatusConflict)
 		return
 	}
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to load menu plan")
+		return
+	}
+
+	var recipes []ai.Recipe
+	currentList, err := s.FromCache(ctx, hash)
+	switch {
+	case err == nil:
+		recipes = currentList.Recipes
+	case errors.Is(err, cache.ErrNotFound):
+		// TODO: Once selection and generation support pending meal IDs:
+		// recipes, err = s.reviewedRecipesFromProgress(ctx, hash)
+		http.Error(w, "Wait for the recipes to finish before trying again.", http.StatusConflict)
+		return
+	default:
+		httpx.InternalError(ctx, w, err, "failed to load recipes for regeneration")
 		return
 	}
 
@@ -92,16 +98,19 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	p, err := paramsForAction(ctx, hash, currentUser.ID, instructions, s.recipeio, currentList.Recipes)
+	p, err := paramsForAction(ctx, hash, currentUser.ID, instructions, s.recipeio, recipes)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
 	}
 	p.PreviousMenuPlanResponseID = plan.ResponseID
 	p.PreviousMenuPlanPromptCacheKey = plan.PromptCacheKey
-	if len(p.Dismissed) == 0 {
-		p.Dismissed = recipesNotSaved(currentList.Recipes, p.Saved)
+	if currentList != nil && len(p.Dismissed) == 0 {
+		p.Dismissed = recipesNotSaved(recipes, p.Saved)
 	}
+	// TODO for an unfinished list: use meal IDs from plan.Plans and the
+	// user's dismissals to replace dismissed meals and reuse the others
+	// still cooking under the original hash.
 	AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
 	newHash := p.Hash()
 
@@ -117,16 +126,14 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 }
 
 // Older completed lists store their menu inside the shopping list.
-func (s *server) savedMenuPlan(ctx context.Context, hash string, completed *ai.ShoppingList) (*ai.MenuPlan, error) {
+func (s *server) savedMenuPlan(ctx context.Context, hash string) (*ai.MenuPlan, error) {
 	plan, err := s.menuPlanFromCache(ctx, hash)
 	if !errors.Is(err, cache.ErrNotFound) {
 		return plan, err
 	}
-	if completed == nil {
-		completed, err = s.FromCache(ctx, hash)
-		if err != nil {
-			return nil, err
-		}
+	completed, err := s.FromCache(ctx, hash)
+	if err != nil {
+		return nil, err
 	}
 	if completed.Plan == nil {
 		return nil, cache.ErrNotFound

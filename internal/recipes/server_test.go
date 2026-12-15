@@ -2557,16 +2557,22 @@ func TestHandleRegenerate_WaitsForMenuAndRecipes(t *testing.T) {
 	s := newTestServer(t, withTestGenerator(g), withTestClerk(noSessionAuth{}))
 	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 	require.NoError(t, s.SaveParams(t.Context(), p))
-	for _, stage := range []string{"pending", "recipes without plan"} {
-		if stage == "recipes without plan" {
-			require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Soup"}}}, p.Hash()))
-		}
-		req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate", nil)
-		req.SetPathValue("hash", p.Hash())
+	_, err := s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{Plans: []ai.RecipePlan{{DishFormat: "Soup"}}})
+	require.NoError(t, err)
+	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Soup"}}}, "recipes-without-plan"))
+
+	for hash, wantMessage := range map[string]string{
+		"before-plan":          "A saved menu plan is required",
+		"recipes-without-plan": "A saved menu plan is required",
+		p.Hash():               "Wait for the recipes to finish",
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/regenerate", nil)
+		req.SetPathValue("hash", hash)
 		rr := httptest.NewRecorder()
 		s.handleRegenerate(rr, req)
-		assert.Equal(t, http.StatusConflict, rr.Code, stage)
-		assert.Empty(t, rr.Result().Cookies(), stage)
+		assert.Equal(t, http.StatusConflict, rr.Code, hash)
+		assert.Contains(t, rr.Body.String(), wantMessage, hash)
+		assert.Empty(t, rr.Result().Cookies(), hash)
 	}
 	s.Wait()
 	assert.Nil(t, g.LastParams())
