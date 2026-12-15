@@ -1616,6 +1616,7 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			ctx := t.Context()
 			p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+			p.Directive = "Prefer fresh herbs."
 			if action == "regenerate" {
 				p.PreviousMenuPlanResponseID = "prior"
 			}
@@ -1623,7 +1624,8 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			rio, progress := IO(cacheStore), status.NewStore(cacheStore)
 			require.NoError(t, progress.Start(ctx, p.Hash(), ""))
 			client := &sequenceAIClient{generateResponses: []*ai.ShoppingList{{Recipes: []ai.Recipe{{Title: "Soup"}, {Title: "Pasta"}}}}}
-			g := newTestGenerator(t, client, &captureCritiqueService{}, fixedStaplesService{}, progress, failedPlanSaver{})
+			staples := fixedStaplesService{ingredients: []ai.InputIngredient{{ProductID: "ungraded", AisleNumber: "7"}}}
+			g := newTestGenerator(t, client, &captureCritiqueService{}, staples, progress, failedPlanSaver{})
 			list, err := g.GenerateRecipes(ctx, p)
 			require.ErrorContains(t, err, "plan storage unavailable")
 			assert.Nil(t, list)
@@ -1635,7 +1637,10 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			winner := &ai.MenuPlan{ResponseID: "winner", Plans: []ai.RecipePlan{{AnchorIngredient: "Pasta"}, {AnchorIngredient: "Soup"}}}
 			_, err = rio.saveMenuPlan(ctx, p.Hash(), winner)
 			require.NoError(t, err)
-			client.generateResponses = []*ai.ShoppingList{{Recipes: []ai.Recipe{{Title: "Soup"}, {Title: "Pasta"}}}}
+			client.generateResponses = []*ai.ShoppingList{{Recipes: []ai.Recipe{
+				{Title: "Soup", Ingredients: []ai.Ingredient{{ProductID: "ungraded"}}},
+				{Title: "Pasta"},
+			}}}
 			g.saver = rio
 			list, err = g.GenerateRecipes(ctx, p)
 			require.NoError(t, err)
@@ -1644,6 +1649,16 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			assert.Equal(t, "Pasta", list.Recipes[0].Title)
 			assert.Equal(t, "Soup", list.Recipes[1].Title)
 			assert.Equal(t, []string{"winner", "winner"}, client.generateMenuResponseIDs)
+			instructions := instructionsForAnchor(t, client.generateInstructions, "Soup")
+			require.Len(t, list.Recipes[1].Ingredients, 1)
+			ingredient := list.Recipes[1].Ingredients[0]
+			if action == "regenerate" {
+				assert.NotContains(t, instructions, p.Directive)
+				assert.Equal(t, "7", ingredient.AisleNumber)
+			} else {
+				assert.Contains(t, instructions, p.Directive)
+				assert.Empty(t, ingredient.AisleNumber)
+			}
 		})
 	}
 }

@@ -108,123 +108,45 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	hash := p.Hash()
 	start := time.Now()
 
-	if p.isRegeneration() {
-		slog.InfoContext(ctx, "Regenerating recipes for location", "location", p.String(), "dismissed_count", len(p.Dismissed))
-		ctx, span := tracer.Start(ctx, "recipes.regenerate")
-		defer span.End()
-
-		g.writeStatus(ctx, hash, status.Regen(p.Instructions, p.Dismissed))
-
-		regenInstructions := regenerateInstructions(p)
-
-		// this SHOULD hit the cache and we could do it in parallel with menu planning
-		ingredients, err := g.staples.FetchStaples(ctx, p)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get staples: %w", err)
-		}
-		ingredients = lo.Filter(ingredients, func(ing ai.InputIngredient, _ int) bool {
-			// TODO make configurable?
-			return ing.Grade == nil || ing.Grade.Score > producescore.IngredientGradeCutoff
-		})
-		ingMap := inputIngredientMap(ingredients)
-		replacmentCount := max(len(p.Dismissed), 1) // if no dismissed then just regenerate one and hope for better, if dismissed then regenerate all dismissed
-		plan, err := g.replacementMenuPlan(ctx, p, regenInstructions, replacmentCount)
-		if err != nil {
-			return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
-		}
-		plan, err = g.saver.saveMenuPlan(ctx, hash, plan)
-		if err != nil {
-			return nil, fmt.Errorf("save replacement menu plan: %w", err)
-		}
-		g.writeStatus(ctx, hash, plan.String())
-		if err := g.statusWriter.Plan(ctx, hash, plan.Plans); err != nil {
-			return nil, fmt.Errorf("publish replacement plan: %w", err)
-		}
-		menuResponse := plan.ResponseRef()
-
-		results, err := parallelism.MapWithErrorsI(plan.Plans, func(plan ai.RecipePlan, index int) (*ai.Recipe, error) {
-			ctx, span := tracer.Start(ctx, "recipes.regenerate.single")
-			defer span.End()
-
-			// TODO(ingredient-neighbors): Enrich replacement recipe instructions here,
-			// using the same store-scoped lookup as initial generation below: nearest
-			// 20 neighbors for each of plan.AnchorIngredient and plan.SideVegetable.
-			// Merge by ProductID, append ingredient TSV (not vectors), and include
-			// added products in the metadata map used for enrichment and critique.
-			recipe, err := g.aiClient.GenerateRecipe(ctx, plan.Instructions(), menuResponse)
-			if err != nil {
-				return nil, err
-			}
-			recipe.OriginHash = hash
-			recipe.PlanCategory = plan.Category
-			enrichIngredientsMetadata(recipe.Ingredients, ingMap)
-			if err := g.saver.saveRecipe(ctx, *recipe); err != nil {
-				return nil, err
-			}
-			if err := g.statusWriter.RecipeDraft(ctx, hash, index, recipe.ComputeHash()); err != nil {
-				slog.ErrorContext(ctx, "failed to publish recipe before critique", "hash", hash, "index", index, "error", err)
-			}
-			final, err := g.critiqueAndMaybeRetryRecipe(ctx, hash, recipe, ingMap)
-			if err != nil {
-				return nil, err
-			}
-			if err := g.postJobs.RecipeReady(ctx, *final, p.Location.ID, p.Date); err != nil {
-				return nil, fmt.Errorf("complete recipe %q: %w", final.Title, err)
-			}
-			if err := g.statusWriter.RecipeReady(ctx, hash, index, final.ComputeHash()); err != nil {
-				slog.ErrorContext(ctx, "failed to publish reviewed recipe", "hash", hash, "index", index, "error", err)
-			}
-			return final, nil
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to generate replacement recipes with AI: %w", err)
-		}
-
-		recipes := append(lo.FromSlicePtr(results), p.Saved...)
-
-		slog.InfoContext(ctx, "regenerated chat", "location", p.String(), "duration", time.Since(start), "hash", hash)
-		return &ai.ShoppingList{
-			Recipes: recipes,
-			Plan:    plan, // should we append to last plan? only saved ones?
-		}, nil
+	regenerating := p.isRegeneration()
+	operation := "recipes.generate"
+	if regenerating {
+		operation = "recipes.regenerate"
 	}
-
-	ctx, span := tracer.Start(ctx, "recipes.generate")
+	ctx, span := tracer.Start(ctx, operation)
 	defer span.End()
-	slog.InfoContext(ctx, "Generating recipes for location", "location", p.String())
+	slog.InfoContext(ctx, "Generating recipes for location", "location", p.String(), "dismissed_count", len(p.Dismissed))
+	if regenerating {
+		g.writeStatus(ctx, hash, status.Regen(p.Instructions, p.Dismissed))
+	}
 
 	ingredients, err := g.staples.FetchStaples(ctx, p)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get staples: %w", err)
 	}
-	ogCount := len(ingredients)
+	originalCount := len(ingredients)
 	ingredients = lo.Filter(ingredients, func(ing ai.InputIngredient, _ int) bool {
-		// TODO make configurable?
+		if ing.Grade == nil {
+			return regenerating
+		}
 		return ing.Grade.GetScore() > producescore.IngredientGradeCutoff
 	})
 	ingMap := inputIngredientMap(ingredients)
 
-	g.writeStatus(ctx, hash, status.Ingredients(ingredients, ogCount))
-	// Prompt caching requires byte-for-byte identical prefixes. Keep the ingredient
-	// TSV deterministic while the menu planner supplies variety itself.
-	slices.SortStableFunc(ingredients, func(a, b ai.InputIngredient) int {
-		gradeDiff := a.Grade.GetScore() - b.Grade.Score
-		if gradeDiff != 0 {
-			return gradeDiff
+	var menuPlan *ai.MenuPlan
+	if regenerating {
+		menuPlan, err = g.replacementMenuPlan(ctx, p)
+		if err != nil {
+			return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
 		}
-
-		if result := strings.Compare(a.ProductID, b.ProductID); result != 0 {
-			return result
+	} else {
+		g.writeStatus(ctx, hash, status.Ingredients(ingredients, originalCount))
+		menuPlan, err = g.initialMenuPlan(ctx, p, ingredients)
+		if err != nil {
+			return nil, fmt.Errorf("failed to plan recipe variety: %w", err)
 		}
-		return strings.Compare(a.Description, b.Description)
-	})
-
-	menuPlanInstructions := []string{p.Directive, p.Instructions}
-
-	menuPlan, err := g.aiClient.CreateMenuPlan(ctx, p.Location, ingredients, menuPlanInstructions, p.Date, p.LastRecipes, 3)
-	if err != nil {
-		return nil, fmt.Errorf("failed to plan recipe variety: %w", err)
 	}
+
 	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, menuPlan)
 	if err != nil {
 		return nil, fmt.Errorf("save menu plan: %w", err)
@@ -237,9 +159,12 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	}
 
 	results, err := parallelism.MapWithErrorsI(menuPlan.Plans, func(plan ai.RecipePlan, index int) (*ai.Recipe, error) {
-		ctx, span := tracer.Start(ctx, "recipes.generate.single")
+		ctx, span := tracer.Start(ctx, operation+".single")
 		defer span.End()
-		recipeInstructions := append([]string{p.Directive}, plan.Instructions()...)
+		recipeInstructions := plan.Instructions()
+		if !regenerating {
+			recipeInstructions = append([]string{p.Directive}, recipeInstructions...)
+		}
 		// TODO(ingredient-neighbors): Look up the nearest 20 neighbors for each of
 		// plan.AnchorIngredient and plan.SideVegetable in p.Location.ID's catalog.
 		// Retain the full catalog before the menu-planning grade filter above so
@@ -279,7 +204,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	}
 	slog.InfoContext(ctx, "generated chat", "location", p.String(), "duration", time.Since(start), "hash", hash)
 	return &ai.ShoppingList{
-		Recipes: lo.FromSlicePtr(results),
+		Recipes: append(lo.FromSlicePtr(results), p.Saved...),
 		Plan:    menuPlan,
 	}, nil
 }
@@ -288,11 +213,32 @@ func (p *generatorParams) isRegeneration() bool {
 	return len(p.Dismissed) > 0 || len(p.Saved) > 0 || strings.TrimSpace(p.previousMenuPlanResponse().ID) != ""
 }
 
-func (g *generatorService) replacementMenuPlan(ctx context.Context, p *generatorParams, instructions []string, count int) (*ai.MenuPlan, error) {
+func (g *generatorService) initialMenuPlan(ctx context.Context, p *generatorParams, ingredients []ai.InputIngredient) (*ai.MenuPlan, error) {
+	// Prompt caching requires byte-for-byte identical prefixes. Keep the ingredient
+	// TSV deterministic while the menu planner supplies variety itself.
+	slices.SortStableFunc(ingredients, func(a, b ai.InputIngredient) int {
+		gradeDiff := a.Grade.GetScore() - b.Grade.Score
+		if gradeDiff != 0 {
+			return gradeDiff
+		}
+
+		if result := strings.Compare(a.ProductID, b.ProductID); result != 0 {
+			return result
+		}
+		return strings.Compare(a.Description, b.Description)
+	})
+
+	menuPlanInstructions := []string{p.Directive, p.Instructions}
+
+	return g.aiClient.CreateMenuPlan(ctx, p.Location, ingredients, menuPlanInstructions, p.Date, p.LastRecipes, 3)
+}
+
+func (g *generatorService) replacementMenuPlan(ctx context.Context, p *generatorParams) (*ai.MenuPlan, error) {
 	if strings.TrimSpace(p.previousMenuPlanResponse().ID) == "" {
 		return nil, fmt.Errorf("missing previous menu plan response ID for menu")
 	}
-	plan, err := g.aiClient.RegenerateMenuPlan(ctx, instructions, p.previousMenuPlanResponse(), count)
+	count := max(len(p.Dismissed), 1)
+	plan, err := g.aiClient.RegenerateMenuPlan(ctx, regenerateInstructions(p), p.previousMenuPlanResponse(), count)
 	if err != nil {
 		return nil, err
 	}
