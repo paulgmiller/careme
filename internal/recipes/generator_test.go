@@ -1101,11 +1101,11 @@ func TestGenerateRecipes_RetriesLowScoringGeneratedRecipesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateRecipes returned error: %v", err)
 	}
-	published, progressErr := progress.Load(t.Context(), params.Hash())
+	published, progressErr := progress.Slots(t.Context(), got.Plan.Plans)
 	require.NoError(t, progressErr)
-	require.Len(t, published.Slots, 1)
-	assert.Equal(t, retried.ComputeHash(), published.Slots[0].RecipeHash)
-	assert.NotEqual(t, initial.ComputeHash(), published.Slots[0].RecipeHash)
+	require.Len(t, published, 1)
+	assert.Equal(t, retried.ComputeHash(), published[0].RecipeHash)
+	assert.NotEqual(t, initial.ComputeHash(), published[0].RecipeHash)
 
 	if got == nil || len(got.Recipes) != 1 || got.Recipes[0].Title != "Better Dinner" {
 		t.Fatalf("expected retried shopping list, got %+v", got)
@@ -1532,11 +1532,15 @@ func TestGenerateRecipesPublishesSlotBeforeCritique(t *testing.T) {
 			require.NoError(t, progress.Start(t.Context(), params.Hash(), ""))
 			critiquer := &captureCritiqueService{fn: func(recipe ai.Recipe) (*ai.RecipeCritique, error) {
 				if recipe.Title == initial.Title {
-					published, err := progress.Load(t.Context(), params.Hash())
+					menu, err := saver.menuPlanFromCache(t.Context(), params.Hash())
+					if err != nil {
+						return nil, err
+					}
+					published, err := progress.Slots(t.Context(), menu.Plans)
 					assert.NoError(t, err)
-					if assert.Len(t, published.Slots, 1) {
-						assert.Equal(t, recipe.ComputeHash(), published.Slots[0].RecipeHash)
-						assert.False(t, published.Slots[0].Reviewed)
+					if assert.Len(t, published, 1) {
+						assert.Equal(t, recipe.ComputeHash(), published[0].RecipeHash)
+						assert.False(t, published[0].Reviewed)
 					}
 					persisted, err := saver.SingleFromCache(t.Context(), recipe.ComputeHash())
 					assert.NoError(t, err)
@@ -1547,13 +1551,13 @@ func TestGenerateRecipesPublishesSlotBeforeCritique(t *testing.T) {
 			}}
 			client := &sequenceAIClient{generateResponses: []*ai.ShoppingList{{Recipes: []ai.Recipe{initial}}}, regenerateResponses: []*ai.Recipe{&revised}}
 			g := newTestGenerator(t, client, critiquer, seededStaples(t, params), progress, saver)
-			_, err := g.GenerateRecipes(t.Context(), params)
+			list, err := g.GenerateRecipes(t.Context(), params)
 			require.NoError(t, err)
-			published, err := progress.Load(t.Context(), params.Hash())
+			published, err := progress.Slots(t.Context(), list.Plan.Plans)
 			require.NoError(t, err)
-			require.Len(t, published.Slots, 1)
-			assert.Equal(t, revised.ComputeHash(), published.Slots[0].RecipeHash)
-			assert.True(t, published.Slots[0].Reviewed)
+			require.Len(t, published, 1)
+			assert.Equal(t, revised.ComputeHash(), published[0].RecipeHash)
+			assert.True(t, published[0].Reviewed)
 		})
 	}
 }
@@ -1628,7 +1632,7 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			assert.Nil(t, list)
 			published, err := progress.Load(ctx, p.Hash())
 			require.NoError(t, err)
-			assert.Empty(t, published.Slots)
+			assert.False(t, published.Planned)
 			assert.Empty(t, client.generateInstructions)
 
 			winner := &ai.MenuPlan{ResponseID: "winner", Plans: []ai.RecipePlan{{GenerationID: "pasta", AnchorIngredient: "Pasta"}, {GenerationID: "soup", AnchorIngredient: "Soup"}}}

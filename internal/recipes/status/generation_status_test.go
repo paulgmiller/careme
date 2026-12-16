@@ -221,8 +221,11 @@ func TestRecipeProgressConcurrentCompletionAndFailure(t *testing.T) {
 	wg.Wait()
 	got, err := store.Load(t.Context(), hash)
 	require.NoError(t, err)
-	require.Len(t, got.Slots, len(plans))
-	for i, slot := range got.Slots {
+	require.True(t, got.Planned)
+	slots, err := store.Slots(t.Context(), plans)
+	require.NoError(t, err)
+	require.Len(t, slots, len(plans))
+	for i, slot := range slots {
 		assert.Equal(t, plans[i], slot.Plan)
 		assert.Equal(t, fmt.Sprintf("recipe-%d", i), slot.RecipeHash)
 	}
@@ -232,11 +235,13 @@ func TestRecipeProgressConcurrentCompletionAndFailure(t *testing.T) {
 	got, err = store.Load(t.Context(), hash)
 	require.NoError(t, err)
 	assert.Equal(t, "failed", got.Failed)
-	assert.Equal(t, "recipe-0", got.Slots[0].RecipeHash)
+	slots, err = store.Slots(t.Context(), plans)
+	require.NoError(t, err)
+	assert.Equal(t, "recipe-0", slots[0].RecipeHash)
 	require.NoError(t, store.Start(t.Context(), hash, ""))
 	got, err = store.Load(t.Context(), hash)
 	require.NoError(t, err)
-	assert.Empty(t, got.Slots)
+	assert.False(t, got.Planned)
 }
 
 func TestRecipeProgressTimeoutRetainsReadyRecipes(t *testing.T) {
@@ -245,12 +250,14 @@ func TestRecipeProgressTimeoutRetainsReadyRecipes(t *testing.T) {
 	require.NoError(t, store.saveRecipe(t.Context(), "meal", recipeProgress{RecipeHash: "ready", Reviewed: true}, cache.Unconditional()))
 	require.NoError(t, store.save(t.Context(), "timeout", payload{
 		StartedAt: time.Now().Add(-11 * time.Minute),
-		Plans:     []ai.RecipePlan{{GenerationID: "meal"}},
+		Planned:   true,
 	}))
 	got, err := store.Load(t.Context(), "timeout")
 	require.NoError(t, err)
 	assert.Equal(t, "Recipe generation timed out.", got.Failed)
-	assert.Equal(t, "ready", got.Slots[0].RecipeHash)
+	slots, err := store.Slots(t.Context(), []ai.RecipePlan{{GenerationID: "meal"}})
+	require.NoError(t, err)
+	assert.Equal(t, "ready", slots[0].RecipeHash)
 	require.Error(t, store.RecipeReady(t.Context(), "meal", "late"))
 }
 
@@ -265,11 +272,11 @@ func TestMenusObserveTheSameMealByID(t *testing.T) {
 	require.NoError(t, writer.RecipeDraft(ctx, soup.GenerationID, "draft"))
 	require.NoError(t, reader.Start(ctx, "second", ""))
 	require.NoError(t, reader.Plan(ctx, "second", []ai.RecipePlan{other, soup}))
-	got, err := reader.Load(ctx, "second")
+	got, err := reader.Slots(ctx, []ai.RecipePlan{other, soup})
 	require.NoError(t, err)
-	require.Equal(t, []Slot{{Plan: other}, {Plan: soup, RecipeHash: "draft"}}, got.Slots)
+	require.Equal(t, []Slot{{Plan: other}, {Plan: soup, RecipeHash: "draft"}}, got)
 	require.NoError(t, writer.RecipeReady(ctx, soup.GenerationID, "final"))
-	got, err = reader.Load(ctx, "second")
+	got, err = reader.Slots(ctx, []ai.RecipePlan{other, soup})
 	require.NoError(t, err)
-	require.Equal(t, Slot{Plan: soup, RecipeHash: "final", Reviewed: true}, got.Slots[1])
+	require.Equal(t, Slot{Plan: soup, RecipeHash: "final", Reviewed: true}, got[1])
 }

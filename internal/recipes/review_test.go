@@ -28,10 +28,12 @@ func TestInitialCritiqueFailureLeavesSlotDraft(t *testing.T) {
 	result, err := g.GenerateRecipes(t.Context(), p)
 	require.ErrorContains(t, err, "review unavailable")
 	assert.Nil(t, result)
-	state, err := progress.Load(t.Context(), p.Hash())
+	menu, err := IO(c).menuPlanFromCache(t.Context(), p.Hash())
 	require.NoError(t, err)
-	require.Len(t, state.Slots, 1)
-	assert.False(t, state.Slots[0].Reviewed)
+	state, err := progress.Slots(t.Context(), menu.Plans)
+	require.NoError(t, err)
+	require.Len(t, state, 1)
+	assert.False(t, state[0].Reviewed)
 }
 
 func TestDraftCardHasDetailsButNoLinksOrAdd(t *testing.T) {
@@ -41,7 +43,9 @@ func TestDraftCardHasDetailsButNoLinksOrAdd(t *testing.T) {
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	progress := s.generationStatuses.(*status.Store)
 	require.NoError(t, progress.Start(t.Context(), p.Hash(), "Reviewing"))
-	require.NoError(t, progress.Plan(t.Context(), p.Hash(), []ai.RecipePlan{{GenerationID: "italian", Cuisine: "Italian"}}))
+	menu, err := s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{Plans: []ai.RecipePlan{{GenerationID: "italian", Cuisine: "Italian"}}})
+	require.NoError(t, err)
+	require.NoError(t, progress.Plan(t.Context(), p.Hash(), menu.Plans))
 	recipe := ai.Recipe{Title: "Dinner", Instructions: []string{"Cook the beans."}, OriginHash: p.Hash()}
 	require.NoError(t, s.saveRecipe(t.Context(), recipe))
 	require.NoError(t, progress.RecipeDraft(t.Context(), "italian", recipe.ComputeHash()))
@@ -102,11 +106,11 @@ func TestRegeneratedSlotReadyBeforeBackgroundCritiqueCompletes(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, result.Recipes, 1)
 			require.Len(t, critiquer.queued, 1)
-			state, err := progress.Load(t.Context(), p.Hash())
+			state, err := progress.Slots(t.Context(), result.Plan.Plans)
 			require.NoError(t, err)
-			require.Len(t, state.Slots, 1)
-			assert.True(t, state.Slots[0].Reviewed)
-			assert.Equal(t, revised.ComputeHash(), state.Slots[0].RecipeHash)
+			require.Len(t, state, 1)
+			assert.True(t, state[0].Reviewed)
+			assert.Equal(t, revised.ComputeHash(), state[0].RecipeHash)
 		})
 	}
 }

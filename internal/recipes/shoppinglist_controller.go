@@ -184,6 +184,15 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 	redirectToHash(w, r, newHash)
 }
 
+func (s *server) mealsInProgress(ctx context.Context, hash string) (*ai.MenuPlan, []status.Slot, error) {
+	plan, err := s.menuPlanFromCache(ctx, hash)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load menu plan: %w", err)
+	}
+	slots, err := status.NewStore(s.Cache).Slots(ctx, plan.Plans)
+	return plan, slots, err
+}
+
 // listForRegeneration uses the persisted plan while its recipes are still being written.
 func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.ShoppingList, error) {
 	list, err := s.FromCache(ctx, hash)
@@ -196,16 +205,12 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	if !errors.Is(err, cache.ErrNotFound) {
 		return nil, err
 	}
-	plan, err := s.menuPlanFromCache(ctx, hash)
-	if err != nil {
-		return nil, fmt.Errorf("load menu plan: %w", err)
-	}
-	progress, err := s.generationStatuses.Load(ctx, hash)
+	plan, slots, err := s.mealsInProgress(ctx, hash)
 	if err != nil {
 		return nil, err
 	}
 	list = &ai.ShoppingList{Plan: plan}
-	for _, slot := range progress.Slots {
+	for _, slot := range slots {
 		if slot.Reviewed {
 			recipe, err := s.SingleFromCache(ctx, slot.RecipeHash)
 			if err != nil {
@@ -319,10 +324,18 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 		renderGenerationRetry(ctx, w, r, retryURL.String(), progress.Failed)
 		return
 	}
+	var slots []status.Slot
+	if progress.Planned {
+		_, slots, err = s.mealsInProgress(ctx, hash)
+		if err != nil {
+			httpx.InternalError(ctx, w, err, "failed to load recipe progress")
+			return
+		}
+	}
 	list := ai.ShoppingList{Recipes: p.Saved}
-	finished := make(map[string]ai.Recipe, len(progress.Slots))
+	finished := make(map[string]ai.Recipe, len(slots))
 	// TODO parallize
-	for _, slot := range progress.Slots {
+	for _, slot := range slots {
 		if slot.RecipeHash == "" {
 			continue
 		}
@@ -341,7 +354,7 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 
 	s.renderShoppingList(w, r, p, &list, currentUser, shoppingProgress{
 		StatusMessage: progress.Message,
-		Slots:         progress.Slots,
+		Slots:         slots,
 		Finished:      finished,
 		Generating:    true,
 		Fragment:      isShoppingPoll(r),

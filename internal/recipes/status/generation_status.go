@@ -31,18 +31,18 @@ type Slot struct {
 }
 
 type Status struct {
-	Slots    []Slot
+	Planned  bool
 	Message  string
 	Failed   string
 	Redirect string
 }
 
 type payload struct {
-	Plans     []ai.RecipePlan `json:"plans,omitempty"`
-	Message   string          `json:"message,omitempty"`
-	StartedAt time.Time       `json:"started_at"`
-	Error     string          `json:"error,omitempty"`
-	Redirect  string          `json:"redirect,omitempty"`
+	Planned   bool      `json:"planned,omitempty"`
+	Message   string    `json:"message,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+	Error     string    `json:"error,omitempty"`
+	Redirect  string    `json:"redirect,omitempty"`
 }
 
 func (p payload) failed() string {
@@ -193,7 +193,7 @@ func (ss *Store) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) e
 			return fmt.Errorf("initialize meal %s: %w", plan.GenerationID, err)
 		}
 	}
-	stored.Plans = plans
+	stored.Planned = true
 	return ss.save(ctx, hash, stored)
 }
 
@@ -232,20 +232,25 @@ func (ss *Store) Load(ctx context.Context, hash string) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	slots := make([]Slot, len(stored.Plans))
-	for i, plan := range stored.Plans {
-		progress, err := ss.recipe(ctx, plan.GenerationID)
-		if err != nil {
-			return Status{}, err
-		}
-		slots[i] = Slot{Plan: plan, RecipeHash: progress.RecipeHash, Reviewed: progress.Reviewed}
-	}
 	return Status{
-		Slots:    slots,
+		Planned:  stored.Planned,
 		Message:  stored.Message,
 		Failed:   stored.failed(),
 		Redirect: stored.Redirect,
 	}, nil
+}
+
+// Slots joins a saved menu with live recipe progress in display order.
+func (ss *Store) Slots(ctx context.Context, plans []ai.RecipePlan) ([]Slot, error) {
+	slots := make([]Slot, len(plans))
+	for i, plan := range plans {
+		progress, err := ss.recipe(ctx, plan.GenerationID)
+		if err != nil {
+			return nil, err
+		}
+		slots[i] = Slot{Plan: plan, RecipeHash: progress.RecipeHash, Reviewed: progress.Reviewed}
+	}
+	return slots, nil
 }
 
 func (ss *Store) load(ctx context.Context, hash string) (payload, error) {
