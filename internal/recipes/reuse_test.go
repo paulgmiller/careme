@@ -167,7 +167,8 @@ func TestRetryPublishedMenu(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			c := cache.NewInMemoryCache()
-			progress := status.NewStore(c)
+			// Keep progress separate so retries must use the injected status store.
+			progress := status.NewStore(cache.NewInMemoryCache())
 			p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 			menu := &ai.MenuPlan{ResponseID: "menu", Plans: []ai.RecipePlan{{DishFormat: "salad"}}}
 			if tc.inherited {
@@ -189,7 +190,7 @@ func TestRetryPublishedMenu(t *testing.T) {
 				return &ai.Recipe{Title: "salad"}, nil
 			}}
 			g := newTestGenerator(t, client, nil, fixedStaplesService{}, progress, IO(c))
-			s := newTestServer(t, withTestCache(c), withTestGenerator(g))
+			s := newTestServer(t, withTestCache(c), withTestStatusStore(progress), withTestGenerator(g))
 			require.NoError(t, s.SaveParams(ctx, p))
 			require.NoError(t, s.kickgeneration(ctx, p, guestUser.ID, false))
 			s.Wait()

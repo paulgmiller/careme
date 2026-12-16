@@ -15,9 +15,8 @@ import (
 )
 
 type mock struct {
-	store     recipeStore
+	generationStore
 	critiquer mockRecipeCritiquer
-	statuses  statusWriter
 	postJobs  postRecipe
 }
 
@@ -25,8 +24,8 @@ type mockRecipeCritiquer interface {
 	CritiqueRecipe(ctx context.Context, recipe ai.Recipe) (*ai.RecipeCritique, error)
 }
 
-func NewMockGenerator(store recipeStore, critiquer mockRecipeCritiquer, statuses statusWriter, postJobs postRecipe) mock {
-	return mock{store: store, critiquer: critiquer, statuses: statuses, postJobs: postJobs}
+func NewMockGenerator(store recipeStore, critiquer mockRecipeCritiquer, statuses generationProgress, postJobs postRecipe) mock {
+	return mock{generationStore: generationStore{progress: statuses, store: store}, critiquer: critiquer, postJobs: postJobs}
 }
 
 func NewMockImageGen() mock {
@@ -433,7 +432,7 @@ func mockMenu(p *generatorParams) *ai.MenuPlan {
 
 func (m mock) generateRecipes(ctx context.Context, p *generatorParams, retry bool) (*ai.ShoppingList, error) {
 	originHash := p.Hash()
-	plan, err := getOrCreateMenuPlan(ctx, p, m.store, m.statuses, func() (*ai.MenuPlan, error) { return mockMenu(p), nil })
+	plan, err := m.getOrCreateMenuPlan(ctx, p, func() (*ai.MenuPlan, error) { return mockMenu(p), nil })
 	if err != nil {
 		return nil, fmt.Errorf("prepare mock menu: %w", err)
 	}
@@ -455,7 +454,7 @@ func (m mock) generateRecipes(ctx context.Context, p *generatorParams, retry boo
 
 	for i, recipe := range selectedRecipes {
 		if i < len(plan.Plans) {
-			reused, err := m.store.recipeForGeneration(ctx, plan.Plans[i].GenerationID, p.Kept, retry)
+			reused, err := m.recipeForGeneration(ctx, plan.Plans[i].GenerationID, p.Kept, retry)
 			if err != nil {
 				return nil, err
 			}
@@ -477,7 +476,7 @@ func (m mock) generateRecipes(ctx context.Context, p *generatorParams, retry boo
 				return nil, err
 			}
 			time.Sleep(100 * time.Millisecond)
-			if err := m.statuses.RecipeReady(ctx, recipe.PlanHash, recipe.ComputeHash()); err != nil {
+			if err := m.progress.RecipeReady(ctx, recipe.PlanHash, recipe.ComputeHash()); err != nil {
 				return nil, err
 			}
 		}

@@ -44,7 +44,7 @@ type recipeSaver interface {
 type recipeStore interface {
 	recipeSaver
 	menuPlanFromCache(context.Context, string) (*ai.MenuPlan, error)
-	recipeForGeneration(ctx context.Context, id string, kept []ai.RecipePlan, retry bool) (*ai.Recipe, error)
+	SingleFromCache(context.Context, string) (*ai.Recipe, error)
 }
 
 type recipeCritiquer interface {
@@ -52,7 +52,8 @@ type recipeCritiquer interface {
 	CritiqueRecipeInBackground(ctx context.Context, recipe ai.Recipe)
 }
 
-type statusWriter interface {
+type generationProgress interface {
+	ReuseRecipe(ctx context.Context, id string, inherited, retry bool) (string, error)
 	RecipeFailed(ctx context.Context, id string, err error) error
 	Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error
 	RecipeReady(ctx context.Context, id, recipeHash string) error
@@ -64,6 +65,10 @@ type statusWriter interface {
 // is controlled by their job context rather than the interactive status timeout.
 type NoProgress struct{}
 
+func (NoProgress) ReuseRecipe(context.Context, string, bool, bool) (string, error) {
+	return "", fmt.Errorf("recipe reuse requires interactive progress")
+}
+
 func (NoProgress) RecipeFailed(context.Context, string, error) error   { return nil }
 func (NoProgress) Plan(context.Context, string, []ai.RecipePlan) error { return nil }
 func (NoProgress) RecipeReady(context.Context, string, string) error   { return nil }
@@ -74,18 +79,22 @@ type postRecipe interface {
 	RecipeReady(context.Context, ai.Recipe, string, time.Time) error
 }
 
+type generationStore struct {
+	progress generationProgress
+	store    recipeStore
+}
+
 type generatorService struct {
-	aiClient     aiClient
-	critiquer    recipeCritiquer
-	staples      staplesService
-	statusWriter statusWriter
-	store        recipeStore
-	postJobs     postRecipe
+	generationStore
+	aiClient  aiClient
+	critiquer recipeCritiquer
+	staples   staplesService
+	postJobs  postRecipe
 }
 
 var tracer = otel.Tracer("careme/internal/recipes")
 
-func NewGenerator(aiClient aiClient, critiquer recipeCritiquer, staples staplesService, statuses statusWriter, store recipeStore, postJobs postRecipe) (*generatorService, error) {
+func NewGenerator(aiClient aiClient, critiquer recipeCritiquer, staples staplesService, statuses generationProgress, store recipeStore, postJobs postRecipe) (*generatorService, error) {
 	if postJobs == nil {
 		return nil, fmt.Errorf("post-recipe processor is required")
 	}
@@ -99,18 +108,17 @@ func NewGenerator(aiClient aiClient, critiquer recipeCritiquer, staples staplesS
 		return nil, fmt.Errorf("staples service is required")
 	}
 	if statuses == nil {
-		return nil, fmt.Errorf("status writer is required")
+		return nil, fmt.Errorf("generation progress is required")
 	}
 	if store == nil {
 		return nil, fmt.Errorf("recipe store is required")
 	}
 	return &generatorService{
-		aiClient:     &tracingAIClient{aiClient},
-		critiquer:    critiquer,
-		staples:      staples,
-		statusWriter: statuses,
-		store:        store,
-		postJobs:     postJobs,
+		aiClient:        &tracingAIClient{aiClient},
+		critiquer:       critiquer,
+		staples:         staples,
+		generationStore: generationStore{progress: statuses, store: store},
+		postJobs:        postJobs,
 	}, nil
 }
 
@@ -136,7 +144,7 @@ func (g *generatorService) generateRecipes(ctx context.Context, p *generatorPara
 		return nil, fmt.Errorf("failed to get staples: %w", err)
 	}
 
-	menuPlan, err := getOrCreateMenuPlan(ctx, p, g.store, g.statusWriter, func() (*ai.MenuPlan, error) {
+	menuPlan, err := g.getOrCreateMenuPlan(ctx, p, func() (*ai.MenuPlan, error) {
 		if regenerating {
 			plan, err := g.replacementMenuPlan(ctx, p)
 			if err != nil {
@@ -155,12 +163,12 @@ func (g *generatorService) generateRecipes(ctx context.Context, p *generatorPara
 
 	ingMap := inputIngredientMap(ingredients)
 	results, err := parallelism.MapWithErrors(menuPlan.Plans, func(plan ai.RecipePlan) (_ *ai.Recipe, workerErr error) {
-		if recipe, err := g.store.recipeForGeneration(ctx, plan.GenerationID, p.Kept, retry); err != nil || recipe != nil {
+		if recipe, err := g.recipeForGeneration(ctx, plan.GenerationID, p.Kept, retry); err != nil || recipe != nil {
 			return recipe, err
 		}
 		defer func() {
 			if workerErr != nil {
-				if err := g.statusWriter.RecipeFailed(context.WithoutCancel(ctx), plan.GenerationID, workerErr); err != nil {
+				if err := g.progress.RecipeFailed(context.WithoutCancel(ctx), plan.GenerationID, workerErr); err != nil {
 					workerErr = fmt.Errorf("%w (publish failure: %w)", workerErr, err)
 				}
 			}
@@ -185,7 +193,7 @@ func (g *generatorService) generateRecipes(ctx context.Context, p *generatorPara
 		if err := g.store.saveRecipe(ctx, *recipe); err != nil {
 			return nil, err
 		}
-		if err := g.statusWriter.RecipeDraft(ctx, plan.GenerationID, recipe.ComputeHash()); err != nil {
+		if err := g.progress.RecipeDraft(ctx, plan.GenerationID, recipe.ComputeHash()); err != nil {
 			slog.ErrorContext(ctx, "failed to publish recipe before critique", "hash", hash, "meal", plan.GenerationID, "error", err)
 		}
 		final, err := g.critiqueAndMaybeRetryRecipe(ctx, hash, recipe, ingMap)
@@ -195,7 +203,7 @@ func (g *generatorService) generateRecipes(ctx context.Context, p *generatorPara
 		if err := g.postJobs.RecipeReady(ctx, *final, p.Location.ID, p.Date); err != nil {
 			return nil, fmt.Errorf("complete recipe %q: %w", final.Title, err)
 		}
-		if err := g.statusWriter.RecipeReady(ctx, plan.GenerationID, final.ComputeHash()); err != nil {
+		if err := g.progress.RecipeReady(ctx, plan.GenerationID, final.ComputeHash()); err != nil {
 			return nil, fmt.Errorf("publish reviewed recipe %s: %w", plan.GenerationID, err)
 		}
 		return final, nil
@@ -210,9 +218,9 @@ func (g *generatorService) generateRecipes(ctx context.Context, p *generatorPara
 	}, nil
 }
 
-func getOrCreateMenuPlan(ctx context.Context, p *generatorParams, store recipeStore, progress statusWriter, create func() (*ai.MenuPlan, error)) (*ai.MenuPlan, error) {
+func (g generationStore) getOrCreateMenuPlan(ctx context.Context, p *generatorParams, create func() (*ai.MenuPlan, error)) (*ai.MenuPlan, error) {
 	hash := p.Hash()
-	plan, err := store.menuPlanFromCache(ctx, hash)
+	plan, err := g.store.menuPlanFromCache(ctx, hash)
 	if err == nil {
 		return plan, nil
 	}
@@ -223,11 +231,28 @@ func getOrCreateMenuPlan(ctx context.Context, p *generatorParams, store recipeSt
 	if err != nil {
 		return nil, err
 	}
-	if err := progress.Plan(ctx, hash, plan.Plans); err != nil {
+	if err := g.progress.Plan(ctx, hash, plan.Plans); err != nil {
 		return nil, fmt.Errorf("initialize meal progress: %w", err)
 	}
 	plan.Plans = append(plan.Plans, p.Kept...)
-	return store.saveMenuPlan(ctx, hash, plan)
+	return g.store.saveMenuPlan(ctx, hash, plan)
+}
+
+func (g generationStore) recipeForGeneration(ctx context.Context, id string, kept []ai.RecipePlan, retry bool) (*ai.Recipe, error) {
+	inherited := slices.ContainsFunc(kept, func(meal ai.RecipePlan) bool { return meal.GenerationID == id })
+	if !inherited && !retry {
+		return nil, nil
+	}
+	hash, err := g.progress.ReuseRecipe(ctx, id, inherited, retry)
+	if err != nil || hash == "" {
+		return nil, err
+	}
+	recipe, err := g.store.SingleFromCache(ctx, hash)
+	if err != nil {
+		return nil, fmt.Errorf("load reviewed meal %s: %w", id, err)
+	}
+	recipe.PlanHash = id
+	return recipe, nil
 }
 
 func (p *generatorParams) isRegeneration() bool {
@@ -401,7 +426,7 @@ func (g *generatorService) writeStatus(ctx context.Context, hash string, status 
 	if strings.TrimSpace(hash) == "" {
 		return
 	}
-	if err := g.statusWriter.Update(ctx, hash, status); err != nil {
+	if err := g.progress.Update(ctx, hash, status); err != nil {
 		slog.ErrorContext(ctx, "failed to save generation status", "hash", hash, "status", status, "error", err)
 	}
 }

@@ -102,8 +102,8 @@ func (noopRecipeSaver) menuPlanFromCache(context.Context, string) (*ai.MenuPlan,
 	return nil, cache.ErrNotFound
 }
 
-func (noopRecipeSaver) recipeForGeneration(context.Context, string, []ai.RecipePlan, bool) (*ai.Recipe, error) {
-	return nil, nil
+func (noopRecipeSaver) SingleFromCache(context.Context, string) (*ai.Recipe, error) {
+	panic("unexpected recipe lookup")
 }
 
 type captureRecipeSaver struct {
@@ -117,7 +117,7 @@ func newTestGenerator(
 	aiClient aiClient,
 	critiquer recipeCritiquer,
 	staples staplesService,
-	statuses statusWriter,
+	statuses generationProgress,
 	saver recipeStore,
 ) *generatorService {
 	t.Helper()
