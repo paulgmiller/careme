@@ -222,7 +222,7 @@ hx-sync="this:drop"
   {{if .ServerSignedIn}}
   <button type="button"
           hx-post="/recipe/{{.Hash}}/save{{if .Pending}}?pending{{end}}"
-          hx-target="{{if .Pending}}#shopping-content{{else}}closest .shopping-recipe-card{{end}}"
+          hx-target="closest .shopping-recipe-card"
           hx-swap="outerHTML"
           hx-disabled-elt="this"
           class="inline-flex items-center justify-center rounded-lg border-2 border-action-green-500 bg-action-green-50 px-4 py-2 text-sm font-medium text-action-green-700 transition hover:bg-action-green-100 focus:outline-none focus:ring-2 focus:ring-action-green-300 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70">

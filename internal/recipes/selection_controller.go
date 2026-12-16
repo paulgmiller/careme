@@ -82,8 +82,7 @@ func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if pending {
-		r.URL = &url.URL{Path: "/recipes", RawQuery: url.Values{queryArgHash: {shoppingListHash}}.Encode()}
-		s.handleRecipes(w, r)
+		s.writeRestoredPlanCard(ctx, w, shoppingListHash, recipeHash)
 		return
 	}
 	recipe, err := s.saveRecipeForUser(ctx, currentUser, recipeHash)
@@ -161,7 +160,7 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Query().Has("pending") {
-		s.writeDismissedPlanCard(ctx, w, selectionHash, recipeHash)
+		s.writePlanCard(ctx, w, selectionHash, recipeHash, true)
 		return
 	}
 	recipe, recipeErr := s.SingleFromCache(ctx, recipeHash)
@@ -183,7 +182,36 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *server) writeDismissedPlanCard(ctx context.Context, w http.ResponseWriter, listHash, planHash string) {
+func (s *server) writeRestoredPlanCard(ctx context.Context, w http.ResponseWriter, listHash, planHash string) {
+	// Once polling stops, Restore must show the finished recipe immediately.
+	list, err := s.FromCache(ctx, listHash)
+	if errors.Is(err, cache.ErrNotFound) {
+		s.writePlanCard(ctx, w, listHash, planHash, false)
+		return
+	}
+	if err != nil {
+		httpx.InternalError(ctx, w, err, "failed to load shopping list")
+		return
+	}
+	for _, recipe := range list.Recipes {
+		if recipe.PlanHash == planHash {
+			hash := recipe.ComputeHash()
+			httpx.SetHTMLContentType(w)
+			if err := writeShoppingRecipeCard(w, recipe, shoppingRecipeInput{
+				ShoppingListHash:   listHash,
+				ServerSignedIn:     true,
+				WineRecommendation: s.wineRecommendationForCard(ctx, hash),
+				HasImage:           s.recipeImageExistsForCard(ctx, hash),
+			}); err != nil {
+				httpx.InternalError(ctx, w, err, "failed to restore recipe card")
+			}
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) writePlanCard(ctx context.Context, w http.ResponseWriter, listHash, planHash string, dismissed bool) {
 	plan, err := s.menuPlanFromCache(ctx, listHash)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to load menu plan")
@@ -192,7 +220,7 @@ func (s *server) writeDismissedPlanCard(ctx context.Context, w http.ResponseWrit
 	for _, meal := range plan.Plans {
 		card := pendingRecipeView(meal, listHash)
 		if card.Hash == planHash {
-			card.Dismissed = true
+			card.Dismissed = dismissed
 			card.ServerSignedIn = true
 			renderHTML(ctx, w, templates.ShoppingList, "shopping_recipe_card", card)
 			return

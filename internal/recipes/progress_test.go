@@ -371,7 +371,7 @@ func TestHidePlannedMeal(t *testing.T) {
 		return rr
 	}
 	require.Equal(t, http.StatusNoContent, post("unknown", "dismiss?pending").Code)
-	require.Equal(t, http.StatusOK, post("unknown", "save?pending").Code)
+	require.Equal(t, http.StatusNoContent, post("unknown", "save?pending").Code)
 	rr := post(meal.ComputeHash(), "dismiss?pending")
 	assert.Contains(t, rr.Body.String(), "Thai  soup")
 	assert.NotContains(t, rr.Body.String(), "salad")
@@ -387,7 +387,7 @@ func TestHidePlannedMeal(t *testing.T) {
 
 	saladHash := plan.Plans[1].ComputeHash()
 	require.Equal(t, http.StatusOK, post(saladHash, "dismiss?pending").Code)
-	restore := func() {
+	restore := func() string {
 		rr := post(meal.ComputeHash(), "save?pending")
 		assert.Empty(t, rr.Header().Get("HX-Trigger"))
 		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
@@ -396,9 +396,16 @@ func TestHidePlannedMeal(t *testing.T) {
 		assert.Equal(t, []string{saladHash}, selection.DismissedHashes)
 		assert.Empty(t, selection.SavedHashes)
 		assert.NotContains(t, rr.Body.String(), "Recipe added")
+		assert.NotContains(t, rr.Body.String(), "salad")
+		assert.NotContains(t, rr.Body.String(), `id="shopping-content"`)
+		return rr.Body.String()
 	}
-	restore()
+	preview := restore()
+	assert.Contains(t, preview, "Thai  soup")
+	assert.Contains(t, preview, "/recipe/"+meal.ComputeHash()+"/dismiss?pending")
+	assert.NotContains(t, preview, "/save")
 	require.Equal(t, http.StatusOK, post(meal.ComputeHash(), "dismiss?pending").Code)
-	require.NoError(t, s.SaveShoppingList(ctx, &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Soup", PlanHash: meal.ComputeHash()}}, Plan: plan}, hash))
-	restore()
+	soup := ai.Recipe{Title: "Soup", PlanHash: meal.ComputeHash()}
+	require.NoError(t, s.SaveShoppingList(ctx, &ai.ShoppingList{Recipes: []ai.Recipe{soup}, Plan: plan}, hash))
+	assert.Contains(t, restore(), "/recipe/"+soup.ComputeHash()+"/save")
 }
