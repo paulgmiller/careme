@@ -235,10 +235,13 @@ func paramsForAction(ctx context.Context, hash, userID, instructions string, io 
 		}
 	}
 	params.Dismissed = make([]ai.Recipe, 0, len(selection.DismissedHashes))
-	for _, hash := range selection.DismissedHashes {
-		if recipe, found := localRecipes[hash]; found {
-			params.Dismissed = append(params.Dismissed, *recipe)
+	for _, dismissedHash := range selection.DismissedHashes {
+		recipe, found := localRecipes[dismissedHash]
+		if !found {
+			slog.ErrorContext(ctx, "unknown dismissal while creating new params", "dismissed_hash", dismissedHash, "shopping_list_hash", hash)
+			continue
 		}
+		params.Dismissed = append(params.Dismissed, *recipe)
 	}
 
 	return &params, nil
