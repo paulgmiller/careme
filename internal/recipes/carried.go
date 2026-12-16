@@ -12,9 +12,18 @@ import (
 	"careme/internal/recipes/status"
 )
 
+type failedParent struct {
+	params *generatorParams
+	reason string
+}
+
+func (f *failedParent) Error() string {
+	return "A meal from an earlier list failed: " + f.reason
+}
+
 // Each unfinished parent contains only its new meals. The first completed
 // list already includes everything it inherited, so stop there.
-func (s *server) parentSlots(ctx context.Context, p *generatorParams, retryFailed bool) ([]status.Slot, error) {
+func (s *server) parentSlots(ctx context.Context, p *generatorParams) ([]status.Slot, error) {
 	var slots []status.Slot
 	excluded := make(map[string]bool)
 	visited := make(map[string]bool)
@@ -56,13 +65,7 @@ func (s *server) parentSlots(ctx context.Context, p *generatorParams, retryFaile
 				continue
 			}
 			if !slot.Reviewed && progress.Failed != "" {
-				if !retryFailed {
-					return nil, fmt.Errorf("carried meal from %s failed: %s", hash, progress.Failed)
-				}
-				if err := s.kickgeneration(ctx, p, guestUser.ID); err != nil {
-					return nil, err
-				}
-				break // One retry restarts all slots in this parent.
+				return nil, &failedParent{params: p, reason: progress.Failed}
 			}
 			slots = append(slots, slot)
 		}
@@ -90,7 +93,7 @@ func completedSlots(list *ai.ShoppingList, excluded map[string]bool) []status.Sl
 // Replacement work runs immediately. Only publication waits for the kept meals.
 func (s *server) finishKept(ctx context.Context, p *generatorParams, list *ai.ShoppingList) error {
 	for {
-		slots, err := s.parentSlots(ctx, p, false)
+		slots, err := s.parentSlots(ctx, p)
 		if err != nil {
 			return err
 		}

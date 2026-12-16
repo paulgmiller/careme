@@ -223,7 +223,7 @@ func (s *server) planWithParents(ctx context.Context, hash string) (*ai.MenuPlan
 	if err != nil {
 		return nil, nil, err
 	}
-	kept, err := s.parentSlots(ctx, p, false)
+	kept, err := s.parentSlots(ctx, p)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -322,6 +322,16 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 			}
 		}
 	}
+	if progress.Failed == "" && len(progress.Slots) > 0 {
+		kept, err := s.parentSlots(ctx, p)
+		if failed, ok := errors.AsType[*failedParent](err); ok {
+			progress.Failed = failed.Error()
+		} else if err != nil {
+			httpx.InternalError(ctx, w, err, "failed to load carried meals")
+			return
+		}
+		progress.Slots = append(progress.Slots, kept...)
+	}
 	if progress.Failed != "" {
 		if isShoppingPoll(r) {
 			w.Header().Set("HX-Redirect", r.URL.RequestURI())
@@ -331,14 +341,6 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 		retryURL := url.URL{Path: "/recipes/" + url.PathEscape(hash) + "/retry"}
 		renderGenerationRetry(ctx, w, r, retryURL.String(), progress.Failed)
 		return
-	}
-	if len(progress.Slots) > 0 {
-		kept, err := s.parentSlots(ctx, p, false)
-		if err != nil {
-			httpx.InternalError(ctx, w, err, "failed to load carried meals")
-			return
-		}
-		progress.Slots = append(progress.Slots, kept...)
 	}
 	list := ai.ShoppingList{Recipes: p.Saved}
 	finished := make(map[string]ai.Recipe, len(progress.Slots))
@@ -627,11 +629,13 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := s.parentSlots(ctx, p, true); err != nil {
+	_, err = s.parentSlots(ctx, p)
+	failed, ok := errors.AsType[*failedParent](err)
+	if err != nil && !ok {
 		httpx.InternalError(ctx, w, err, "failed to retry carried meals")
 		return
 	}
-	if err := s.kickgeneration(ctx, p, userID); err != nil {
+	if err := s.startGeneration(ctx, p, userID, failed); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
 		return
 	}
@@ -678,41 +682,62 @@ func augmentParamsFromUserAt(ctx context.Context, user utypes.User, fio feedback
 }
 
 func (s *server) kickgeneration(ctx context.Context, p *generatorParams, userID string) error {
+	return s.startGeneration(ctx, p, userID, nil)
+}
+
+func (s *server) startGeneration(ctx context.Context, p *generatorParams, userID string, failed *failedParent) error {
 	hash := p.Hash()
 	if err := s.generationStatuses.Start(ctx, hash, status.InitialMessage); err != nil {
 		return fmt.Errorf("start generation status %w", err)
 	}
 	ctx = context.WithoutCancel(ctx)
 	s.wg.Go(func() {
-		slog.InfoContext(ctx, "generating cached recipes", "params", p.String(), "hash", hash)
-		shoppingList, err := s.generator.GenerateRecipes(ctx, p)
-		if err == nil && p.ParentHash != "" {
-			err = s.finishKept(ctx, p, shoppingList)
-		}
-		if err != nil {
-			slog.ErrorContext(ctx, "generate error", "error", err)
-			if statusErr := s.generationStatuses.Fail(ctx, hash, err); statusErr != nil {
-				slog.ErrorContext(ctx, "failed to record recipe generation failure", "hash", hash, "error", statusErr)
+		// Only an explicit retry restarts a failed parent. Finish it before the
+		// new list reads its slots, which Start clears.
+		if failed != nil {
+			parent := failed.params
+			err := s.generationStatuses.Start(ctx, parent.Hash(), status.InitialMessage)
+			if err == nil {
+				err = s.generateAndSave(ctx, parent, guestUser.ID)
+				if err != nil {
+					s.failGeneration(ctx, parent.Hash(), err)
+				}
 			}
-			return
-		}
-
-		if err := s.SaveShoppingList(ctx, shoppingList, hash); err != nil && !errors.Is(err, cache.ErrAlreadyExists) {
-			slog.ErrorContext(ctx, "save error", "error", err)
-			if statusErr := s.generationStatuses.Fail(ctx, hash, err); statusErr != nil {
-				slog.ErrorContext(ctx, "failed to record shopping list save failure", "hash", hash, "error", statusErr)
+			if err != nil {
+				s.failGeneration(ctx, hash, fmt.Errorf("retry earlier menu: %w", err))
+				return
 			}
-			return
 		}
-		if err := s.recordShoppingListForUser(userID, hash, p.Location); err != nil {
-			slog.ErrorContext(ctx, "failed to remember generated shopping list", "user_id", userID, "hash", hash, "error", err)
-			if statusErr := s.generationStatuses.Fail(ctx, hash, err); statusErr != nil {
-				slog.ErrorContext(ctx, "failed to record shopping list history failure", "hash", hash, "error", statusErr)
-			}
-			return
+		if err := s.generateAndSave(ctx, p, userID); err != nil {
+			s.failGeneration(ctx, hash, err)
 		}
 	})
 	return nil
+}
+
+func (s *server) generateAndSave(ctx context.Context, p *generatorParams, userID string) error {
+	hash := p.Hash()
+	slog.InfoContext(ctx, "generating cached recipes", "params", p.String(), "hash", hash)
+	list, err := s.generator.GenerateRecipes(ctx, p)
+	if err != nil {
+		return err
+	}
+	if p.ParentHash != "" {
+		if err := s.finishKept(ctx, p, list); err != nil {
+			return err
+		}
+	}
+	if err := s.SaveShoppingList(ctx, list, hash); err != nil && !errors.Is(err, cache.ErrAlreadyExists) {
+		return err
+	}
+	return s.recordShoppingListForUser(userID, hash, p.Location)
+}
+
+func (s *server) failGeneration(ctx context.Context, hash string, err error) {
+	slog.ErrorContext(ctx, "generate error", "hash", hash, "error", err)
+	if statusErr := s.generationStatuses.Fail(ctx, hash, err); statusErr != nil {
+		slog.ErrorContext(ctx, "failed to record recipe generation failure", "hash", hash, "error", statusErr)
+	}
 }
 
 func (s *server) recordShoppingListForUser(userID, hash string, location *locations.Location) error {
