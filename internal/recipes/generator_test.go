@@ -994,9 +994,7 @@ func TestGenerateRecipes_EnrichesGeneratedIngredientsFromCatalogProductID(t *tes
 	assert.Equal(t, "7", critiquer.recipes[0].Ingredients[0].AisleNumber)
 }
 
-type noopstatuswriter struct{}
-
-func (noopstatuswriter) Update(_ context.Context, _, _ string) error { return nil }
+type noopstatuswriter = NoProgress
 
 func seededStaples(t *testing.T, params *generatorParams) staplesService {
 	t.Helper()
@@ -1517,10 +1515,6 @@ func TestNewlySaved(t *testing.T) {
 		t.Fatalf("unexpected saved avoid instruction: got %q want %q", got, want)
 	}
 }
-
-func (noopstatuswriter) Plan(context.Context, string, []ai.RecipePlan) error    { return nil }
-func (noopstatuswriter) RecipeReady(context.Context, string, int, string) error { return nil }
-func (noopstatuswriter) RecipeDraft(context.Context, string, int, string) error { return nil }
 
 func TestGenerateRecipesPublishesSlotBeforeCritique(t *testing.T) {
 	t.Parallel()

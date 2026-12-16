@@ -45,6 +45,7 @@ type recipeCritiquer interface {
 }
 
 type statusWriter interface {
+	RecipeFailed(ctx context.Context, id string, err error) error
 	Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error
 	RecipeReady(ctx context.Context, hash string, index int, recipeHash string) error
 	RecipeDraft(ctx context.Context, hash string, index int, recipeHash string) error
@@ -55,6 +56,7 @@ type statusWriter interface {
 // is controlled by their job context rather than the interactive status timeout.
 type NoProgress struct{}
 
+func (NoProgress) RecipeFailed(context.Context, string, error) error      { return nil }
 func (NoProgress) Plan(context.Context, string, []ai.RecipePlan) error    { return nil }
 func (NoProgress) RecipeReady(context.Context, string, int, string) error { return nil }
 func (NoProgress) RecipeDraft(context.Context, string, int, string) error { return nil }
@@ -135,6 +137,10 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		}
 	}
 
+	for i := range menuPlan.Plans {
+		plan := &menuPlan.Plans[i]
+		plan.GenerationID = status.ID(hash, fmt.Sprintf("%d/%s", i, plan.ComputeHash()))
+	}
 	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, menuPlan)
 	if err != nil {
 		return nil, fmt.Errorf("save menu plan: %w", err)
@@ -147,7 +153,14 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	}
 
 	ingMap := inputIngredientMap(ingredients)
-	results, err := parallelism.MapWithErrorsI(menuPlan.Plans, func(plan ai.RecipePlan, index int) (*ai.Recipe, error) {
+	results, err := parallelism.MapWithErrorsI(menuPlan.Plans, func(plan ai.RecipePlan, index int) (_ *ai.Recipe, workerErr error) {
+		defer func() {
+			if workerErr != nil {
+				if err := g.statusWriter.RecipeFailed(context.WithoutCancel(ctx), plan.GenerationID, workerErr); err != nil {
+					workerErr = fmt.Errorf("%w (publish failure: %w)", workerErr, err)
+				}
+			}
+		}()
 		ctx, span := tracer.Start(ctx, "recipes.generate.single")
 		defer span.End()
 		// TODO(ingredient-neighbors): Look up the nearest 20 neighbors for each of
@@ -179,7 +192,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 			return nil, fmt.Errorf("complete recipe %q: %w", final.Title, err)
 		}
 		if err := g.statusWriter.RecipeReady(ctx, hash, index, final.ComputeHash()); err != nil {
-			slog.ErrorContext(ctx, "failed to publish reviewed recipe", "hash", hash, "index", index, "error", err)
+			return nil, fmt.Errorf("publish reviewed recipe %s: %w", plan.GenerationID, err)
 		}
 		return final, nil
 	})

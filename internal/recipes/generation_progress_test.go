@@ -153,15 +153,8 @@ func TestGenerationHandlesProgressWriteFailures(t *testing.T) {
 			client := &captureGenerateAIClient{shoppingList: &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Dinner"}}}}
 			generator := newTestGenerator(t, client, &captureCritiqueService{}, fixedStaplesService{}, failingProgress{failPlan: failPlan}, noopRecipeSaver{})
 			list, err := generator.GenerateRecipes(t.Context(), p)
-			if failPlan {
-				require.ErrorContains(t, err, "progress storage unavailable")
-				assert.Nil(t, list)
-				return
-			}
-			require.NoError(t, err)
-			require.NotNil(t, list)
-			require.Len(t, list.Recipes, 1)
-			assert.Equal(t, "Dinner", list.Recipes[0].Title)
+			require.ErrorContains(t, err, "progress storage unavailable")
+			assert.Nil(t, list)
 		})
 	}
 }

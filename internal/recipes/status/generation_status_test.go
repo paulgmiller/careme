@@ -249,3 +249,23 @@ func TestRecipeProgressTimeoutRetainsReadyRecipes(t *testing.T) {
 	assert.Equal(t, "ready", got.Slots[0].RecipeHash)
 	require.Error(t, store.RecipeReady(t.Context(), "timeout", 0, "late"))
 }
+
+func TestMenusObserveTheSameMealByID(t *testing.T) {
+	ctx := t.Context()
+	c := cache.NewInMemoryCache()
+	writer, reader := NewStore(c), NewStore(c)
+	soup := ai.RecipePlan{GenerationID: ID("first", "0"), DishFormat: "soup"}
+	other := ai.RecipePlan{GenerationID: ID("second", "0"), DishFormat: "soup"}
+	require.NoError(t, writer.Start(ctx, "first", ""))
+	require.NoError(t, writer.Plan(ctx, "first", []ai.RecipePlan{soup}))
+	require.NoError(t, writer.RecipeDraft(ctx, "first", 0, "draft"))
+	require.NoError(t, reader.Start(ctx, "second", ""))
+	require.NoError(t, reader.Plan(ctx, "second", []ai.RecipePlan{other, soup}))
+	got, err := reader.Load(ctx, "second")
+	require.NoError(t, err)
+	require.Equal(t, []Slot{{Plan: other}, {Plan: soup, RecipeHash: "draft"}}, got.Slots)
+	require.NoError(t, writer.RecipeReady(ctx, "first", 0, "final"))
+	got, err = reader.Load(ctx, "second")
+	require.NoError(t, err)
+	require.Equal(t, Slot{Plan: soup, RecipeHash: "final", Reviewed: true}, got.Slots[1])
+}

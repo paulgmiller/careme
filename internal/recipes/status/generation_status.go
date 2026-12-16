@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -17,6 +18,7 @@ import (
 )
 
 const (
+	recipeStatusPrefix          = "meal_status/"
 	generationStatusCachePrefix = "generation_status/"
 	recipeGenerationTimeout     = 10 * time.Minute
 )
@@ -145,6 +147,34 @@ func (ss *Store) Complete(ctx context.Context, hash, newHash string) error {
 	return ss.save(ctx, hash, status)
 }
 
+type recipeProgress struct {
+	RecipeHash string    `json:"recipe_hash,omitempty"`
+	Reviewed   bool      `json:"reviewed,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	StartedAt  time.Time `json:"started_at"`
+}
+
+func (ss *Store) saveRecipe(ctx context.Context, id string, progress recipeProgress, opts cache.PutOptions) error {
+	raw, err := json.Marshal(progress)
+	if err != nil {
+		return err
+	}
+	return ss.cache.Put(ctx, recipeStatusPrefix+id, string(raw), opts)
+}
+
+func (ss *Store) recipe(ctx context.Context, id string) (recipeProgress, error) {
+	var progress recipeProgress
+	r, err := ss.cache.Get(ctx, recipeStatusPrefix+id)
+	if err != nil {
+		return progress, fmt.Errorf("load meal %s: %w", id, err)
+	}
+	defer func() { _ = r.Close() }()
+	if err := json.NewDecoder(r).Decode(&progress); err != nil {
+		return progress, fmt.Errorf("decode meal %s: %w", id, err)
+	}
+	return progress, nil
+}
+
 // Plan publishes placeholders before any recipe workers start.
 func (ss *Store) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error {
 	stored, err := ss.load(ctx, hash)
@@ -156,9 +186,22 @@ func (ss *Store) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) e
 	}
 	stored.Slots = make([]Slot, len(plans))
 	for i, plan := range plans {
+		if plan.GenerationID != "" {
+			err := ss.saveRecipe(ctx, plan.GenerationID, recipeProgress{StartedAt: ss.now().UTC()}, cache.IfNoneMatch())
+			if err != nil && !errors.Is(err, cache.ErrAlreadyExists) {
+				return fmt.Errorf("initialize meal %s: %w", plan.GenerationID, err)
+			}
+		}
 		stored.Slots[i].Plan = plan
 	}
 	return ss.save(ctx, hash, stored)
+}
+
+func (ss *Store) RecipeFailed(ctx context.Context, id string, cause error) error {
+	if id == "" {
+		return nil
+	}
+	return ss.saveRecipe(ctx, id, recipeProgress{Error: cause.Error()}, cache.Unconditional())
 }
 
 // RecipeDraft makes a persisted recipe visible while critique is still running.
@@ -184,6 +227,9 @@ func (ss *Store) publishRecipe(ctx context.Context, hash string, index int, reci
 	if index < 0 || index >= len(stored.Slots) || recipeHash == "" {
 		return fmt.Errorf("invalid ready recipe slot %d", index)
 	}
+	if id := stored.Slots[index].Plan.GenerationID; id != "" {
+		return ss.saveRecipe(ctx, id, recipeProgress{RecipeHash: recipeHash, Reviewed: reviewed, StartedAt: stored.StartedAt}, cache.Unconditional())
+	}
 	stored.Slots[index].RecipeHash = recipeHash
 	stored.Slots[index].Reviewed = reviewed
 	return ss.save(ctx, hash, stored)
@@ -193,6 +239,17 @@ func (ss *Store) Load(ctx context.Context, hash string) (Status, error) {
 	stored, err := ss.load(ctx, hash)
 	if err != nil {
 		return Status{}, err
+	}
+	for i, slot := range stored.Slots {
+		if slot.Plan.GenerationID == "" {
+			continue
+		}
+		progress, err := ss.recipe(ctx, slot.Plan.GenerationID)
+		if err != nil {
+			return Status{}, err
+		}
+		stored.Slots[i].RecipeHash = progress.RecipeHash
+		stored.Slots[i].Reviewed = progress.Reviewed
 	}
 	return Status{
 		Slots:    stored.Slots,

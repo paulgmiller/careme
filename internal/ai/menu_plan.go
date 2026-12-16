@@ -75,6 +75,7 @@ func (c MealCategory) instruction() string {
 const categoryDistributionMessage = "Spread meals across healthy, fancy, local, and different categories. For up to four meals, choose distinct categories that fit the ingredients and user requests; for larger menus, cover all four before repeating. Explicit user requests take priority over category variety."
 
 type RecipePlan struct {
+	GenerationID     string       `json:"generation_id,omitempty" yaml:"-" jsonschema:"-"`
 	Cuisine          string       `json:"cuisine" yaml:"cuisine"`
 	AnchorIngredient string       `json:"anchor_ingredient" yaml:"anchor_ingredient"`
 	DishFormat       string       `json:"dish_format" yaml:"dish_format"`
@@ -86,6 +87,10 @@ type RecipePlan struct {
 
 // ComputeHash identifies a planned meal before its recipe is ready.
 func (p RecipePlan) ComputeHash() string {
+	if p.GenerationID != "" {
+		return p.GenerationID
+	}
+	// Existing cached plans identify meals by content.
 	h := fnv.New128a()
 	lo.Must(h.Write(lo.Must(json.Marshal(p))))
 	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
