@@ -40,11 +40,11 @@ func TestRegenerateKeepsOriginalWorkerAcrossPlans(t *testing.T) {
 		require.Len(t, next.Dismissed, 1)
 		require.Empty(t, next.Saved)
 		next.ParentHash = hash
-		kept, err := s.parentMeals(ctx, next)
+		_, slots, err := s.parentMeals(ctx, next)
 		require.NoError(t, err)
-		require.Len(t, kept.slots, 2)
-		require.Equal(t, plans[1], kept.slots[0].Plan)
-		require.Equal(t, salad.ComputeHash(), kept.slots[1].RecipeHash)
+		require.Len(t, slots, 2)
+		require.Equal(t, plans[1], slots[0].Plan)
+		require.Equal(t, salad.ComputeHash(), slots[1].RecipeHash)
 		return next
 	}
 	next := regenerate(origin, plans[0])
@@ -79,10 +79,10 @@ func TestRegenerateKeepsOriginalWorkerAcrossPlans(t *testing.T) {
 	require.Equal(t, plans[1:], result.Plan.Plans[1:])
 
 	// The same two meals now come from the completed middle list.
-	kept, err := s.parentMeals(ctx, third)
+	recipes, slots, err := s.parentMeals(ctx, third)
 	require.NoError(t, err)
-	require.Empty(t, kept.slots)
-	require.Equal(t, result.Recipes[1:], kept.recipes)
+	require.Empty(t, slots)
+	require.Equal(t, result.Recipes[1:], recipes)
 }
 
 func TestRetryFailedCarriedMeal(t *testing.T) {
@@ -97,11 +97,11 @@ func TestRetryFailedCarriedMeal(t *testing.T) {
 	statuses := s.generationStatuses.(*status.Store)
 	next := &generatorParams{ParentHash: hash, Location: p.Location, Date: p.Date, Instructions: "vegetarian"}
 	require.NoError(t, statuses.Start(ctx, hash, ""))
-	_, err = s.parentMeals(ctx, next)
+	_, _, err = s.parentMeals(ctx, next)
 	require.ErrorContains(t, err, "parent shopping list "+hash+" has no recipe slots")
 	require.NoError(t, statuses.Plan(ctx, hash, plan.Plans))
 	require.NoError(t, statuses.Fail(ctx, hash, errors.New("failed soup")))
-	_, err = s.parentMeals(ctx, next)
+	_, _, err = s.parentMeals(ctx, next)
 	require.ErrorContains(t, err, "failed soup")
 	require.NoError(t, s.SaveParams(ctx, next))
 	require.NoError(t, statuses.Start(ctx, next.Hash(), ""))
@@ -136,10 +136,10 @@ func TestKeptMealMatchesReorderedShoppingList(t *testing.T) {
 	list := ai.ShoppingList{Plan: &ai.MenuPlan{Plans: []ai.RecipePlan{soup, salad}}, Recipes: []ai.Recipe{first, second}}
 	require.NoError(t, s.SaveShoppingList(ctx, &list, "original"))
 	next := &generatorParams{ParentHash: "original", Saved: []ai.Recipe{first}}
-	kept, err := s.parentMeals(ctx, next)
+	recipes, slots, err := s.parentMeals(ctx, next)
 	require.NoError(t, err)
-	require.Empty(t, kept.slots)
-	require.Equal(t, []ai.Recipe{second}, kept.recipes)
+	require.Empty(t, slots)
+	require.Equal(t, []ai.Recipe{second}, recipes)
 	result := &ai.ShoppingList{Plan: &ai.MenuPlan{}, Recipes: next.Saved}
 	require.NoError(t, s.finishKept(ctx, next, result))
 	require.Equal(t, []ai.Recipe{second, first}, result.Recipes)
@@ -148,9 +148,9 @@ func TestKeptMealMatchesReorderedShoppingList(t *testing.T) {
 	require.False(t, views[0].Dismissed)
 	require.True(t, views[1].Dismissed)
 	next.Dismissed = []ai.Recipe{*plannedRecipe(soup)}
-	kept, err = s.parentMeals(ctx, next)
+	recipes, _, err = s.parentMeals(ctx, next)
 	require.NoError(t, err)
-	require.Empty(t, kept.recipes)
+	require.Empty(t, recipes)
 }
 
 func TestParentMealsDistinguishIdenticalPreviews(t *testing.T) {
@@ -164,9 +164,16 @@ func TestParentMealsDistinguishIdenticalPreviews(t *testing.T) {
 	require.NoError(t, statuses.Start(ctx, p.Hash(), ""))
 	require.NoError(t, statuses.Plan(ctx, p.Hash(), []ai.RecipePlan{first, second}))
 	next := &generatorParams{Location: p.Location, ParentHash: p.Hash(), Dismissed: []ai.Recipe{*plannedRecipe(first)}}
-	kept, err := s.parentMeals(ctx, next)
+	_, slots, err := s.parentMeals(ctx, next)
 	require.NoError(t, err)
-	require.Equal(t, []status.Slot{{Plan: second}}, kept.slots)
+	require.Equal(t, []status.Slot{{Plan: second}}, slots)
+
+	// Failure of the hidden soup must not block the reviewed one.
+	require.NoError(t, statuses.RecipeReady(ctx, p.Hash(), 1, "chunky"))
+	require.NoError(t, statuses.Fail(ctx, p.Hash(), errors.New("blended soup failed")))
+	_, slots, err = s.parentMeals(ctx, next)
+	require.NoError(t, err)
+	require.Equal(t, []status.Slot{{Plan: second, RecipeHash: "chunky", Reviewed: true}}, slots)
 }
 
 func TestHiddenParentMealFinishesBeforeRestore(t *testing.T) {

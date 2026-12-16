@@ -21,21 +21,17 @@ func (f *failedParent) Error() string {
 	return "A meal from an earlier list failed: " + f.reason
 }
 
-type carriedMeals struct {
-	slots   []status.Slot
-	recipes []ai.Recipe
-}
-
 // Each unfinished parent contains only its new meals. The first completed
 // list already includes everything it inherited, so stop there.
-func (s *server) parentMeals(ctx context.Context, p *generatorParams) (carriedMeals, error) {
-	var meals carriedMeals
+func (s *server) parentMeals(ctx context.Context, p *generatorParams) ([]ai.Recipe, []status.Slot, error) {
+	var recipes []ai.Recipe
+	var slots []status.Slot
 	excluded := make(map[string]bool)
 	visited := make(map[string]bool)
 	for p.ParentHash != "" {
 		hash := p.ParentHash
 		if visited[hash] {
-			return carriedMeals{}, fmt.Errorf("cycle in menu parents at %s", hash)
+			return nil, nil, fmt.Errorf("cycle in menu parents at %s", hash)
 		}
 		visited[hash] = true
 
@@ -53,47 +49,47 @@ func (s *server) parentMeals(ctx context.Context, p *generatorParams) (carriedMe
 				if excluded[recipe.ComputeHash()] || excluded[recipe.PlanHash] {
 					continue
 				}
-				meals.recipes = append(meals.recipes, recipe)
+				recipes = append(recipes, recipe)
 			}
-			return meals, nil
+			return recipes, slots, nil
 		}
 		if !errors.Is(err, cache.ErrNotFound) {
-			return carriedMeals{}, err
+			return nil, nil, err
 		}
 		p, err = s.ParamsFromCache(ctx, hash)
 		if err != nil {
-			return carriedMeals{}, err
+			return nil, nil, err
 		}
 		progress, err := s.generationStatuses.Load(ctx, hash)
 		if err != nil {
-			return carriedMeals{}, err
+			return nil, nil, err
 		}
 		if len(progress.Slots) == 0 {
-			return carriedMeals{}, fmt.Errorf("parent shopping list %s has no recipe slots", hash)
+			return nil, nil, fmt.Errorf("parent shopping list %s has no recipe slots", hash)
 		}
 		for _, slot := range progress.Slots {
 			if excluded[slot.RecipeHash] || excluded[slot.Plan.ComputeHash()] {
 				continue
 			}
 			if !slot.Reviewed && progress.Failed != "" {
-				return carriedMeals{}, &failedParent{params: p, reason: progress.Failed}
+				return nil, nil, &failedParent{params: p, reason: progress.Failed}
 			}
-			meals.slots = append(meals.slots, slot)
+			slots = append(slots, slot)
 		}
 	}
-	return meals, nil
+	return recipes, slots, nil
 }
 
 // Replacement work runs immediately. Only publication waits for the kept meals.
 func (s *server) finishKept(ctx context.Context, p *generatorParams, list *ai.ShoppingList) error {
 	for {
-		kept, err := s.parentMeals(ctx, p)
+		completed, slots, err := s.parentMeals(ctx, p)
 		if err != nil {
 			return err
 		}
-		if !slices.ContainsFunc(kept.slots, func(slot status.Slot) bool { return !slot.Reviewed }) {
+		if !slices.ContainsFunc(slots, func(slot status.Slot) bool { return !slot.Reviewed }) {
 			var recipes []ai.Recipe
-			for _, slot := range kept.slots {
+			for _, slot := range slots {
 				recipe, err := s.SingleFromCache(ctx, slot.RecipeHash)
 				if err != nil {
 					return fmt.Errorf("load carried recipe: %w", err)
@@ -103,7 +99,7 @@ func (s *server) finishKept(ctx context.Context, p *generatorParams, list *ai.Sh
 				list.Plan.Plans = append(list.Plan.Plans, slot.Plan)
 				recipes = append(recipes, *recipe)
 			}
-			recipes = append(recipes, kept.recipes...)
+			recipes = append(recipes, completed...)
 			list.Recipes = slices.Insert(list.Recipes, len(list.Recipes)-len(p.Saved), recipes...)
 			return nil
 		}

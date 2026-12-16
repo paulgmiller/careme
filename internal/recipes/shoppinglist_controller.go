@@ -193,7 +193,7 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	if !errors.Is(err, cache.ErrNotFound) {
 		return nil, err
 	}
-	plan, kept, err := s.planWithParents(ctx, hash)
+	list, slots, err := s.listWithParents(ctx, hash)
 	if err != nil {
 		return nil, err
 	}
@@ -201,8 +201,7 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	if err != nil {
 		return nil, err
 	}
-	list = &ai.ShoppingList{Plan: plan, Recipes: kept.recipes}
-	for _, slot := range append(progress.Slots, kept.slots...) {
+	for _, slot := range append(progress.Slots, slots...) {
 		if slot.Reviewed {
 			recipe, err := s.SingleFromCache(ctx, slot.RecipeHash)
 			if err != nil {
@@ -214,23 +213,23 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	return list, nil
 }
 
-func (s *server) planWithParents(ctx context.Context, hash string) (*ai.MenuPlan, carriedMeals, error) {
+func (s *server) listWithParents(ctx context.Context, hash string) (*ai.ShoppingList, []status.Slot, error) {
 	plan, err := s.menuPlanFromCache(ctx, hash)
 	if err != nil {
-		return nil, carriedMeals{}, fmt.Errorf("load menu plan: %w", err)
+		return nil, nil, fmt.Errorf("load menu plan: %w", err)
 	}
 	p, err := s.ParamsFromCache(ctx, hash)
 	if err != nil {
-		return nil, carriedMeals{}, err
+		return nil, nil, err
 	}
-	kept, err := s.parentMeals(ctx, p)
+	recipes, slots, err := s.parentMeals(ctx, p)
 	if err != nil {
-		return nil, carriedMeals{}, err
+		return nil, nil, err
 	}
-	for _, slot := range kept.slots {
+	for _, slot := range slots {
 		plan.Plans = append(plan.Plans, slot.Plan)
 	}
-	return plan, kept, nil
+	return &ai.ShoppingList{Plan: plan, Recipes: recipes}, slots, nil
 }
 
 // paramsForAction merges old params saved recipes with current saved/dismissed selection into new params.
@@ -329,15 +328,15 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 	}
 	list := ai.ShoppingList{Recipes: p.Saved}
 	if progress.Failed == "" && len(progress.Slots) > 0 {
-		kept, err := s.parentMeals(ctx, p)
+		recipes, slots, err := s.parentMeals(ctx, p)
 		if failed, ok := errors.AsType[*failedParent](err); ok {
 			progress.Failed = failed.Error()
 		} else if err != nil {
 			httpx.InternalError(ctx, w, err, "failed to load carried meals")
 			return
 		}
-		progress.Slots = append(progress.Slots, kept.slots...)
-		list.Recipes = append(kept.recipes, p.Saved...)
+		progress.Slots = append(progress.Slots, slots...)
+		list.Recipes = append(recipes, p.Saved...)
 	}
 	if progress.Failed != "" {
 		if isShoppingPoll(r) {
@@ -635,7 +634,7 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = s.parentMeals(ctx, p)
+	_, _, err = s.parentMeals(ctx, p)
 	failed, ok := errors.AsType[*failedParent](err)
 	if err != nil && !ok {
 		httpx.InternalError(ctx, w, err, "failed to retry carried meals")
