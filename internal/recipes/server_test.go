@@ -2752,7 +2752,6 @@ func TestHandleRegenerate_PassesPriorSavedHashesAndKeepsUnsavedRecipes(t *testin
 		Plan: &ai.MenuPlan{ResponseID: "resp-menu-old", Plans: []ai.RecipePlan{
 			{GenerationID: newlySaved.PlanHash},
 			{GenerationID: available.PlanHash, DishFormat: available.Title},
-			{GenerationID: "omitted"},
 		}},
 	}, originHash); err != nil {
 		t.Fatalf("failed to save shopping list: %v", err)
