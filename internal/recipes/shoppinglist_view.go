@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/url"
-	"strconv"
 	"strings"
 
 	ordertypes "careme/internal/orders/types"
@@ -26,7 +25,7 @@ import (
 type shoppingRecipeView struct {
 	ai.Recipe
 	// Hash identifies the card. Generated recipes use their recipe hash for
-	// links and HTMX endpoints; pending plan slots use a temporary ID.
+	// links and HTMX endpoints; pending meals use their plan hash.
 	Hash     string
 	PlanHash string // used for unfinished meals and dismissals made before review
 	// ShoppingListHash identifies the surrounding /recipes?h=... page and is
@@ -152,6 +151,20 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 	return data, nil
 }
 
+func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
+	hash := plan.ComputeHash()
+	return shoppingRecipeView{
+		Recipe: ai.Recipe{
+			Title:       plan.Cuisine + "  " + plan.DishFormat,
+			Description: "using " + plan.AnchorIngredient + " and " + plan.SideVegetable,
+		},
+		Badges:           categoryBadges(plan.Category),
+		ShoppingListHash: listHash,
+		PlanHash:         hash,
+		Hash:             hash,
+	}
+}
+
 // shoppingRecipeViews renders slots first, followed by the list's recipes.
 // During generation the list contains only carried-forward saved recipes;
 // completed lists contain every recipe and have no slots.
@@ -179,22 +192,13 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 		views = append(views, view)
 		return nil
 	}
-	for index, slot := range progress.Slots {
-		planHash := slot.Plan.ComputeHash()
+	for _, slot := range progress.Slots {
 		if slot.RecipeHash == "" {
-			views = append(views, shoppingRecipeView{
-				Recipe: ai.Recipe{
-					Title:       slot.Plan.Cuisine + "  " + slot.Plan.DishFormat,
-					Description: "using " + slot.Plan.AnchorIngredient + " and " + slot.Plan.SideVegetable,
-				},
-				Badges:           categoryBadges(slot.Plan.Category),
-				ShoppingListHash: input.hash,
-				ServerSignedIn:   input.currentUser != nil,
-				PlanHash:         planHash,
-				Dismissed:        input.selection.isDismissed(planHash),
-				Hash:             "pending-" + strconv.Itoa(index),
-			})
-		} else if err := appendRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed, planHash); err != nil {
+			view := pendingRecipeView(slot.Plan, input.hash)
+			view.ServerSignedIn = input.currentUser != nil
+			view.Dismissed = input.selection.isDismissed(view.PlanHash)
+			views = append(views, view)
+		} else if err := appendRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed, slot.Plan.ComputeHash()); err != nil {
 			return nil, err
 		}
 	}

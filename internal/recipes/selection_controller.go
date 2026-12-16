@@ -25,7 +25,6 @@ import (
 func (s *server) registerSelectionRoutes(mux routing.Registrar) {
 	mux.HandleFunc("POST /recipe/{hash}/save", s.handleSaveRecipe)
 	mux.HandleFunc("POST /recipe/{hash}/dismiss", s.handleDismissRecipe)
-	mux.HandleFunc("POST /recipe/{hash}/restore", s.handleRestorePlannedRecipe)
 }
 
 func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
@@ -50,16 +49,37 @@ func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "recipe list hash not found", http.StatusBadRequest)
 		return
 	}
+	pending := r.URL.Query().Has("pending")
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil {
 		if errors.Is(err, auth.ErrNoSession) {
 			returnTo := shoppingListArgs(map[string]string{
 				queryArgHash: shoppingListHash,
 			})
+			if pending {
+				redirectHTMXToSignIn(w, r, returnTo)
+				return
+			}
 			redirectToAccountRequired(w, r, auth.AccountRequiredAddRecipe, returnTo)
 			return
 		}
 		httpx.InternalError(ctx, w, err, "unable to load account", "operation", "save recipe")
+		return
+	}
+	if pending {
+		// A plan dismissal is undone without adding the recipe, even after review.
+		selection, err := s.loadRecipeSelection(ctx, currentUser.ID, shoppingListHash)
+		if err != nil {
+			httpx.InternalError(ctx, w, err, "failed to load recipe selection")
+			return
+		}
+		selection.DismissedHashes = slices.DeleteFunc(selection.DismissedHashes, func(hash string) bool { return hash == recipeHash })
+		if err := s.saveRecipeSelection(ctx, currentUser.ID, shoppingListHash, selection); err != nil {
+			httpx.InternalError(ctx, w, err, "failed to restore planned recipe")
+			return
+		}
+		r.URL = &url.URL{Path: "/recipes", RawQuery: url.Values{queryArgHash: {shoppingListHash}}.Encode()}
+		s.handleRecipes(w, r)
 		return
 	}
 	recipe, err := s.saveRecipeForUser(ctx, currentUser, shoppingListHash, recipeHash)
@@ -146,7 +166,7 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Query().Has("pending") {
-		s.refreshShoppingList(w, r, selectionHash)
+		s.writeDismissedPlanCard(ctx, w, selectionHash, recipeHash)
 		return
 	}
 	recipe, recipeErr := s.SingleFromCache(ctx, recipeHash)
@@ -168,44 +188,23 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Undo a plan dismissal without adding the recipe, even if it has since finished.
-func (s *server) handleRestorePlannedRecipe(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	if !httpx.IsHTMX(r) {
-		http.Error(w, "htmx request required", http.StatusBadRequest)
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
-		return
-	}
-	planHash := strings.TrimSpace(r.PathValue("hash"))
-	listHash := strings.TrimSpace(r.FormValue(queryArgHash))
-	if planHash == "" || listHash == "" {
-		http.Error(w, "missing plan or shopping list hash", http.StatusBadRequest)
-		return
-	}
-	userID, ok := s.clerk.GetUserIDFromRequest(r)
-	if !ok {
-		redirectHTMXToSignIn(w, r, shoppingListArgs(map[string]string{queryArgHash: listHash}))
-		return
-	}
-	selection, err := s.loadRecipeSelection(ctx, userID, listHash)
+func (s *server) writeDismissedPlanCard(ctx context.Context, w http.ResponseWriter, listHash, planHash string) {
+	plan, err := s.menuPlanFromCache(ctx, listHash)
 	if err != nil {
-		httpx.InternalError(ctx, w, err, "failed to load recipe selection")
+		httpx.InternalError(ctx, w, err, "failed to load menu plan")
 		return
 	}
-	selection.DismissedHashes = slices.DeleteFunc(selection.DismissedHashes, func(hash string) bool { return hash == planHash })
-	if err := s.saveRecipeSelection(ctx, userID, listHash, selection); err != nil {
-		httpx.InternalError(ctx, w, err, "failed to restore planned recipe")
-		return
+	for _, meal := range plan.Plans {
+		card := pendingRecipeView(meal, listHash)
+		if card.PlanHash == planHash {
+			card.Dismissed = true
+			card.ServerSignedIn = true
+			renderHTML(ctx, w, templates.ShoppingList, "shopping_recipe_card", card)
+			return
+		}
 	}
-	s.refreshShoppingList(w, r, listHash)
-}
-
-func (s *server) refreshShoppingList(w http.ResponseWriter, r *http.Request, listHash string) {
-	r.URL = &url.URL{Path: "/recipes", RawQuery: url.Values{queryArgHash: {listHash}}.Encode()}
-	s.handleRecipes(w, r)
+	// An unknown dismissal has no card to replace.
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.ResponseWriter, r *http.Request, currentUser *utypes.User, recipeHash string, recipe ai.Recipe, shoppingListHash string, saved bool) error {
