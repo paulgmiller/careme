@@ -82,6 +82,8 @@ func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if pending {
+		// Completed lists have stopped polling and need one refresh after Restore.
+		w.Header().Set("HX-Trigger-After-Swap", "careme:plan-restored")
 		s.writePlanCard(ctx, w, shoppingListHash, recipeHash, false)
 		return
 	}
@@ -183,31 +185,6 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) writePlanCard(ctx context.Context, w http.ResponseWriter, listHash, planHash string, dismissed bool) {
-	// A completed list no longer polls, so restore the finished card with Add.
-	var list *ai.ShoppingList
-	if !dismissed {
-		var err error
-		list, err = s.FromCache(ctx, listHash)
-		if err != nil && !errors.Is(err, cache.ErrNotFound) {
-			httpx.InternalError(ctx, w, err, "failed to load shopping list")
-			return
-		}
-	}
-	if list != nil {
-		for _, recipe := range list.Recipes {
-			if recipe.PlanHash != planHash {
-				continue
-			}
-			httpx.SetHTMLContentType(w)
-			if err := writeShoppingRecipeCard(w, recipe, shoppingRecipeInput{ShoppingListHash: listHash, ServerSignedIn: true}); err != nil {
-				httpx.InternalError(ctx, w, err, "failed to restore recipe card")
-			}
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-
 	plan, err := s.menuPlanFromCache(ctx, listHash)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to load menu plan")

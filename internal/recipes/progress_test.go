@@ -152,6 +152,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.Contains(t, body, `id="shopping-content"`)
 	assert.Contains(t, body, `href="/admin/mealplan/`+hash+`"`)
 	assert.NotContains(t, body, `hx-trigger="every 1s"`)
+	assert.Contains(t, body, `hx-get="" hx-trigger="careme:plan-restored from:body"`)
 	assert.NotContains(t, body, "Considering 12 out of 30 ingredients")
 	assert.NotContains(t, body, `id="shopping-recipe-`+plans[0].ComputeHash()+`"`)
 	assert.Contains(t, body, `/recipe/`+ready.ComputeHash()+`/save`)
@@ -390,6 +391,7 @@ func TestHidePlannedMeal(t *testing.T) {
 	restore := func() string {
 		rr := post(meal.ComputeHash(), "save?pending")
 		assert.Empty(t, rr.Header().Get("HX-Trigger"))
+		assert.Equal(t, "careme:plan-restored", rr.Header().Get("HX-Trigger-After-Swap"))
 		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 		selection, err := s.loadRecipeSelection(ctx, "mock-clerk-user-id", hash)
 		require.NoError(t, err)
@@ -407,9 +409,14 @@ func TestHidePlannedMeal(t *testing.T) {
 	require.Equal(t, http.StatusOK, post(meal.ComputeHash(), "dismiss?pending").Code)
 	soup := ai.Recipe{Title: "Soup", PlanHash: meal.ComputeHash()}
 	require.NoError(t, s.SaveShoppingList(ctx, &ai.ShoppingList{Recipes: []ai.Recipe{soup}, Plan: plan}, hash))
-	require.NoError(t, s.saveWine(ctx, soup.ComputeHash(), &ai.WineSelection{Wines: []ai.Ingredient{{Name: "Riesling"}}}))
-	restored := restore()
-	assert.Contains(t, restored, "/recipe/"+soup.ComputeHash()+"/save")
-	assert.Contains(t, restored, "/recipe/"+soup.ComputeHash()+"/image-panel")
-	assert.NotContains(t, restored, "Riesling")
+	assert.Equal(t, preview, restore())
+
+	req := httptest.NewRequest(http.MethodGet, "/recipes?h="+hash, nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Target", "shopping-content")
+	refreshed := httptest.NewRecorder()
+	s.handleRecipes(refreshed, req)
+	require.Equal(t, http.StatusOK, refreshed.Code)
+	assert.Contains(t, refreshed.Body.String(), "/recipe/"+soup.ComputeHash()+"/save")
+	assert.NotContains(t, refreshed.Body.String(), `hx-trigger="every 1s"`)
 }

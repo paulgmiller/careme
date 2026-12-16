@@ -296,7 +296,8 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_ready"}}
-        <div id="shopping-content" class="p-8">
+        <div id="shopping-content" class="p-8"
+             hx-get="" hx-trigger="careme:plan-restored from:body" hx-swap="outerHTML">
           {{if .HelpMessage}}
           <input id="shopping-list-help-dismiss" type="checkbox" class="peer/help sr-only" />
           <aside id="shopping-list-help"
@@ -342,7 +343,7 @@ hx-sync="this:drop"
             <div class="sticky top-3 z-20 -mx-2 px-2 pb-4">
               <div class="friendly-card-soft flex flex-col gap-2 border border-brand-100 bg-brand-50/80 p-4 shadow-sm backdrop-blur-[2px] sm:flex-row sm:items-center sm:gap-3">
                 <label for="instructions" class="text-sm font-medium text-ink-700 sm:w-32">Note to chef</label>
-                <input id="instructions"
+                <input id="instructions" hx-preserve
                        type="text"
                        name="instructions"
                        value="{{.PendingInstructions}}"
