@@ -146,7 +146,7 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := s.paramsForAction(ctx, hash, userid, "", currentList)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "prepare parameters for finalize", "hash", hash)
 		return
 	}
 	if len(p.Saved) == 0 {
@@ -221,13 +221,12 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructions string, currentList *ai.ShoppingList) (*generatorParams, error) {
 	baseParams, err := io.ParamsFromCache(ctx, hash)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load recipe parameters")
+		return nil, fmt.Errorf("failed to load recipe parameters: %w", err)
 	}
 
 	selection, err := io.loadRecipeSelection(ctx, userID, hash)
 	if err != nil {
-		// should we just fall back to params? selection saving
-		return nil, fmt.Errorf("failed to load recipe selection")
+		return nil, fmt.Errorf("failed to load recipe selection: %w", err)
 	}
 
 	params := *baseParams
