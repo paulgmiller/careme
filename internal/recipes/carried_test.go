@@ -97,10 +97,8 @@ func TestRetryFailedCarriedMeal(t *testing.T) {
 	statuses := s.generationStatuses.(*status.Store)
 	next := &generatorParams{ParentHash: hash}
 	require.NoError(t, statuses.Start(ctx, hash, ""))
-	// Between Start and Plan, the child must still wait for soup.
-	slots, err := s.parentSlots(ctx, next, false)
-	require.NoError(t, err)
-	require.Equal(t, []status.Slot{{Plan: plan.Plans[0]}}, slots)
+	_, err = s.parentSlots(ctx, next, false)
+	require.ErrorContains(t, err, "parent shopping list "+hash+" has no recipe slots")
 	require.NoError(t, statuses.Plan(ctx, hash, plan.Plans))
 	require.NoError(t, statuses.Fail(ctx, hash, errors.New("failed soup")))
 	_, err = s.parentSlots(ctx, next, false)

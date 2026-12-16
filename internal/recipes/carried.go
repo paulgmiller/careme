@@ -49,14 +49,7 @@ func (s *server) parentSlots(ctx context.Context, p *generatorParams, retryFaile
 			return nil, err
 		}
 		if len(progress.Slots) == 0 {
-			// A retry clears the status before it republishes the saved plan.
-			plan, err := s.menuPlanFromCache(ctx, hash)
-			if err != nil {
-				return nil, err
-			}
-			for _, meal := range plan.Plans {
-				progress.Slots = append(progress.Slots, status.Slot{Plan: meal})
-			}
+			return nil, fmt.Errorf("parent shopping list %s has no recipe slots", hash)
 		}
 		for _, slot := range progress.Slots {
 			if excluded[slot.RecipeHash] || excluded[slot.Plan.ComputeHash()] {
