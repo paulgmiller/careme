@@ -5,9 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"careme/internal/ai"
 	"careme/internal/cache"
 	"careme/internal/locations"
 	"careme/internal/recipes/critique"
+	"github.com/stretchr/testify/require"
 )
 
 func TestMockGenerateRecipes_Returns3Recipes(t *testing.T) {
@@ -53,12 +55,13 @@ func TestMockGenerateRecipes_ReturnsRandomRecipes(t *testing.T) {
 	cacheStore := cache.NewFileCache(t.TempDir())
 	m := NewMockGenerator(IO(cacheStore), critique.NewMock(cacheStore), noopstatuswriter{}, noopRecipeImages{})
 	loc := &locations.Location{ID: "70000002", Name: "Test Location", Address: "123 Test St", State: "TS"}
-	params := DefaultParams(loc, time.Now())
+	date := time.Now()
 
 	// Generate recipes multiple times and check that we get different combinations
 	// With 20 recipes choosing 3, it's very unlikely to get the same 3 in the same order multiple times
 	results := make([]string, 10)
 	for i := range 10 {
+		params := DefaultParams(loc, date.AddDate(0, 0, i*7))
 		result, err := m.GenerateRecipes(t.Context(), params)
 		if err != nil {
 			t.Fatalf("expected no error on iteration %d, got %v", i, err)
@@ -149,4 +152,21 @@ func TestMockGenerateRecipes_SavesRubberstampCritiques(t *testing.T) {
 			t.Fatalf("unexpected critique score for %q: got %d want 10", recipe.Title, got.OverallScore)
 		}
 	}
+}
+
+func TestMockUsesStoredMenu(t *testing.T) {
+	ctx := t.Context()
+	c := cache.NewInMemoryCache()
+	rio := IO(c)
+	p := DefaultParams(&locations.Location{ID: "70000002"}, time.Now())
+	menu := &ai.MenuPlan{Plans: []ai.RecipePlan{{Cuisine: mockRecipes[7].Title, Category: ai.MealCategoryLocal}}}
+	_, err := rio.saveMenuPlan(ctx, p.Hash(), menu)
+	require.NoError(t, err)
+	m := NewMockGenerator(rio, critique.NewMock(c), noopstatuswriter{}, noopRecipeImages{})
+	list, err := m.GenerateRecipes(ctx, p)
+	require.NoError(t, err)
+	require.Equal(t, menu, list.Plan)
+	require.Len(t, list.Recipes, 1)
+	require.Equal(t, mockRecipes[7].Title, list.Recipes[0].Title)
+	require.Equal(t, ai.MealCategoryLocal, list.Recipes[0].PlanCategory)
 }

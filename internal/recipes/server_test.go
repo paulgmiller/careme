@@ -1157,7 +1157,7 @@ func TestHandleRegenerateSingleRecipe_ReplacesSavedRecipeWithoutChangingShopping
 	}
 	originalHash := original.ComputeHash()
 	require.NoError(t, s.SaveParams(t.Context(), params))
-	require.NoError(t, s.SaveRecipe(t.Context(), original))
+	require.NoError(t, s.saveRecipe(t.Context(), original))
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{original}}, shoppingListHash))
 	require.NoError(t, s.saveThread(t.Context(), originalHash, []RecipeThreadEntry{{
 		Question:   "Can I use skirt steak?",
@@ -2293,6 +2293,21 @@ func TestHandleFinalize_RejectsNativePost(t *testing.T) {
 	require.Contains(t, rr.Body.String(), "htmx request required")
 }
 
+func TestHandleFinalize_MissingParamsReturnsInternalServerError(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{}, "list"))
+	req := httptest.NewRequest(http.MethodPost, "/recipes/list/finalize", nil)
+	req.Header.Set("HX-Request", "true")
+	req.SetPathValue("hash", "list")
+	rr := httptest.NewRecorder()
+
+	s.handleFinalize(rr, req)
+
+	require.Equal(t, http.StatusInternalServerError, rr.Code)
+	require.Equal(t, "failed to finalize recipes\n", rr.Body.String())
+}
+
 func TestHandleFinalize_NoSessionReturnsToShoppingListControls(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t, withTestClerk(noSessionAuth{}))
@@ -2572,7 +2587,7 @@ func TestHandleRegenerate_GuestStartsAllowanceWhenCookieMissing(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70001001", Name: "Test Store"}, time.Now())
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{
-		Recipes: []ai.Recipe{{Title: "Original dinner"}},
+		Recipes: []ai.Recipe{{Title: "Original dinner"}}, Plan: &ai.MenuPlan{ResponseID: "menu"},
 	}, p.Hash()))
 
 	req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate", nil)
@@ -2785,7 +2800,7 @@ func TestHandleRegenerate_AllRecipesSavedDoesNotCarryBaseDismissed(t *testing.T)
 
 	saveRecipesForOrigin(t, s, originHash, savedRecipe, staleDismissedRecipe)
 	if err := s.SaveShoppingList(t.Context(), &ai.ShoppingList{
-		Recipes: []ai.Recipe{savedRecipe},
+		Recipes: []ai.Recipe{savedRecipe}, Plan: &ai.MenuPlan{ResponseID: "menu"},
 	}, originHash); err != nil {
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
@@ -2913,7 +2928,9 @@ func TestParamsForAction_PreservesBaseSavedSelectionAndDropsBaseDismissedWhenSel
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
 
-	updated, err := paramsForAction(t.Context(), originHash, "user-1", "make it vegetarian", s.recipeio)
+	list, err := s.FromCache(t.Context(), originHash)
+	require.NoError(t, err)
+	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "make it vegetarian", list)
 	if err != nil {
 		t.Fatalf("paramsForAction failed: %v", err)
 	}
@@ -2956,7 +2973,9 @@ func TestParamsForAction_MergesSelectionAndRemovesOppositeRecipes(t *testing.T) 
 		t.Fatalf("failed to save selection: %v", err)
 	}
 
-	updated, err := paramsForAction(t.Context(), originHash, "user-1", "", s.recipeio)
+	list, err := s.FromCache(t.Context(), originHash)
+	require.NoError(t, err)
+	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "", list)
 	if err != nil {
 		t.Fatalf("paramsForAction failed: %v", err)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"slices"
 	"time"
 
 	"careme/internal/ai"
@@ -409,45 +410,47 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 	// Create a new random generator with current time as seed
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 	toGenerate := 3 - len(p.Saved)
-	var selectedRecipes []ai.Recipe
-	seen := map[string]bool{}
-	for _, s := range append(p.Saved, p.Dismissed...) {
-		seen[s.ComputeHash()] = true
-	}
-	indices := rng.Perm(len(mockRecipes)) // just shuffle?
-	for _, idx := range indices {
-		if toGenerate <= 0 {
-			break
-		}
-		mr := mockRecipes[idx]
-		if _, found := seen[mr.ComputeHash()]; !found {
-			mr.OriginHash = originHash
-			mr.ResponseID = uuid.NewString()
-
-			slog.InfoContext(ctx, "adding", "title", mr.Title)
-			selectedRecipes = append(selectedRecipes, mr)
-			toGenerate--
-		}
-	}
-	// not presisting dimissed as
-	for _, s := range p.Saved {
-		slog.InfoContext(ctx, "keeping", "title", s.Title)
-		selectedRecipes = append(selectedRecipes, s)
-	}
-
 	plan := &ai.MenuPlan{}
 	categories := []ai.MealCategory{ai.MealCategoryHealthy, ai.MealCategoryFancy, ai.MealCategoryLocal, ai.MealCategoryDifferent}
-	for _, recipe := range selectedRecipes[:len(selectedRecipes)-len(p.Saved)] {
+	seen := map[string]bool{}
+	for _, recipe := range append(p.Saved, p.Dismissed...) {
+		seen[recipe.ComputeHash()] = true
+	}
+	for _, i := range rng.Perm(len(mockRecipes)) {
+		if len(plan.Plans) >= toGenerate {
+			break
+		}
+		recipe := mockRecipes[i]
+		if seen[recipe.ComputeHash()] {
+			continue
+		}
 		plan.Plans = append(plan.Plans, ai.RecipePlan{Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
 	}
+	plan, err := m.saver.saveMenuPlan(ctx, originHash, plan)
+	if err != nil {
+		return nil, fmt.Errorf("save mock menu plan: %w", err)
+	}
+	selectedRecipes := make([]ai.Recipe, 0, len(plan.Plans)+len(p.Saved))
+	for _, meal := range plan.Plans {
+		idx := slices.IndexFunc(mockRecipes, func(r ai.Recipe) bool { return r.Title == meal.Cuisine })
+		if idx < 0 {
+			return nil, fmt.Errorf("mock menu plan references unknown recipe %q", meal.Cuisine)
+		}
+		recipe := mockRecipes[idx]
+		recipe.OriginHash = originHash
+		recipe.ResponseID = uuid.NewString()
+		recipe.PlanHash = meal.ComputeHash()
+		recipe.PlanCategory = meal.Category
+		slog.InfoContext(ctx, "adding", "title", recipe.Title)
+		selectedRecipes = append(selectedRecipes, recipe)
+	}
+	selectedRecipes = append(selectedRecipes, p.Saved...)
 	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
 		return nil, err
 	}
 	for i, recipe := range selectedRecipes {
-		if m.saver != nil {
-			if err := m.saver.SaveRecipe(ctx, recipe); err != nil {
-				return nil, err
-			}
+		if err := m.saver.saveRecipe(ctx, recipe); err != nil {
+			return nil, err
 		}
 		if m.critiquer != nil {
 			if _, err := m.critiquer.CritiqueRecipe(ctx, recipe); err != nil {

@@ -43,7 +43,7 @@ func TestDraftCardHasDetailsButNoLinksOrAdd(t *testing.T) {
 	require.NoError(t, progress.Start(t.Context(), p.Hash(), "Reviewing"))
 	require.NoError(t, progress.Plan(t.Context(), p.Hash(), []ai.RecipePlan{{Cuisine: "Italian"}}))
 	recipe := ai.Recipe{Title: "Dinner", Instructions: []string{"Cook the beans."}, OriginHash: p.Hash()}
-	require.NoError(t, s.SaveRecipe(t.Context(), recipe))
+	require.NoError(t, s.saveRecipe(t.Context(), recipe))
 	require.NoError(t, progress.RecipeDraft(t.Context(), p.Hash(), 0, recipe.ComputeHash()))
 	poll := func() string {
 		req := httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil)
@@ -59,7 +59,7 @@ func TestDraftCardHasDetailsButNoLinksOrAdd(t *testing.T) {
 	assert.Contains(t, body, "Cook the beans.")
 	assert.Contains(t, body, "Details")
 	assert.NotContains(t, body, "Reviewing recipe…")
-	assert.NotContains(t, body, "shopping-recipe-actions")
+	assert.Contains(t, body, `hx-post="/recipe/`+(ai.RecipePlan{Cuisine: "Italian"}).ComputeHash()+`/dismiss?pending"`)
 	assert.NotContains(t, body, `href="/recipe/`+recipe.ComputeHash())
 	assert.NotContains(t, body, `hx-post="/recipe/`+recipe.ComputeHash()+`/save"`)
 	require.NoError(t, progress.RecipeReady(t.Context(), p.Hash(), 0, recipe.ComputeHash()))

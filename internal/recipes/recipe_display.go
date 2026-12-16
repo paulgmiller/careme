@@ -12,6 +12,40 @@ type cookingMethodDisplay struct {
 	Emoji string
 }
 
+type recipeBadge struct {
+	Label string
+	Emoji string
+	Value string
+}
+
+var mealBadges = map[ai.MealCategory]recipeBadge{
+	ai.MealCategoryHealthy:   {"Meal category", "🥗", "Healthy"},
+	ai.MealCategoryFancy:     {"Meal category", "🎩", "Fancy"},
+	ai.MealCategoryLocal:     {"Meal category", "📍", "Local"},
+	ai.MealCategoryDifferent: {"Meal category", "🧭", "Different"},
+}
+
+func categoryBadges(category ai.MealCategory) []recipeBadge {
+	if badge, ok := mealBadges[category]; ok {
+		return []recipeBadge{badge}
+	}
+	return nil
+}
+
+func recipeBadges(recipe ai.Recipe) []recipeBadge {
+	d := newRecipePropertyDisplay(recipe)
+	badges := []recipeBadge{
+		{"Total time", "⏱️", d.Time},
+		{"Servings", "👥", d.Servings},
+		{"Estimated total cost", "💵", d.Cost},
+		{"Calories per serving", "❤️", d.Calories},
+	}
+	for _, method := range d.CookingMethods {
+		badges = append(badges, recipeBadge{"Cooking method", method.Emoji, method.Label})
+	}
+	return append(badges, categoryBadges(recipe.PlanCategory)...)
+}
+
 type recipePropertyDisplay struct {
 	Time           string
 	Servings       string

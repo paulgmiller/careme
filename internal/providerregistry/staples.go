@@ -13,7 +13,7 @@ import (
 	"careme/internal/providers/heb"
 	"careme/internal/providers/imperfectfoods"
 	"careme/internal/providers/kroger"
-	"careme/internal/providers/localyokels"
+	"careme/internal/providers/lfm"
 	"careme/internal/providers/mnfoodclub"
 	"careme/internal/providers/publix"
 	"careme/internal/providers/smithbrothersfarms"
@@ -24,8 +24,24 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
+type userAgentTransport struct {
+	base http.RoundTripper
+}
+
+func (t userAgentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if _, supplied := req.Header["User-Agent"]; !supplied {
+		req = req.Clone(req.Context())
+		req.Header.Set("User-Agent", "Careme")
+	}
+	return t.base.RoundTrip(req)
+}
+
 // NewStaplesBackends assembles grocery integrations in routing order.
 func (f Factory) NewStaplesBackends() ([]recipes.StaplesBackend, error) {
+	return f.newStaplesBackends(http.DefaultTransport)
+}
+
+func (f Factory) newStaplesBackends(directTransport http.RoundTripper) ([]recipes.StaplesBackend, error) {
 	cfg := f.config
 	// Should this be per request so proxies can vary per user?
 	brightdataClient, err := brightdata.NewProxyAwareHTTPClient(cfg.BrightDataProxy)
@@ -51,8 +67,8 @@ func (f Factory) NewStaplesBackends() ([]recipes.StaplesBackend, error) {
 		return nil, fmt.Errorf("create ALDI staples provider: %w", err)
 	}
 
-	// Kroger uses its public API, without the Bright Data proxy.
-	httpClient := &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
+	staplesTransport := userAgentTransport{base: directTransport}
+	httpClient := &http.Client{Transport: otelhttp.NewTransport(staplesTransport)}
 	krogerBackend, err := kroger.NewStaplesProvider(cfg, httpClient)
 	if err != nil {
 		return nil, fmt.Errorf("create kroger staples provider: %w", err)
@@ -61,7 +77,6 @@ func (f Factory) NewStaplesBackends() ([]recipes.StaplesBackend, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create farmers market staples provider: %w", err)
 	}
-	// mnfood club is big commerce doesn't need to go over bright data.
 	mnfoodclubClient, err := mnfoodclub.NewClient(cfg.MNFoodClub, httpClient)
 	if err != nil {
 		return nil, fmt.Errorf("create MNFoodClub catalog client: %w", err)
@@ -79,12 +94,12 @@ func (f Factory) NewStaplesBackends() ([]recipes.StaplesBackend, error) {
 		walmart.NewStaplesProvider(),
 		wholefoods.NewStaplesProvider(wholefoods.NewClient(brightdataClient)),
 	}
-	// TODO: Replace this temporary production gate with provider configuration.
-	if cfg.ResolvedPublicOrigin() != "https://careme.cooking" {
+	if f.previewProvidersEnabled() {
 		backends = append([]recipes.StaplesBackend{
 			boxofgood.NewStaplesProvider(boxofgood.NewClient(brightdataClient)),
 			imperfectfoods.NewStaplesProvider(),
-			localyokels.NewStaplesProvider(localyokels.NewClient(brightdataClient)),
+			// LFM adds tracing and retries around the supplied transport.
+			lfm.NewStaplesProvider(&http.Client{Transport: staplesTransport}),
 			fullcircle.NewStaplesProvider(fullcircle.NewClient(brightdataClient)),
 		}, backends...)
 	}

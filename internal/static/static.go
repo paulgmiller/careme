@@ -67,12 +67,15 @@ var backgroundSpring []byte
 //go:embed summer.webp
 var backgroundSummer []byte
 
+//go:embed christmas.webp
+var christmasDinner []byte
+
 var AssetPath = calculateAssetPath()
 
 func calculateAssetPath() string {
 	hasher := fnv.New64()
 
-	for _, asset := range [][]byte{tailwindCSS, userClerkBillingJS, shareJS, recipeJS, farmersMarketJS, instacartLogo} {
+	for _, asset := range [][]byte{tailwindCSS, userClerkBillingJS, shareJS, recipeJS, farmersMarketJS, instacartLogo, christmasDinner} {
 		_, _ = hasher.Write(asset)
 	}
 	return fmt.Sprintf("/static/%x/", hasher.Sum(nil))
@@ -96,6 +99,7 @@ const jsContentType = "application/javascript; charset=utf-8"
 
 // Register serves static assets and wires template asset paths.
 func Register(mux routing.Registrar) {
+	mux.HandleFunc(AssetPath+"christmas.webp", static("image/webp", christmasDinner))
 	mux.HandleFunc(AssetPath+"tailwind.css", static("text/css; charset=utf-8", tailwindCSS))
 	mux.HandleFunc(AssetPath+"instacart-logo.svg", static("image/svg+xml", instacartLogo))
 

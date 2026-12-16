@@ -105,9 +105,9 @@ hx-sync="this:drop"
 <article id="{{.DOMID}}" class="shopping-recipe-card rounded-2xl border border-gray-200 bg-gray-50/90 p-4 shadow-sm">
   <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
     <div class="min-w-0">
-      <a href="/recipe/{{.Hash}}" class="block truncate text-lg font-semibold text-brand-700 hover:text-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
+      {{if not .Pending}}<a href="/recipe/{{.Hash}}" class="block truncate text-lg font-semibold text-brand-700 hover:text-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
         {{.Title}}
-      </a>
+      </a>{{else}}{{.Title}}{{end}}
     </div>
     {{template "shopping_recipe_actions" .}}
   </div>
@@ -118,7 +118,7 @@ hx-sync="this:drop"
     <header class="space-y-4 sm:contents">
       <div class="flex items-start gap-4 sm:contents">
         <div class="min-w-0 flex-1 sm:col-start-1 sm:row-start-1">
-          {{if not .Ready}}
+          {{if .Pending}}
           <h2 class="text-2xl font-semibold text-brand-700">{{.Title}}</h2>
           {{else}}
           <a href="/recipe/{{.Hash}}" class="text-2xl font-semibold text-brand-700 hover:text-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
@@ -127,15 +127,17 @@ hx-sync="this:drop"
           {{end}}
           <p class="mt-1 text-sm text-ink-500">{{.Description}}</p>
         </div>
-        {{if .Ready}}
+        {{if not .Pending}}
         <a href="/recipe/{{.Hash}}" class="hidden has-[img]:block w-1/4 shrink-0 overflow-hidden rounded-xl border border-brand-100 bg-brand-50 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2 sm:col-start-2 sm:row-span-3 sm:row-start-1 sm:w-full">
           {{template "recipe_image" .Image}}
         </a>
         {{end}}
       </div>
+      {{$hasDetails := or .Ingredients .Instructions}}
+      {{if or (not .Pending) $hasDetails .ServerSignedIn}}
       <div class="flex flex-wrap items-center gap-3 sm:col-start-1 sm:row-start-2">
         {{template "shopping_recipe_actions" .}}
-        {{if or .Ingredients .Instructions}}
+        {{if $hasDetails}}
         <button type="button"
                 onclick="var d=this.closest('article').querySelector('details'); if (d) d.open=!d.open;"
                 class="inline-flex items-center justify-center rounded-lg border-2 border-brand-400 bg-brand-50 px-4 py-2 text-sm font-medium text-brand-700 transition hover:bg-brand-100 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
@@ -143,20 +145,23 @@ hx-sync="this:drop"
         </button>
         {{end}}
       </div>
+      {{end}}
     </header>
 
-    {{if or .Ingredients .Instructions}}
-    <div class="space-y-3 text-sm text-ink-600 sm:col-start-1 sm:row-start-3">
-      {{template "recipe_properties" .PropertyDisplay}}
+    {{if .Badges}}
+    <div class="space-y-3 text-sm text-ink-600 sm:col-start-1">
+      {{template "recipe_properties" .Badges}}
+      {{if $hasDetails}}
       {{if .Health}}
       <p><span class="font-semibold text-brand-700">Health:</span> {{.Health}}</p>
       {{end}}
       <p><span class="font-semibold text-brand-700">Drink pairing:</span> {{.DrinkPairing}}</p>
+      {{end}}
     </div>
     {{end}}
   </div>
 
-  {{if or .Ingredients .Instructions}}
+  {{if $hasDetails}}
   <!-- Preserve expansion for unchanged recipes; content edits change DOMID. -->
   <details id="{{.DOMID}}-details" hx-preserve class="space-y-4">
     <summary class="hidden">Details</summary>
@@ -210,13 +215,13 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_recipe_actions"}}
-{{if .Ready}}
-<div class="shopping-recipe-actions flex flex-wrap items-center gap-3">
+{{if or (not .Pending) .ServerSignedIn}}
+<div class="shopping-recipe-actions flex flex-wrap items-center gap-3"
+     hx-vals='{"h":"{{.ShoppingListHash}}"}'>
   {{if .Dismissed}}
   {{if .ServerSignedIn}}
   <button type="button"
-          hx-post="/recipe/{{.Hash}}/save"
-          hx-vals='{"h":"{{.ShoppingListHash}}"}'
+          hx-post="/recipe/{{.Hash}}/save{{if .Pending}}?pending{{end}}"
           hx-target="closest .shopping-recipe-card"
           hx-swap="outerHTML"
           hx-disabled-elt="this"
@@ -225,10 +230,10 @@ hx-sync="this:drop"
   </button>
   {{end}}
   {{else}}
+  {{if not .Pending}}
   {{if not .Saved}}
   <button type="button"
           hx-post="/recipe/{{.Hash}}/save"
-          hx-vals='{"h":"{{.ShoppingListHash}}"}'
           hx-target="closest .shopping-recipe-card"
           hx-swap="outerHTML"
           hx-disabled-elt="this"
@@ -241,10 +246,10 @@ hx-sync="this:drop"
     ✓ Added
   </span>
   {{end}}
+  {{end}}
   {{if .ServerSignedIn}}
   <button type="button"
-          hx-post="/recipe/{{.Hash}}/dismiss"
-          hx-vals='{"h":"{{.ShoppingListHash}}"}'
+          hx-post="/recipe/{{.Hash}}/dismiss{{if .Pending}}?pending{{end}}"
           hx-target="closest .shopping-recipe-card"
           hx-swap="outerHTML"
           hx-disabled-elt="this"
@@ -291,7 +296,8 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_ready"}}
-        <div id="shopping-content" class="p-8">
+        <div id="shopping-content" class="p-8"
+             hx-get="" hx-trigger="careme:plan-restored from:body" hx-swap="outerHTML">
           {{if .HelpMessage}}
           <input id="shopping-list-help-dismiss" type="checkbox" class="peer/help sr-only" />
           <aside id="shopping-list-help"
@@ -337,7 +343,7 @@ hx-sync="this:drop"
             <div class="sticky top-3 z-20 -mx-2 px-2 pb-4">
               <div class="friendly-card-soft flex flex-col gap-2 border border-brand-100 bg-brand-50/80 p-4 shadow-sm backdrop-blur-[2px] sm:flex-row sm:items-center sm:gap-3">
                 <label for="instructions" class="text-sm font-medium text-ink-700 sm:w-32">Note to chef</label>
-                <input id="instructions"
+                <input id="instructions" hx-preserve
                        type="text"
                        name="instructions"
                        value="{{.PendingInstructions}}"

@@ -102,8 +102,10 @@ Wine cache keys keep their existing calendar-date and style hashing formula.
 | `location/` | JSON `locations.Location` keyed by store ID for providers without a location-cache version | `internal/locations/storage.go` location lookups and searches | `internal/locations/storage.go` lookup by ID |
 | `location/kroger-v2/` | JSON `locations.Location` keyed by Kroger store ID, preserving the API chain name | Kroger location lookups and searches via `internal/locations/storage.go` | Kroger lookup by ID via `internal/locations/storage.go` |
 | `shoppinglist/` | JSON `ai.ShoppingList` keyed by shopping hash; created atomically with `IfNoneMatch`, retaining the first completed result. Regeneration and finalization use hashes derived from their new parameters. | `internal/recipes/io.go` (`SaveShoppingList`) | `internal/recipes/io.go` (`FromCache`) |
+| `menuplan/` | Full `ai.MenuPlan` keyed by generation hash, including ordered meal ideas and planner response reference. The first writer wins before recipe progress is published. | `internal/recipes/io.go` (`saveMenuPlan`) | Recipe generation workers sharing the same generation hash |
 | `kroger_cart_tokens/` | AES-GCM encrypted Kroger OAuth tokens keyed by Careme user ID | Kroger order handler OAuth callback and refresh | Kroger order handler |
 | `mock_order_transfers/` | Shared cart-transfer results for all location IDs when mocks are enabled, keyed by authenticated user and idempotency key | Mock order POST | Mock order view builder and local cart-review route |
+| `lfm_mock_order_transfers/` | Preview LFM mock carts, keyed by authenticated user and idempotency key | LFM mock transfer POST | LFM preview order view and local mock cart review |
 | `mnfoodclub_order_transfers/` | Shared transfer results keyed by Careme user and form idempotency key; transfer_id is the partner ID | MN Food Club order POST and server-side status refresh | Provider form route and order view builder |
 | `instacart_order_transfers/` | Shared JSON `Transfer` keyed by Careme user ID and finalized-list idempotency key | Instacart order handler | Instacart order handler and cache-bound order view |
 | `kroger_order_transfers/` | Shared `orders/types.Transfer` results keyed by authenticated user and transfer ID | Kroger transfer POST and OAuth callback | Provider browser POST and OAuth callback |
@@ -184,7 +186,7 @@ Recipe hashes are used by or stored in:
 - `recipes/<hash>` in the dedicated `recipe-images` backend.
 - `wine_recommendations/<hash>`, `recipe_thread/<hash>`, `recipe_feedback/<hash>`, and `recipe_critiques/<hash>`.
 - recipe-regeneration job identity.
-- `recipe_selection/<user_id>/<origin_hash>` values in `saved_hashes` and `dismissed_hashes`.
+- `recipe_selection/<user_id>/<origin_hash>` values in `saved_hashes` and `dismissed_hashes`. A meal hidden before review keeps its JSON recipe plan hash in `dismissed_hashes` even after review.
 - `users/<user_id>` entries in `last_recipes[].hash` and `dismissed_recipes[].hash`.
 
 Compatibility implications:
@@ -356,19 +358,14 @@ pending transfers without changing the idempotent POST result. Older applied
 rows with no `post_response` use their original `response`. These records
 survive restarts independently of Careme's `mnfoodclub_order_transfers/` cache.
 
-- Local Yokels uses the exact store ID `localfoodmarektplace_localyokels` and the daily 9 AM
-  store-day boundary. Renaming the location from `localyokels_market` changes
-  location, ingredient, and recipe cache identities; previous snapshots are not
-  reused for the new ID. Its signature is
-  `https://localyokels.localfoodmarketplace.com/all-products/v3`, covering the host,
-  full-catalog policy, and parser version. This bypasses earlier category-filtered
-  snapshots. The complete available catalog is graded and cached using the
-  existing `ingredients/` prefix; no cache container is added. Product IDs retain
-  the storefront's `uniqueId` (product ID plus producer GUID), and selected
-  variant IDs retain the purchase unit's numeric `puId`.
-  Wine lookups select Beer, Wine, and Cider category 1220 from the full catalog and use the existing
-  location/date/style wine cache keys under `ingredients/`; staples remain
-  unfiltered.
+### Local Food Marketplace catalogs
+
+Public LFM catalogs use the store ID, the daily 9 AM store-day boundary, and
+`<storefront base URL>/all-products/v3` in the existing ingredient-cache hash.
+Local Yokels keeps its established ID `localfoodmarektplace_localyokels` and
+signature. The other public catalogs have distinct IDs and hosts. Product
+references retain the storefront’s `uniqueId` and the selected unit’s `puId`.
+Staples and wine candidates use the existing ingredient and wine cache paths.
 
 Shopping rows retain ingredient names and selected variant IDs under the existing `shopping_quantities/v7/` prefix. Older snapshots retain their saved names; any former `CatalogName` fields are ignored when decoding. Instacart uses selected Kroger variant IDs as UPCs when creating new links. Existing links remain reusable under `instacart_order_transfers/`; no cache invalidation occurs.
 

@@ -2,8 +2,10 @@ package ai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"math/rand/v2"
 	"slices"
@@ -80,6 +82,13 @@ type RecipePlan struct {
 	Category         MealCategory `json:"category" yaml:"category"`
 	// so generic this is directive, user instructions, servings, time? Split it up?
 	RecipeInstructions []string `json:"recipe_instructions" yaml:"recipe_instructions,omitempty"`
+}
+
+// ComputeHash identifies a planned meal before its recipe is ready.
+func (p RecipePlan) ComputeHash() string {
+	h := fnv.New128a()
+	lo.Must(h.Write(lo.Must(json.Marshal(p))))
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
 }
 
 func (p RecipePlan) Instructions() []string {

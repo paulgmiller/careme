@@ -95,3 +95,37 @@ tests:
         names: [ground pork]
         buy: [3]
         quantities: [40 oz, 40 ounces]
+  - description: Half a cup of yogurt fits in a two-pound tub
+    vars:
+      ingredients:
+        - { id: "0005360010256", name: Desi Natural Dahi Whole Milk Yogurt, quantity: 1/2 cup }
+      catalog:
+        - { id: "0005360010256", description: Desi Natural Dahi Whole Milk Yogurt Tub, size: 2 lb }
+      expected:
+        product_id: "0005360010256"
+        names: [desi natural dahi whole milk yogurt]
+        buy: [1]
+        quantities: [1/2 cup, ½ cup, 0.5 cup, 0.5 cups]
+  - description: Combine wine bottles even when the catalog size is in milliliters
+    vars:
+      ingredients:
+        - { id: "0089955210227", name: Pacific Rim Sweet Riesling, quantity: 1 bottle }
+        - { id: "0089955210227", name: Pacific Rim Sweet Riesling, quantity: 1 bottle }
+      catalog:
+        - { id: "0089955210227", description: Pacific Rim Sweet Riesling, size: 750 ml }
+      expected:
+        product_id: "0089955210227"
+        names: [pacific rim sweet riesling]
+        buy: [2]
+        quantities: [2 bottles]
+  - description: Five cups of flour require two one-pound bags
+    vars:
+      ingredients:
+        - { id: flour, name: All-purpose flour, quantity: 5 cups }
+      catalog:
+        - { id: flour, description: All-purpose flour bag, size: 1 lb }
+      expected:
+        product_id: flour
+        names: [all-purpose flour]
+        buy: [2]
+        quantities: [5 cups]
