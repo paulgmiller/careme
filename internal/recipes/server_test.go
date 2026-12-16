@@ -1288,7 +1288,7 @@ type captureKickgenerationGenerator struct {
 	shoppingList *ai.ShoppingList
 }
 
-func (c *captureKickgenerationGenerator) generateRecipes(ctx context.Context, p *generatorParams, retry bool) (*ai.ShoppingList, error) {
+func (c *captureKickgenerationGenerator) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
 	c.mu.Lock()
 	clone := *p
 	clone.LastRecipes = append([]string(nil), p.LastRecipes...)
@@ -1371,7 +1371,7 @@ func TestKickgeneration_AvoidsRecentlyCookedAndSavedRecipes(t *testing.T) {
 
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Store"}, now)
 	AugmentParamsFromUser(t.Context(), utypes.User{LastRecipes: []utypes.Recipe{cookedRecent, notCookedRecent, tooOldCooked}}, s.FeedbackIO, params)
-	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser.ID, false))
+	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser.ID))
 
 	select {
 	case <-generator.called:
@@ -1396,7 +1396,7 @@ func TestKickgeneration_WritesGeneratorErrorsToStatus(t *testing.T) {
 	)
 
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Store"}, time.Now())
-	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser.ID, false))
+	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser.ID))
 	s.Wait()
 
 	require.EqualError(t, statuses.failure(params.Hash()), "plan exploded")
@@ -1421,7 +1421,7 @@ func TestKickgeneration_RecordsCompletedShoppingListForUser(t *testing.T) {
 	)
 
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Neighborhood Market", Address: "1 Main St"}, time.Now())
-	require.NoError(t, s.kickgeneration(t.Context(), params, "shopping-list-user", false))
+	require.NoError(t, s.kickgeneration(t.Context(), params, "shopping-list-user"))
 	s.Wait()
 
 	user, err := storage.GetByID("shopping-list-user")
@@ -1440,7 +1440,7 @@ func TestKickgeneration_FailsWhenCompletedShoppingListCannotBeRecordedForUser(t 
 	)
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Neighborhood Market"}, time.Now())
 
-	require.NoError(t, s.kickgeneration(t.Context(), params, "missing-user", false))
+	require.NoError(t, s.kickgeneration(t.Context(), params, "missing-user"))
 	s.Wait()
 
 	err := statuses.failure(params.Hash())
@@ -1460,7 +1460,7 @@ func TestKickgeneration_WritesShoppingListSaveErrorsToStatus(t *testing.T) {
 	)
 
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Store"}, time.Now())
-	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser.ID, false))
+	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser.ID))
 	s.Wait()
 
 	require.ErrorContains(t, statuses.failure(params.Hash()), "shopping list save exploded")
@@ -1500,7 +1500,7 @@ type captureQuestionGenerator struct {
 	regenerateCalls int
 }
 
-func (c *captureQuestionGenerator) generateRecipes(ctx context.Context, p *generatorParams, retry bool) (*ai.ShoppingList, error) {
+func (c *captureQuestionGenerator) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
 	return &ai.ShoppingList{}, nil
 }
 
@@ -3269,7 +3269,7 @@ type shoppingRaceGenerator struct {
 	generate func(context.Context, *generatorParams) (*ai.ShoppingList, error)
 }
 
-func (f shoppingRaceGenerator) generateRecipes(ctx context.Context, p *generatorParams, retry bool) (*ai.ShoppingList, error) {
+func (f shoppingRaceGenerator) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
 	return f.generate(ctx, p)
 }
 

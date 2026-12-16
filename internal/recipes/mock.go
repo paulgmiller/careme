@@ -430,7 +430,7 @@ func mockMenu(p *generatorParams) *ai.MenuPlan {
 	return plan
 }
 
-func (m mock) generateRecipes(ctx context.Context, p *generatorParams, retry bool) (*ai.ShoppingList, error) {
+func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
 	originHash := p.Hash()
 	plan, err := m.getOrCreateMenuPlan(ctx, p, func() (*ai.MenuPlan, error) { return mockMenu(p), nil })
 	if err != nil {
@@ -454,7 +454,7 @@ func (m mock) generateRecipes(ctx context.Context, p *generatorParams, retry boo
 
 	for i, recipe := range selectedRecipes {
 		if i < len(plan.Plans) {
-			reused, err := m.recipeForGeneration(ctx, plan.Plans[i].GenerationID, p.Kept, retry)
+			reused, err := m.recipeForGeneration(ctx, plan.Plans[i].GenerationID, p.Kept)
 			if err != nil {
 				return nil, err
 			}

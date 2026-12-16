@@ -48,7 +48,7 @@ func TestRegenerateSharesPendingMealAcrossMenus(t *testing.T) {
 		s := newTestServer(t, withTestCache(c), withTestGenerator(g))
 		client.menuPlan = &ai.MenuPlan{ResponseID: "first", Plans: []ai.RecipePlan{{DishFormat: "soup"}, {DishFormat: "salad"}}}
 		require.NoError(t, s.SaveParams(ctx, p))
-		require.NoError(t, s.kickgeneration(ctx, p, guestUser.ID, false))
+		require.NoError(t, s.kickgeneration(ctx, p, guestUser.ID))
 		synctest.Wait()
 		_, first, err := s.mealsInProgress(ctx, p.Hash())
 		require.NoError(t, err)
@@ -159,78 +159,14 @@ func TestRegenerateCompletedListWithoutProgress(t *testing.T) {
 	require.Equal(t, soup.ComputeHash(), meals[1].RecipeHash)
 }
 
-func TestRetryPublishedMenu(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		inherited bool
-	}{{"failed original", false}, {"failed inherited", true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			c := cache.NewInMemoryCache()
-			// Keep progress separate so retries must use the injected status store.
-			progress := status.NewStore(cache.NewInMemoryCache())
-			p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
-			menu := &ai.MenuPlan{ResponseID: "menu", Plans: []ai.RecipePlan{{DishFormat: "salad"}}}
-			if tc.inherited {
-				p.PreviousMenuPlanResponseID = "first"
-				p.Kept = []ai.RecipePlan{{DishFormat: "soup", GenerationID: "original-soup"}}
-				require.NoError(t, progress.RecipeFailed(ctx, p.Kept[0].GenerationID, errors.New("soup failed")))
-			} else {
-				menu.Plans = append(menu.Plans, ai.RecipePlan{DishFormat: "soup"})
-			}
-			var soups, salads atomic.Int32
-			client := progressAIClient{captureRegenerateAIClient: &captureRegenerateAIClient{menuPlan: menu}, generate: func(_ context.Context, instructions []string) (*ai.Recipe, error) {
-				if strings.Contains(strings.Join(instructions, " "), "soup") {
-					if soups.Add(1) == 1 && !tc.inherited {
-						return nil, errors.New("soup failed")
-					}
-					return &ai.Recipe{Title: "soup"}, nil
-				}
-				salads.Add(1)
-				return &ai.Recipe{Title: "salad"}, nil
-			}}
-			g := newTestGenerator(t, client, nil, fixedStaplesService{}, progress, IO(c))
-			s := newTestServer(t, withTestCache(c), withTestStatusStore(progress), withTestGenerator(g))
-			require.NoError(t, s.SaveParams(ctx, p))
-			require.NoError(t, s.kickgeneration(ctx, p, guestUser.ID, false))
-			s.Wait()
-			got, err := progress.Load(ctx, p.Hash())
-			require.NoError(t, err)
-			require.Contains(t, got.Failed, "soup failed")
-			if tc.inherited {
-				require.Zero(t, soups.Load())
-			} else {
-				require.EqualValues(t, 1, soups.Load())
-			}
-			require.EqualValues(t, 1, salads.Load())
-			client.menuPlan = nil // A second planning request cannot succeed.
-			beforePlan, err := s.menuPlanFromCache(ctx, p.Hash())
-			require.NoError(t, err)
-			beforeParams, err := s.ParamsFromCache(ctx, p.Hash())
-			require.NoError(t, err)
-			req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/retry", nil)
-			req.SetPathValue("hash", p.Hash())
-			rr := httptest.NewRecorder()
-			s.handleRetryGeneration(rr, req)
-			s.Wait()
-			require.Equal(t, http.StatusSeeOther, rr.Code)
-			list, err := s.FromCache(ctx, p.Hash())
-			require.NoError(t, err)
-			require.Len(t, list.Recipes, 2)
-			require.Equal(t, beforePlan.Plans[1].GenerationID, list.Recipes[1].PlanHash)
-			require.Equal(t, "soup", list.Recipes[1].Title)
-			if tc.inherited {
-				require.EqualValues(t, 1, soups.Load())
-			} else {
-				require.EqualValues(t, 2, soups.Load())
-			}
-			require.EqualValues(t, 1, salads.Load())
-			require.Equal(t, beforePlan, list.Plan)
-			afterParams, err := s.ParamsFromCache(ctx, p.Hash())
-			require.NoError(t, err)
-			require.Equal(t, beforeParams, afterParams)
-		})
-	}
+func TestKeptMealFailureStopsRegeneration(t *testing.T) {
+	ctx := t.Context()
+	progress := status.NewStore(cache.NewInMemoryCache())
+	require.NoError(t, progress.RecipeFailed(ctx, "soup", errors.New("review failed")))
+	lookup := generationStore{progress: progress, store: IO(cache.NewInMemoryCache())}
+	recipe, err := lookup.recipeForGeneration(ctx, "soup", []ai.RecipePlan{{GenerationID: "soup"}})
+	require.ErrorContains(t, err, "meal soup failed: review failed")
+	require.Nil(t, recipe)
 }
 
 func TestRegenerateWithoutDismissalsKeepsAllGenerationIDs(t *testing.T) {

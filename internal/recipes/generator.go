@@ -53,7 +53,7 @@ type recipeCritiquer interface {
 }
 
 type generationProgress interface {
-	ReuseRecipe(ctx context.Context, id string, inherited, retry bool) (string, error)
+	ReuseRecipe(ctx context.Context, id string) (string, error)
 	RecipeFailed(ctx context.Context, id string, err error) error
 	Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error
 	RecipeReady(ctx context.Context, id, recipeHash string) error
@@ -65,7 +65,7 @@ type generationProgress interface {
 // is controlled by their job context rather than the interactive status timeout.
 type NoProgress struct{}
 
-func (NoProgress) ReuseRecipe(context.Context, string, bool, bool) (string, error) {
+func (NoProgress) ReuseRecipe(context.Context, string) (string, error) {
 	return "", fmt.Errorf("recipe reuse requires interactive progress")
 }
 
@@ -123,10 +123,6 @@ func NewGenerator(aiClient aiClient, critiquer recipeCritiquer, staples staplesS
 }
 
 func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
-	return g.generateRecipes(ctx, p, false)
-}
-
-func (g *generatorService) generateRecipes(ctx context.Context, p *generatorParams, retry bool) (*ai.ShoppingList, error) {
 	hash := p.Hash()
 	start := time.Now()
 
@@ -163,7 +159,7 @@ func (g *generatorService) generateRecipes(ctx context.Context, p *generatorPara
 
 	ingMap := inputIngredientMap(ingredients)
 	results, err := parallelism.MapWithErrors(menuPlan.Plans, func(plan ai.RecipePlan) (_ *ai.Recipe, workerErr error) {
-		if recipe, err := g.recipeForGeneration(ctx, plan.GenerationID, p.Kept, retry); err != nil || recipe != nil {
+		if recipe, err := g.recipeForGeneration(ctx, plan.GenerationID, p.Kept); err != nil || recipe != nil {
 			return recipe, err
 		}
 		defer func() {
@@ -238,13 +234,13 @@ func (g generationStore) getOrCreateMenuPlan(ctx context.Context, p *generatorPa
 	return g.store.saveMenuPlan(ctx, hash, plan)
 }
 
-func (g generationStore) recipeForGeneration(ctx context.Context, id string, kept []ai.RecipePlan, retry bool) (*ai.Recipe, error) {
+func (g generationStore) recipeForGeneration(ctx context.Context, id string, kept []ai.RecipePlan) (*ai.Recipe, error) {
 	inherited := slices.ContainsFunc(kept, func(meal ai.RecipePlan) bool { return meal.GenerationID == id })
-	if !inherited && !retry {
+	if !inherited {
 		return nil, nil
 	}
-	hash, err := g.progress.ReuseRecipe(ctx, id, inherited, retry)
-	if err != nil || hash == "" {
+	hash, err := g.progress.ReuseRecipe(ctx, id)
+	if err != nil {
 		return nil, err
 	}
 	recipe, err := g.store.SingleFromCache(ctx, hash)

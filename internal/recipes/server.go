@@ -22,7 +22,7 @@ type locServer interface {
 }
 
 type generator interface {
-	generateRecipes(ctx context.Context, p *generatorParams, retry bool) (*ai.ShoppingList, error)
+	GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error)
 	RegenerateRecipe(ctx context.Context, p *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error)
 	AskQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error)
 }

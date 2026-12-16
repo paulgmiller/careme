@@ -178,8 +178,7 @@ func (ss *Store) InitRecipe(ctx context.Context, id string, initial RecipeProgre
 }
 
 // ReuseRecipe returns a reviewed hash or waits for the original worker.
-// An empty hash authorizes the caller to generate this meal.
-func (ss *Store) ReuseRecipe(ctx context.Context, id string, inherited, retry bool) (string, error) {
+func (ss *Store) ReuseRecipe(ctx context.Context, id string) (string, error) {
 	for {
 		progress, err := ss.recipe(ctx, id)
 		if err != nil {
@@ -188,17 +187,11 @@ func (ss *Store) ReuseRecipe(ctx context.Context, id string, inherited, retry bo
 		if progress.Reviewed {
 			return progress.RecipeHash, nil
 		}
-		if progress.Error != "" || ss.now().Sub(progress.StartedAt) >= recipeGenerationTimeout {
-			if !retry {
-				if progress.Error == "" {
-					return "", fmt.Errorf("meal %s timed out", id)
-				}
-				return "", fmt.Errorf("meal %s failed: %s", id, progress.Error)
-			}
-			return "", ss.saveRecipe(ctx, id, RecipeProgress{StartedAt: ss.now().UTC()}, cache.Unconditional())
+		if progress.Error != "" {
+			return "", fmt.Errorf("meal %s failed: %s", id, progress.Error)
 		}
-		if !inherited {
-			return "", nil
+		if ss.now().Sub(progress.StartedAt) >= recipeGenerationTimeout {
+			return "", fmt.Errorf("meal %s timed out", id)
 		}
 		select {
 		case <-ctx.Done():

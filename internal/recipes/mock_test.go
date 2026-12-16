@@ -19,7 +19,7 @@ func TestMockGenerateRecipes_Returns3Recipes(t *testing.T) {
 	loc := &locations.Location{ID: "70000002", Name: "Test Location", Address: "123 Test St", State: "TS"}
 	params := DefaultParams(loc, time.Now())
 
-	result, err := m.generateRecipes(t.Context(), params, false)
+	result, err := m.GenerateRecipes(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -62,7 +62,7 @@ func TestMockGenerateRecipes_ReturnsRandomRecipes(t *testing.T) {
 	results := make([]string, 10)
 	for i := range 10 {
 		params := DefaultParams(loc, date.AddDate(0, 0, i*7))
-		result, err := m.generateRecipes(t.Context(), params, false)
+		result, err := m.GenerateRecipes(t.Context(), params)
 		if err != nil {
 			t.Fatalf("expected no error on iteration %d, got %v", i, err)
 		}
@@ -110,7 +110,7 @@ func TestMockGenerateRecipes_SavesReturnedRecipes(t *testing.T) {
 	m := NewMockGenerator(rio, critique.NewMock(cacheStore), noopstatuswriter{}, noopRecipeImages{})
 	params := DefaultParams(&locations.Location{ID: "70000002", Name: "Test Location", State: "TS"}, time.Now())
 
-	result, err := m.generateRecipes(t.Context(), params, false)
+	result, err := m.GenerateRecipes(t.Context(), params)
 	if err != nil {
 		t.Fatalf("GenerateRecipes returned error: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestMockGenerateRecipes_SavesRubberstampCritiques(t *testing.T) {
 	m := NewMockGenerator(rio, critique.NewMock(cacheStore), noopstatuswriter{}, noopRecipeImages{})
 	params := DefaultParams(&locations.Location{ID: "70000002", Name: "Test Location", State: "TS"}, time.Now())
 
-	result, err := m.generateRecipes(t.Context(), params, false)
+	result, err := m.GenerateRecipes(t.Context(), params)
 	if err != nil {
 		t.Fatalf("GenerateRecipes returned error: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestMockUsesStoredMenu(t *testing.T) {
 	_, err := rio.saveMenuPlan(ctx, p.Hash(), menu)
 	require.NoError(t, err)
 	m := NewMockGenerator(rio, critique.NewMock(c), noopstatuswriter{}, noopRecipeImages{})
-	list, err := m.generateRecipes(ctx, p, false)
+	list, err := m.GenerateRecipes(ctx, p)
 	require.NoError(t, err)
 	require.Equal(t, menu, list.Plan)
 	require.Len(t, list.Recipes, 1)

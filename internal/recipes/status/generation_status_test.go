@@ -260,21 +260,6 @@ func TestRecipeProgressTimeoutRetainsReadyRecipes(t *testing.T) {
 	require.Error(t, store.RecipeReady(t.Context(), "meal", "late"))
 }
 
-func TestOnlyExplicitRetryRestartsTimedOutMeal(t *testing.T) {
-	ctx := t.Context()
-	store := NewStore(cache.NewInMemoryCache())
-	require.NoError(t, store.InitRecipe(ctx, "soup", RecipeProgress{StartedAt: time.Now().Add(-2 * recipeGenerationTimeout), RecipeHash: "draft"}))
-	_, err := store.ReuseRecipe(ctx, "soup", true, false)
-	require.ErrorContains(t, err, "timed out")
-	hash, err := store.ReuseRecipe(ctx, "soup", false, true)
-	require.NoError(t, err)
-	require.Empty(t, hash)
-	require.NoError(t, store.RecipeReady(ctx, "soup", "final"))
-	hash, err = store.ReuseRecipe(ctx, "soup", false, true)
-	require.NoError(t, err)
-	require.Equal(t, "final", hash)
-}
-
 func TestMenusObserveTheSameMealByID(t *testing.T) {
 	ctx := t.Context()
 	c := cache.NewInMemoryCache()
