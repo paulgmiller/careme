@@ -191,7 +191,7 @@ func (s *server) writeDismissedPlanCard(ctx context.Context, w http.ResponseWrit
 	}
 	for _, meal := range plan.Plans {
 		card := pendingRecipeView(meal, listHash)
-		if card.PlanHash == planHash {
+		if card.Hash == planHash {
 			card.Dismissed = true
 			card.ServerSignedIn = true
 			renderHTML(ctx, w, templates.ShoppingList, "shopping_recipe_card", card)
@@ -219,7 +219,6 @@ func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.Respon
 		WineRecommendation: s.wineRecommendationForCard(ctx, recipeHash),
 		HasImage:           s.recipeImageExistsForCard(ctx, recipeHash),
 		ServerSignedIn:     true,
-		Ready:              true,
 	}); err != nil {
 		return fmt.Errorf("render shopping recipe card: %w", err)
 	}

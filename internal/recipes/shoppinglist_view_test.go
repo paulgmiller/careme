@@ -447,7 +447,7 @@ func TestShoppingCardDetailsIndependentOfReadiness(t *testing.T) {
 				if content == "instructions" {
 					recipe.Instructions = []string{"Cook the beans."}
 				}
-				view := shoppingRecipeView{Recipe: recipe, Hash: recipe.ComputeHash(), Ready: ready, ServerSignedIn: true}
+				view := shoppingRecipeView{Recipe: recipe, Hash: recipe.ComputeHash(), Pending: !ready, ServerSignedIn: true}
 				var body bytes.Buffer
 				if err := templates.ShoppingList.ExecuteTemplate(&body, "shopping_recipe_card", view); err != nil {
 					t.Fatal(err)
@@ -666,7 +666,6 @@ func TestShoppingPageAndSelectionRenderSameCard(t *testing.T) {
 		ShoppingListHash: "list-hash",
 		ServerSignedIn:   true,
 		Saved:            true,
-		Ready:            true,
 	}))
 	assert.NoError(t, templates.ShoppingList.ExecuteTemplate(&full, "shoppinglist.html", page))
 	assert.NoError(t, templates.ShoppingList.ExecuteTemplate(&fragment, "shopping_content", page))
@@ -727,7 +726,7 @@ func TestShoppingDetailsPreservationFollowsRecipeContent(t *testing.T) {
 			recipe := original
 			tc.change(&recipe)
 			var body bytes.Buffer
-			assert.NoError(t, writeShoppingRecipeCard(&body, recipe, shoppingRecipeInput{Ready: true}))
+			assert.NoError(t, writeShoppingRecipeCard(&body, recipe, shoppingRecipeInput{}))
 			id := "shopping-recipe-" + strings.TrimRight(recipe.ComputeHash(), "=") + "-details"
 			assert.Contains(t, body.String(), `<details id="`+id+`" hx-preserve`)
 			assert.Equal(t, tc.sameID, id == originalID)

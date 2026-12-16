@@ -24,10 +24,9 @@ import (
 // should not own.
 type shoppingRecipeView struct {
 	ai.Recipe
-	// Hash identifies the card. Generated recipes use their recipe hash for
-	// links and HTMX endpoints; pending meals use their plan hash.
-	Hash     string
-	PlanHash string // used for unfinished meals and dismissals made before review
+	// Keep using the plan hash until a pending dismissal is restored, even after review.
+	Hash    string
+	Pending bool
 	// ShoppingListHash identifies the surrounding /recipes?h=... page and is
 	// used anywhere the card needs to refer back to the full list state.
 	ShoppingListHash   string
@@ -39,7 +38,6 @@ type shoppingRecipeView struct {
 	Dismissed          bool
 	HasImage           bool
 	WineRecommendation *ai.WineSelection
-	Ready              bool // enables saving and links to the recipe
 }
 
 // DOMID is a CSS-safe identifier; recipe URLs and cache keys keep their full hash.
@@ -152,7 +150,6 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 }
 
 func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
-	hash := plan.ComputeHash()
 	return shoppingRecipeView{
 		Recipe: ai.Recipe{
 			Title:       plan.Cuisine + "  " + plan.DishFormat,
@@ -160,8 +157,8 @@ func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
 		},
 		Badges:           categoryBadges(plan.Category),
 		ShoppingListHash: listHash,
-		PlanHash:         hash,
-		Hash:             hash,
+		Pending:          true,
+		Hash:             plan.ComputeHash(),
 	}
 }
 
@@ -180,13 +177,13 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 			Dismissed:          input.selection.isDismissed(hash),
 			HasImage:           input.recipeImages[hash],
 			WineRecommendation: input.wineRecommendations[hash],
-			Ready:              ready,
 		})
 		if err != nil {
 			return fmt.Errorf("render recipe %s: %w", hash, err)
 		}
 		if !ready || input.selection.isDismissed(planHash) {
-			view.PlanHash = planHash
+			view.Pending = true
+			view.Hash = planHash
 			view.Dismissed = input.selection.isDismissed(planHash)
 		}
 		views = append(views, view)
@@ -196,7 +193,7 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 		if slot.RecipeHash == "" {
 			view := pendingRecipeView(slot.Plan, input.hash)
 			view.ServerSignedIn = input.currentUser != nil
-			view.Dismissed = input.selection.isDismissed(view.PlanHash)
+			view.Dismissed = input.selection.isDismissed(view.Hash)
 			views = append(views, view)
 		} else if err := appendRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed, slot.Plan.ComputeHash()); err != nil {
 			return nil, err
@@ -232,7 +229,6 @@ type shoppingRecipeInput struct {
 	Dismissed          bool
 	HasImage           bool
 	WineRecommendation *ai.WineSelection
-	Ready              bool
 }
 
 func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppingRecipeView, error) {
@@ -252,7 +248,6 @@ func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppin
 		Dismissed:          state.Dismissed,
 		HasImage:           state.HasImage,
 		WineRecommendation: state.WineRecommendation,
-		Ready:              state.Ready,
 	}
 	return data, nil
 }
