@@ -2,7 +2,6 @@ package recipes
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	"careme/internal/ai"
-	"careme/internal/cache"
 	"careme/internal/locations"
 	"careme/internal/parallelism"
 	"careme/internal/recipes/critique"
@@ -43,7 +41,6 @@ type recipeSaver interface {
 
 type recipeStore interface {
 	recipeSaver
-	menuPlanFromCache(context.Context, string) (*ai.MenuPlan, error)
 	SingleFromCache(context.Context, string) (*ai.Recipe, error)
 }
 
@@ -140,18 +137,26 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		return nil, fmt.Errorf("failed to get staples: %w", err)
 	}
 
-	menuPlan, err := g.getOrCreateMenuPlan(ctx, p, func() (*ai.MenuPlan, error) {
-		if regenerating {
-			plan, err := g.replacementMenuPlan(ctx, p)
-			if err != nil {
-				return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
-			}
-			return plan, nil
+	var menuPlan *ai.MenuPlan
+	if regenerating {
+		menuPlan, err = g.replacementMenuPlan(ctx, p)
+		if err != nil {
+			return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
 		}
-		return g.initialMenuPlan(ctx, hash, p, ingredients)
-	})
+	} else {
+		menuPlan, err = g.initialMenuPlan(ctx, hash, p, ingredients)
+		if err != nil {
+			return nil, fmt.Errorf("failed to plan recipe variety: %w", err)
+		}
+	}
+
+	if err := g.progress.Plan(ctx, hash, menuPlan.Plans); err != nil {
+		return nil, fmt.Errorf("initialize meal progress: %w", err)
+	}
+	menuPlan.Plans = append(menuPlan.Plans, p.Kept...)
+	menuPlan, err = g.store.saveMenuPlan(ctx, hash, menuPlan)
 	if err != nil {
-		return nil, fmt.Errorf("prepare menu plan: %w", err)
+		return nil, fmt.Errorf("save menu plan: %w", err)
 	}
 	menuResponse := menuPlan.ResponseRef()
 
@@ -212,26 +217,6 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		Recipes: append(lo.FromSlicePtr(results), p.Saved...),
 		Plan:    menuPlan,
 	}, nil
-}
-
-func (g generationStore) getOrCreateMenuPlan(ctx context.Context, p *generatorParams, create func() (*ai.MenuPlan, error)) (*ai.MenuPlan, error) {
-	hash := p.Hash()
-	plan, err := g.store.menuPlanFromCache(ctx, hash)
-	if err == nil {
-		return plan, nil
-	}
-	if !errors.Is(err, cache.ErrNotFound) {
-		return nil, fmt.Errorf("load menu plan %s: %w", hash, err)
-	}
-	plan, err = create()
-	if err != nil {
-		return nil, err
-	}
-	if err := g.progress.Plan(ctx, hash, plan.Plans); err != nil {
-		return nil, fmt.Errorf("initialize meal progress: %w", err)
-	}
-	plan.Plans = append(plan.Plans, p.Kept...)
-	return g.store.saveMenuPlan(ctx, hash, plan)
 }
 
 func (g generationStore) recipeForGeneration(ctx context.Context, id string, kept []ai.RecipePlan) (*ai.Recipe, error) {

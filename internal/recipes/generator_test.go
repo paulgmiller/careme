@@ -98,10 +98,6 @@ func (fixedStaplesService) FetchWines(context.Context, string, []string, time.Ti
 
 type noopRecipeSaver struct{}
 
-func (noopRecipeSaver) menuPlanFromCache(context.Context, string) (*ai.MenuPlan, error) {
-	return nil, cache.ErrNotFound
-}
-
 func (noopRecipeSaver) SingleFromCache(context.Context, string) (*ai.Recipe, error) {
 	panic("unexpected recipe lookup")
 }
@@ -1654,15 +1650,13 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			require.NoError(t, progress.Plan(ctx, p.Hash(), winner.Plans))
 			_, err = rio.saveMenuPlan(ctx, p.Hash(), winner)
 			require.NoError(t, err)
-			client.plannedRecipes = []ai.Recipe{
+			client.generateResponses = []*ai.ShoppingList{{Recipes: []ai.Recipe{
 				{Title: "Soup", Ingredients: []ai.Ingredient{{ProductID: "ungraded"}}},
 				{Title: "Pasta"},
-			}
-			calls := len(client.menuPlanCounts)
+			}}}
 			g.store = rio
 			list, err = g.GenerateRecipes(ctx, p)
 			require.NoError(t, err)
-			assert.Len(t, client.menuPlanCounts, calls, "a cached menu skips the planner")
 			assert.Equal(t, winner, list.Plan)
 			require.Len(t, list.Recipes, 2)
 			for i, plan := range winner.Plans {

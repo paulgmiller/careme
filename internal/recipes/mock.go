@@ -400,7 +400,8 @@ var mockRecipes = []ai.Recipe{
 	},
 }
 
-func mockMenu(p *generatorParams) *ai.MenuPlan {
+func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+	originHash := p.Hash()
 	// Keep the planning stage observable in local mock mode.
 	time.Sleep(100 * time.Millisecond)
 
@@ -427,14 +428,13 @@ func mockMenu(p *generatorParams) *ai.MenuPlan {
 		}
 		plan.Plans = append(plan.Plans, ai.RecipePlan{GenerationID: uuid.NewString(), Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
 	}
-	return plan
-}
-
-func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
-	originHash := p.Hash()
-	plan, err := m.getOrCreateMenuPlan(ctx, p, func() (*ai.MenuPlan, error) { return mockMenu(p), nil })
+	if err := m.progress.Plan(ctx, originHash, plan.Plans); err != nil {
+		return nil, err
+	}
+	plan.Plans = append(plan.Plans, p.Kept...)
+	plan, err := m.store.saveMenuPlan(ctx, originHash, plan)
 	if err != nil {
-		return nil, fmt.Errorf("prepare mock menu: %w", err)
+		return nil, fmt.Errorf("save mock menu plan: %w", err)
 	}
 	selectedRecipes := make([]ai.Recipe, 0, len(plan.Plans)+len(p.Saved))
 	for _, meal := range plan.Plans {
