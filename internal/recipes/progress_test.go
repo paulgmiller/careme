@@ -73,12 +73,12 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	require.NoError(t, s.saveRecipe(t.Context(), draft))
 	require.NoError(t, statuses.RecipeReady(t.Context(), hash, 1, ready.ComputeHash()))
 	body = poll(true)
-	require.Contains(t, body, "Italian  stew")
+	require.Contains(t, body, "Italian stew")
 	require.Contains(t, body, "using beans and kale")
 	require.Contains(t, body, ready.Title)
 	require.Contains(t, body, "📍")
 	assert.Less(t, strings.Index(body, "35 min"), strings.Index(body, "📍"))
-	assert.Less(t, strings.Index(body, "Italian  stew"), strings.Index(body, ready.Title))
+	assert.Less(t, strings.Index(body, "Italian stew"), strings.Index(body, ready.Title))
 	assert.Contains(t, body, `id="shopping-recipe-`+plans[0].ComputeHash()+`"`)
 	assert.Contains(t, body, `id="shopping-recipe-`+strings.TrimRight(ready.ComputeHash(), "=")+`"`)
 	assert.Contains(t, body, "35 min")
@@ -271,7 +271,7 @@ func TestShoppingProgressOrdersCardsBySlotHash(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code)
 	body := rr.Body.String()
 	assert.Contains(t, body, "using tofu and broccoli")
-	titles := []string{first.Title, "Thai  stir-fry", last.Title, saved.Title}
+	titles := []string{first.Title, "Thai stir-fry", last.Title, saved.Title}
 	for _, title := range titles {
 		require.Contains(t, body, title)
 	}
@@ -374,7 +374,7 @@ func TestHidePlannedMeal(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, post("unknown", "dismiss?pending").Code)
 	require.Equal(t, http.StatusNoContent, post("unknown", "save?pending").Code)
 	rr := post(meal.ComputeHash(), "dismiss?pending")
-	assert.Contains(t, rr.Body.String(), "Thai  soup")
+	assert.Contains(t, rr.Body.String(), "Thai soup")
 	assert.NotContains(t, rr.Body.String(), "salad")
 	assert.NotContains(t, rr.Body.String(), `id="shopping-content"`)
 	assert.NotContains(t, rr.Body.String(), `href="/recipe/`)
@@ -403,7 +403,7 @@ func TestHidePlannedMeal(t *testing.T) {
 		return rr.Body.String()
 	}
 	preview := restore()
-	assert.Contains(t, preview, "Thai  soup")
+	assert.Contains(t, preview, "Thai soup")
 	assert.Contains(t, preview, "/recipe/"+meal.ComputeHash()+"/dismiss?pending")
 	assert.NotContains(t, preview, "/save")
 	require.Equal(t, http.StatusOK, post(meal.ComputeHash(), "dismiss?pending").Code)

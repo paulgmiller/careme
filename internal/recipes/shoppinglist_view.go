@@ -149,12 +149,18 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 	return data, nil
 }
 
+func plannedRecipe(plan ai.RecipePlan) *ai.Recipe {
+	return &ai.Recipe{
+		Title:       strings.TrimSpace(plan.Cuisine + " " + plan.DishFormat),
+		Description: plan.AnchorIngredient + " and " + plan.SideVegetable,
+	}
+}
+
 func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
+	recipe := plannedRecipe(plan)
+	recipe.Description = "using " + recipe.Description
 	return shoppingRecipeView{
-		Recipe: ai.Recipe{
-			Title:       plan.Cuisine + "  " + plan.DishFormat,
-			Description: "using " + plan.AnchorIngredient + " and " + plan.SideVegetable,
-		},
+		Recipe:           *recipe,
 		Badges:           categoryBadges(plan.Category),
 		ShoppingListHash: listHash,
 		Pending:          true,
