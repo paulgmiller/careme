@@ -184,13 +184,13 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 	redirectToHash(w, r, newHash)
 }
 
-func (s *server) mealsInProgress(ctx context.Context, hash string) (*ai.MenuPlan, []status.Slot, error) {
+func (s *server) mealsInProgress(ctx context.Context, hash string) (*ai.MenuPlan, []status.RecipeProgress, error) {
 	plan, err := s.menuPlanFromCache(ctx, hash)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load menu plan: %w", err)
 	}
-	slots, err := status.NewStore(s.Cache).Slots(ctx, plan.Plans)
-	return plan, slots, err
+	meals, err := status.NewStore(s.Cache).Meals(ctx, plan.Plans)
+	return plan, meals, err
 }
 
 // listForRegeneration uses the persisted plan while its recipes are still being written.
@@ -205,14 +205,14 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	if !errors.Is(err, cache.ErrNotFound) {
 		return nil, err
 	}
-	plan, slots, err := s.mealsInProgress(ctx, hash)
+	plan, meals, err := s.mealsInProgress(ctx, hash)
 	if err != nil {
 		return nil, err
 	}
 	list = &ai.ShoppingList{Plan: plan}
-	for _, slot := range slots {
-		if slot.Reviewed {
-			recipe, err := s.SingleFromCache(ctx, slot.RecipeHash)
+	for _, meal := range meals {
+		if meal.Reviewed {
+			recipe, err := s.SingleFromCache(ctx, meal.RecipeHash)
 			if err != nil {
 				return nil, err
 			}
@@ -325,24 +325,24 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 		return
 	}
 	// A missing menu means planning is still in progress. Published meals must all have progress.
-	plan, slots, err := s.mealsInProgress(ctx, hash)
+	plan, meals, err := s.mealsInProgress(ctx, hash)
 	if err != nil && (plan != nil || !errors.Is(err, cache.ErrNotFound)) {
 		httpx.InternalError(ctx, w, err, "failed to load recipe progress")
 		return
 	}
 	list := ai.ShoppingList{Recipes: p.Saved}
-	finished := make(map[string]ai.Recipe, len(slots))
+	finished := make(map[string]ai.Recipe, len(meals))
 	// TODO parallize
-	for _, slot := range slots {
-		if slot.RecipeHash == "" {
+	for _, meal := range meals {
+		if meal.RecipeHash == "" {
 			continue
 		}
-		recipe, err := s.SingleFromCache(ctx, slot.RecipeHash)
+		recipe, err := s.SingleFromCache(ctx, meal.RecipeHash)
 		if err != nil {
 			httpx.InternalError(ctx, w, err, "failed to load ready recipe")
 			return
 		}
-		finished[slot.RecipeHash] = *recipe
+		finished[meal.RecipeHash] = *recipe
 	}
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil && !errors.Is(err, auth.ErrNoSession) {
@@ -352,7 +352,7 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 
 	s.renderShoppingList(w, r, p, &list, currentUser, shoppingProgress{
 		StatusMessage: progress.Message,
-		Slots:         slots,
+		Meals:         meals,
 		Finished:      finished,
 		Generating:    true,
 		Fragment:      isShoppingPoll(r),

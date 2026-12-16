@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestInitialCritiqueFailureLeavesSlotDraft(t *testing.T) {
+func TestInitialCritiqueFailureLeavesMealUnreviewed(t *testing.T) {
 	t.Parallel()
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
 	c := cache.NewInMemoryCache()
@@ -30,7 +30,7 @@ func TestInitialCritiqueFailureLeavesSlotDraft(t *testing.T) {
 	assert.Nil(t, result)
 	menu, err := IO(c).menuPlanFromCache(t.Context(), p.Hash())
 	require.NoError(t, err)
-	state, err := progress.Slots(t.Context(), menu.Plans)
+	state, err := progress.Meals(t.Context(), menu.Plans)
 	require.NoError(t, err)
 	require.Len(t, state, 1)
 	assert.False(t, state[0].Reviewed)
@@ -87,7 +87,7 @@ func (c *deferredSecondCritique) CritiqueRecipeInBackground(_ context.Context, r
 	c.queued = append(c.queued, recipe)
 }
 
-func TestRegeneratedSlotReadyBeforeBackgroundCritiqueCompletes(t *testing.T) {
+func TestRegeneratedMealReadyBeforeBackgroundCritiqueCompletes(t *testing.T) {
 	t.Parallel()
 	for _, replacement := range []bool{false, true} {
 		t.Run(map[bool]string{false: "initial", true: "replacement"}[replacement], func(t *testing.T) {
@@ -106,7 +106,7 @@ func TestRegeneratedSlotReadyBeforeBackgroundCritiqueCompletes(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, result.Recipes, 1)
 			require.Len(t, critiquer.queued, 1)
-			state, err := progress.Slots(t.Context(), result.Plan.Plans)
+			state, err := progress.Meals(t.Context(), result.Plan.Plans)
 			require.NoError(t, err)
 			require.Len(t, state, 1)
 			assert.True(t, state[0].Reviewed)

@@ -35,7 +35,7 @@ func IO(c cache.Cache) recipeio {
 	}
 }
 
-// Workers for the same generation hash must use the same plan and slot order.
+// Workers for the same generation hash must use the same menu order.
 func (rio recipeio) saveMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error) {
 	body, err := json.Marshal(plan)
 	if err != nil {

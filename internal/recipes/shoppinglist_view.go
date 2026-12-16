@@ -54,9 +54,9 @@ func (v shoppingRecipeView) Image() recipeImageView {
 
 type shoppingProgress struct {
 	StatusMessage string
-	Slots         []status.Slot        // meal-plan order, with hashes once drafts are cached
-	Finished      map[string]ai.Recipe // drafts and reviewed recipes referenced by slots
-	// Generating stays true until the final shopping list is cached; the slots
+	Meals         []status.RecipeProgress // meal-plan order, with hashes once drafts are cached
+	Finished      map[string]ai.Recipe    // drafts and reviewed recipes referenced by meals
+	// Generating stays true until the final shopping list is cached; the meals
 	// are also empty before planning finishes.
 	Generating bool
 	// Fragment renders only shopping_content for an HTMX outerHTML swap of
@@ -166,9 +166,8 @@ func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
 	}
 }
 
-// shoppingRecipeViews renders slots first, followed by the list's recipes.
-// During generation the list contains only carried-forward saved recipes;
-// completed lists contain every recipe and have no slots.
+// During generation, show meals in menu order followed by saved recipes.
+// Completed lists supply all their recipes directly.
 func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, error) {
 	viewForRecipe := func(recipe ai.Recipe, ready bool, planHash string) (shoppingRecipeView, error) {
 		hash := recipe.ComputeHash()
@@ -192,16 +191,16 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 	}
 
 	progress, recipes := input.progress, input.list.Recipes
-	views := make([]shoppingRecipeView, 0, len(progress.Slots)+len(recipes))
-	for _, slot := range progress.Slots {
-		if slot.RecipeHash == "" {
-			view := pendingRecipeView(slot.Plan, input.hash)
+	views := make([]shoppingRecipeView, 0, len(progress.Meals)+len(recipes))
+	for _, meal := range progress.Meals {
+		if meal.RecipeHash == "" {
+			view := pendingRecipeView(meal.Plan, input.hash)
 			view.ServerSignedIn = input.currentUser != nil
 			view.Dismissed = input.selection.isDismissed(view.Hash)
 			views = append(views, view)
 			continue
 		}
-		view, err := viewForRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed, slot.Plan.GenerationID)
+		view, err := viewForRecipe(progress.Finished[meal.RecipeHash], meal.Reviewed, meal.Plan.GenerationID)
 		if err != nil {
 			return nil, err
 		}

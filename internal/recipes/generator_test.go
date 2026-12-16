@@ -1101,7 +1101,7 @@ func TestGenerateRecipes_RetriesLowScoringGeneratedRecipesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateRecipes returned error: %v", err)
 	}
-	published, progressErr := progress.Slots(t.Context(), got.Plan.Plans)
+	published, progressErr := progress.Meals(t.Context(), got.Plan.Plans)
 	require.NoError(t, progressErr)
 	require.Len(t, published, 1)
 	assert.Equal(t, retried.ComputeHash(), published[0].RecipeHash)
@@ -1516,7 +1516,7 @@ func TestNewlySaved(t *testing.T) {
 	}
 }
 
-func TestGenerateRecipesPublishesSlotBeforeCritique(t *testing.T) {
+func TestGenerateRecipesPublishesDraftBeforeCritique(t *testing.T) {
 	t.Parallel()
 	for _, replacement := range []bool{false, true} {
 		t.Run(map[bool]string{false: "initial", true: "replacement"}[replacement], func(t *testing.T) {
@@ -1536,7 +1536,7 @@ func TestGenerateRecipesPublishesSlotBeforeCritique(t *testing.T) {
 					if err != nil {
 						return nil, err
 					}
-					published, err := progress.Slots(t.Context(), menu.Plans)
+					published, err := progress.Meals(t.Context(), menu.Plans)
 					assert.NoError(t, err)
 					if assert.Len(t, published, 1) {
 						assert.Equal(t, recipe.ComputeHash(), published[0].RecipeHash)
@@ -1553,7 +1553,7 @@ func TestGenerateRecipesPublishesSlotBeforeCritique(t *testing.T) {
 			g := newTestGenerator(t, client, critiquer, seededStaples(t, params), progress, saver)
 			list, err := g.GenerateRecipes(t.Context(), params)
 			require.NoError(t, err)
-			published, err := progress.Slots(t.Context(), list.Plan.Plans)
+			published, err := progress.Meals(t.Context(), list.Plan.Plans)
 			require.NoError(t, err)
 			require.Len(t, published, 1)
 			assert.Equal(t, revised.ComputeHash(), published[0].RecipeHash)

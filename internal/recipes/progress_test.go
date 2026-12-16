@@ -234,14 +234,14 @@ func TestShoppingRecipeDOMIDsExcludeHashPadding(t *testing.T) {
 	assert.Contains(t, body, `/recipe/`+hash+`/dismiss`)
 }
 
-func TestShoppingProgressOrdersCardsBySlotHash(t *testing.T) {
+func TestShoppingProgressPreservesMenuOrder(t *testing.T) {
 	t.Parallel()
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
 	first := ai.Recipe{Title: "First ready recipe"}
 	last := ai.Recipe{Title: "Last ready recipe"}
 	saved := ai.Recipe{Title: "Previously saved recipe"}
 	p.Saved = []ai.Recipe{saved}
-	// The stub list contains only saved recipes; slots supply generated cards.
+	// The stub list contains only saved recipes; meals supply generated cards.
 	list := ai.ShoppingList{Recipes: []ai.Recipe{saved}}
 	finished := map[string]ai.Recipe{
 		first.ComputeHash(): first,
@@ -251,7 +251,7 @@ func TestShoppingProgressOrdersCardsBySlotHash(t *testing.T) {
 		Finished:   finished,
 		Generating: true,
 		Fragment:   true,
-		Slots: []status.Slot{
+		Meals: []status.RecipeProgress{
 			{RecipeHash: first.ComputeHash()},
 			{Plan: ai.RecipePlan{Cuisine: "Thai", DishFormat: "stir-fry", AnchorIngredient: "tofu", SideVegetable: "broccoli"}},
 			{RecipeHash: last.ComputeHash()},
@@ -280,7 +280,7 @@ func TestShoppingProgressOrdersCardsBySlotHash(t *testing.T) {
 	for i := 1; i < len(titles); i++ {
 		assert.Less(t, strings.Index(body, titles[i-1]), strings.Index(body, titles[i]))
 	}
-	assert.NotContains(t, body, `href="/recipe/`+progress.Slots[1].Plan.GenerationID+`"`)
+	assert.NotContains(t, body, `href="/recipe/`+progress.Meals[1].Plan.GenerationID+`"`)
 	assert.Contains(t, body, "Recipe added")
 }
 
@@ -289,7 +289,7 @@ func TestShoppingProgressCategories(t *testing.T) {
 	p := DefaultParams(&locations.Location{Name: "Test Store"}, time.Now())
 	progress := shoppingProgress{Generating: true, Fragment: true, StatusMessage: "Preparing your recipes"}
 	for _, category := range []ai.MealCategory{ai.MealCategoryHealthy, ai.MealCategoryFancy, ai.MealCategoryLocal, ai.MealCategoryDifferent, ""} {
-		progress.Slots = append(progress.Slots, status.Slot{Plan: ai.RecipePlan{Category: category}})
+		progress.Meals = append(progress.Meals, status.RecipeProgress{Plan: ai.RecipePlan{Category: category}})
 	}
 	rr := httptest.NewRecorder()
 	writeShoppingListPage(t.Context(), rr, shoppingListViewInput{params: p, progress: progress})
@@ -298,7 +298,7 @@ func TestShoppingProgressCategories(t *testing.T) {
 	require.Len(t, cards, 5)
 	for i, emoji := range []string{"🥗", "🎩", "📍", "🧭"} {
 		assert.Contains(t, cards[i], emoji)
-		assert.Contains(t, strings.ToLower(cards[i]), string(progress.Slots[i].Plan.Category))
+		assert.Contains(t, strings.ToLower(cards[i]), string(progress.Meals[i].Plan.Category))
 	}
 	assert.NotContains(t, cards[4], "Meal category")
 	assert.NotContains(t, cards[4], `aria-label="Recipe details"`)

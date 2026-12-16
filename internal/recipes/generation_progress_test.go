@@ -89,10 +89,10 @@ func TestGenerationPublishesRecipesBeforeReviewInPlanOrder(t *testing.T) {
 				t.Fatal("review did not start")
 			}
 			require.Eventually(t, func() bool {
-				got, err := progress.Slots(t.Context(), client.menuPlan.Plans)
+				got, err := progress.Meals(t.Context(), client.menuPlan.Plans)
 				return err == nil && len(got) == 2 && got[0].RecipeHash != "" && got[1].RecipeHash != ""
 			}, 5*time.Second, time.Millisecond)
-			got, err := progress.Slots(t.Context(), client.menuPlan.Plans)
+			got, err := progress.Meals(t.Context(), client.menuPlan.Plans)
 			require.NoError(t, err)
 			require.Len(t, got, 2)
 			slow, err := rio.SingleFromCache(t.Context(), got[0].RecipeHash)
@@ -120,7 +120,7 @@ func TestGenerationPublishesRecipesBeforeReviewInPlanOrder(t *testing.T) {
 				require.NoError(t, <-done)
 				assert.Len(t, progress.ready, 2, "unchanged recipes should each be published once")
 				assert.Equal(t, "Slow", (<-images).Title)
-				final, err := progress.Slots(t.Context(), client.menuPlan.Plans)
+				final, err := progress.Meals(t.Context(), client.menuPlan.Plans)
 				require.NoError(t, err)
 				assert.True(t, final[0].Reviewed)
 				assert.True(t, final[1].Reviewed)
