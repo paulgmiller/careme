@@ -407,5 +407,9 @@ func TestHidePlannedMeal(t *testing.T) {
 	require.Equal(t, http.StatusOK, post(meal.ComputeHash(), "dismiss?pending").Code)
 	soup := ai.Recipe{Title: "Soup", PlanHash: meal.ComputeHash()}
 	require.NoError(t, s.SaveShoppingList(ctx, &ai.ShoppingList{Recipes: []ai.Recipe{soup}, Plan: plan}, hash))
-	assert.Contains(t, restore(), "/recipe/"+soup.ComputeHash()+"/save")
+	require.NoError(t, s.saveWine(ctx, soup.ComputeHash(), &ai.WineSelection{Wines: []ai.Ingredient{{Name: "Riesling"}}}))
+	restored := restore()
+	assert.Contains(t, restored, "/recipe/"+soup.ComputeHash()+"/save")
+	assert.Contains(t, restored, "/recipe/"+soup.ComputeHash()+"/image-panel")
+	assert.NotContains(t, restored, "Riesling")
 }
