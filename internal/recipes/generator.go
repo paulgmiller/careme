@@ -141,6 +141,9 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		plan := &menuPlan.Plans[i]
 		plan.GenerationID = status.ID(hash, fmt.Sprintf("meal/%d", i))
 	}
+	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
+		return nil, fmt.Errorf("initialize meal progress: %w", err)
+	}
 	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, menuPlan)
 	if err != nil {
 		return nil, fmt.Errorf("save menu plan: %w", err)
@@ -148,12 +151,9 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	menuResponse := menuPlan.ResponseRef()
 
 	g.writeStatus(ctx, hash, menuPlan.String())
-	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
-		return nil, fmt.Errorf("publish meal plan: %w", err)
-	}
 
 	ingMap := inputIngredientMap(ingredients)
-	results, err := parallelism.MapWithErrorsI(menuPlan.Plans, func(plan ai.RecipePlan, index int) (_ *ai.Recipe, workerErr error) {
+	results, err := parallelism.MapWithErrors(menuPlan.Plans, func(plan ai.RecipePlan) (_ *ai.Recipe, workerErr error) {
 		defer func() {
 			if workerErr != nil {
 				if err := g.statusWriter.RecipeFailed(context.WithoutCancel(ctx), plan.GenerationID, workerErr); err != nil {
@@ -182,7 +182,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 			return nil, err
 		}
 		if err := g.statusWriter.RecipeDraft(ctx, plan.GenerationID, recipe.ComputeHash()); err != nil {
-			slog.ErrorContext(ctx, "failed to publish recipe before critique", "hash", hash, "index", index, "error", err)
+			slog.ErrorContext(ctx, "failed to publish recipe before critique", "hash", hash, "meal", plan.GenerationID, "error", err)
 		}
 		final, err := g.critiqueAndMaybeRetryRecipe(ctx, hash, recipe, ingMap)
 		if err != nil {

@@ -1630,12 +1630,12 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			list, err := g.GenerateRecipes(ctx, p)
 			require.ErrorContains(t, err, "plan storage unavailable")
 			assert.Nil(t, list)
-			published, err := progress.Load(ctx, p.Hash())
-			require.NoError(t, err)
-			assert.False(t, published.Planned)
+			_, err = rio.menuPlanFromCache(ctx, p.Hash())
+			require.ErrorIs(t, err, cache.ErrNotFound)
 			assert.Empty(t, client.generateInstructions)
 
 			winner := &ai.MenuPlan{ResponseID: "winner", Plans: []ai.RecipePlan{{GenerationID: "pasta", AnchorIngredient: "Pasta"}, {GenerationID: "soup", AnchorIngredient: "Soup"}}}
+			require.NoError(t, progress.Plan(ctx, p.Hash(), winner.Plans))
 			_, err = rio.saveMenuPlan(ctx, p.Hash(), winner)
 			require.NoError(t, err)
 			client.generateResponses = []*ai.ShoppingList{{Recipes: []ai.Recipe{

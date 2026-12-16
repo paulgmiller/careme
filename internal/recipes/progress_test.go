@@ -140,9 +140,9 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.NotContains(t, body, `help=Welcome`)
 	assert.NotContains(t, body, `id="shopping-content"`)
 
-	// A retry clears progress and removes previously published cards.
+	// Retrying the list preserves independently reviewed meals.
 	require.NoError(t, statuses.Start(t.Context(), hash, ""))
-	assert.NotContains(t, poll(true), `href="/recipe/`)
+	assert.Contains(t, poll(true), `href="/recipe/`+ready.ComputeHash())
 	selection, err = s.loadRecipeSelection(t.Context(), "mock-clerk-user-id", hash)
 	require.NoError(t, err)
 	assert.Empty(t, selection.SavedHashes)

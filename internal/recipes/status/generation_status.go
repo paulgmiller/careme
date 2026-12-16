@@ -31,14 +31,12 @@ type Slot struct {
 }
 
 type Status struct {
-	Planned  bool
 	Message  string
 	Failed   string
 	Redirect string
 }
 
 type payload struct {
-	Planned   bool      `json:"planned,omitempty"`
 	Message   string    `json:"message,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	Error     string    `json:"error,omitempty"`
@@ -175,7 +173,7 @@ func (ss *Store) recipe(ctx context.Context, id string) (recipeProgress, error) 
 	return progress, nil
 }
 
-// Plan publishes placeholders before any recipe workers start.
+// Plan initializes progress before the menu becomes visible.
 func (ss *Store) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error {
 	stored, err := ss.load(ctx, hash)
 	if err != nil {
@@ -193,8 +191,7 @@ func (ss *Store) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) e
 			return fmt.Errorf("initialize meal %s: %w", plan.GenerationID, err)
 		}
 	}
-	stored.Planned = true
-	return ss.save(ctx, hash, stored)
+	return nil
 }
 
 func (ss *Store) RecipeFailed(ctx context.Context, id string, cause error) error {
@@ -233,7 +230,6 @@ func (ss *Store) Load(ctx context.Context, hash string) (Status, error) {
 		return Status{}, err
 	}
 	return Status{
-		Planned:  stored.Planned,
 		Message:  stored.Message,
 		Failed:   stored.failed(),
 		Redirect: stored.Redirect,

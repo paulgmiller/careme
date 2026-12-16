@@ -151,10 +151,17 @@ func TestGenerationHandlesProgressWriteFailures(t *testing.T) {
 		t.Run(map[bool]string{true: "plan", false: "ready recipe"}[failPlan], func(t *testing.T) {
 			p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
 			client := &captureGenerateAIClient{shoppingList: &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Dinner"}}}}
-			generator := newTestGenerator(t, client, &captureCritiqueService{}, fixedStaplesService{}, failingProgress{failPlan: failPlan}, noopRecipeSaver{})
+			rio := IO(cache.NewInMemoryCache())
+			generator := newTestGenerator(t, client, &captureCritiqueService{}, fixedStaplesService{}, failingProgress{failPlan: failPlan}, rio)
 			list, err := generator.GenerateRecipes(t.Context(), p)
 			require.ErrorContains(t, err, "progress storage unavailable")
 			assert.Nil(t, list)
+			_, err = rio.menuPlanFromCache(t.Context(), p.Hash())
+			if failPlan {
+				require.ErrorIs(t, err, cache.ErrNotFound)
+			} else {
+				require.NoError(t, err)
+			}
 		})
 	}
 }
@@ -203,7 +210,6 @@ func TestBackgroundGenerationIgnoresInteractiveStatusTimeout(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "Recipe generation timed out.", progress.Failed)
 		assert.Equal(t, "Existing interactive progress", progress.Message)
-		assert.False(t, progress.Planned, "background generation must leave interactive progress alone")
 		w := httptest.NewRecorder()
 		formatShoppingListHTMLForTest(ctx, p, *saved, true, recipeSelection{}, w)
 		assert.Contains(t, assertHTTPSuccess(t, w), recipe.Title)

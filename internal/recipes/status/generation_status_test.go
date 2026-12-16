@@ -221,7 +221,7 @@ func TestRecipeProgressConcurrentCompletionAndFailure(t *testing.T) {
 	wg.Wait()
 	got, err := store.Load(t.Context(), hash)
 	require.NoError(t, err)
-	require.True(t, got.Planned)
+	require.Contains(t, got.Message, "Reviewing recipes")
 	slots, err := store.Slots(t.Context(), plans)
 	require.NoError(t, err)
 	require.Len(t, slots, len(plans))
@@ -241,7 +241,7 @@ func TestRecipeProgressConcurrentCompletionAndFailure(t *testing.T) {
 	require.NoError(t, store.Start(t.Context(), hash, ""))
 	got, err = store.Load(t.Context(), hash)
 	require.NoError(t, err)
-	assert.False(t, got.Planned)
+	assert.Empty(t, got.Failed)
 }
 
 func TestRecipeProgressTimeoutRetainsReadyRecipes(t *testing.T) {
@@ -250,7 +250,6 @@ func TestRecipeProgressTimeoutRetainsReadyRecipes(t *testing.T) {
 	require.NoError(t, store.saveRecipe(t.Context(), "meal", recipeProgress{RecipeHash: "ready", Reviewed: true}, cache.Unconditional()))
 	require.NoError(t, store.save(t.Context(), "timeout", payload{
 		StartedAt: time.Now().Add(-11 * time.Minute),
-		Planned:   true,
 	}))
 	got, err := store.Load(t.Context(), "timeout")
 	require.NoError(t, err)

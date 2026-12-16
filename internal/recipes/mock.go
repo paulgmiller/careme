@@ -426,6 +426,9 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 		}
 		plan.Plans = append(plan.Plans, ai.RecipePlan{GenerationID: uuid.NewString(), Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
 	}
+	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
+		return nil, err
+	}
 	plan, err := m.saver.saveMenuPlan(ctx, originHash, plan)
 	if err != nil {
 		return nil, fmt.Errorf("save mock menu plan: %w", err)
@@ -445,9 +448,7 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 		selectedRecipes = append(selectedRecipes, recipe)
 	}
 	selectedRecipes = append(selectedRecipes, p.Saved...)
-	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
-		return nil, err
-	}
+
 	for i, recipe := range selectedRecipes {
 		if err := m.saver.saveRecipe(ctx, recipe); err != nil {
 			return nil, err

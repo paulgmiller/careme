@@ -324,13 +324,11 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 		renderGenerationRetry(ctx, w, r, retryURL.String(), progress.Failed)
 		return
 	}
-	var slots []status.Slot
-	if progress.Planned {
-		_, slots, err = s.mealsInProgress(ctx, hash)
-		if err != nil {
-			httpx.InternalError(ctx, w, err, "failed to load recipe progress")
-			return
-		}
+	// A missing menu means planning is still in progress. Published meals must all have progress.
+	plan, slots, err := s.mealsInProgress(ctx, hash)
+	if err != nil && (plan != nil || !errors.Is(err, cache.ErrNotFound)) {
+		httpx.InternalError(ctx, w, err, "failed to load recipe progress")
+		return
 	}
 	list := ai.ShoppingList{Recipes: p.Saved}
 	finished := make(map[string]ai.Recipe, len(slots))
