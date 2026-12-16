@@ -48,19 +48,46 @@ func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "recipe list hash not found", http.StatusBadRequest)
 		return
 	}
+	pending := r.URL.Query().Has("pending")
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil {
 		if errors.Is(err, auth.ErrNoSession) {
 			returnTo := shoppingListArgs(map[string]string{
 				queryArgHash: shoppingListHash,
 			})
+			if pending {
+				redirectHTMXToSignIn(w, r, returnTo)
+				return
+			}
 			redirectToAccountRequired(w, r, auth.AccountRequiredAddRecipe, returnTo)
 			return
 		}
 		httpx.InternalError(ctx, w, err, "unable to load account", "operation", "save recipe")
 		return
 	}
-	recipe, err := s.saveRecipeForUser(ctx, currentUser, shoppingListHash, recipeHash)
+	selection, err := s.loadRecipeSelection(ctx, currentUser.ID, shoppingListHash)
+	if err != nil {
+		httpx.InternalError(ctx, w, err, "failed to load recipe selection")
+		return
+	}
+	if pending {
+		// Undo a plan dismissal without adding the recipe, even after review.
+		selection.clearDismissal(recipeHash)
+	} else {
+		selection.markSaved(recipeHash)
+	}
+	if err := s.saveRecipeSelection(ctx, currentUser.ID, shoppingListHash, selection); err != nil {
+		httpx.InternalError(ctx, w, err, "failed to save recipe selection")
+		return
+	}
+
+	if pending {
+		// Completed lists have stopped polling and need one refresh after Restore.
+		w.Header().Set("HX-Trigger-After-Swap", "careme:plan-restored")
+		s.writePlanCard(ctx, w, shoppingListHash, recipeHash, false)
+		return
+	}
+	recipe, err := s.saveRecipeForUser(ctx, currentUser, recipeHash)
 	if err != nil {
 		if errors.Is(err, cache.ErrNotFound) {
 			http.Error(w, "recipe not found", http.StatusNotFound)
@@ -75,16 +102,7 @@ func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *server) saveRecipeForUser(ctx context.Context, currentUser *utypes.User, shoppingListHash, recipeHash string) (*ai.Recipe, error) {
-	selection, err := s.loadRecipeSelection(ctx, currentUser.ID, shoppingListHash)
-	if err != nil {
-		return nil, fmt.Errorf("load recipe selection: %w", err)
-	}
-	selection.markSaved(recipeHash)
-	if err := s.saveRecipeSelection(ctx, currentUser.ID, shoppingListHash, selection); err != nil {
-		return nil, fmt.Errorf("save recipe selection: %w", err)
-	}
-
+func (s *server) saveRecipeForUser(ctx context.Context, currentUser *utypes.User, recipeHash string) (*ai.Recipe, error) {
 	recipe, err := s.SingleFromCache(ctx, recipeHash)
 	if err != nil {
 		return nil, fmt.Errorf("load recipe: %w", err)
@@ -143,6 +161,10 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.URL.Query().Has("pending") {
+		s.writePlanCard(ctx, w, selectionHash, recipeHash, true)
+		return
+	}
 	recipe, recipeErr := s.SingleFromCache(ctx, recipeHash)
 	if recipeErr != nil {
 		if errors.Is(recipeErr, cache.ErrNotFound) {
@@ -162,6 +184,25 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *server) writePlanCard(ctx context.Context, w http.ResponseWriter, listHash, planHash string, dismissed bool) {
+	plan, err := s.menuPlanFromCache(ctx, listHash)
+	if err != nil {
+		httpx.InternalError(ctx, w, err, "failed to load menu plan")
+		return
+	}
+	for _, meal := range plan.Plans {
+		card := pendingRecipeView(meal, listHash)
+		if card.Hash == planHash {
+			card.Dismissed = dismissed
+			card.ServerSignedIn = true
+			renderHTML(ctx, w, templates.ShoppingList, "shopping_recipe_card", card)
+			return
+		}
+	}
+	// An unknown dismissal has no card to replace.
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.ResponseWriter, r *http.Request, currentUser *utypes.User, recipeHash string, recipe ai.Recipe, shoppingListHash string, saved bool) error {
 	var response bytes.Buffer
 	if isSingleRecipeAction(r) {
@@ -179,7 +220,6 @@ func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.Respon
 		WineRecommendation: s.wineRecommendationForCard(ctx, recipeHash),
 		HasImage:           s.recipeImageExistsForCard(ctx, recipeHash),
 		ServerSignedIn:     true,
-		Ready:              true,
 	}); err != nil {
 		return fmt.Errorf("render shopping recipe card: %w", err)
 	}

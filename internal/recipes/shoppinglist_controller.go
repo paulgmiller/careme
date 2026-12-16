@@ -228,14 +228,20 @@ func paramsForAction(ctx context.Context, hash, userID, instructions string, io 
 		params.Saved = append(params.Saved, *r)
 
 	}
-	params.Dismissed = make([]ai.Recipe, 0, len(selection.DismissedHashes))
-	for _, hash := range selection.DismissedHashes {
-		r, found := localRecipes[hash]
-		if !found {
-			slog.ErrorContext(ctx, "missing hash while creating new params", "hash", hash)
-			return nil, fmt.Errorf("missing hash while creating new params %s", hash)
+	// A meal hidden before review stays keyed by its plan even after it finishes.
+	if currentList.Plan != nil {
+		for _, plan := range currentList.Plan.Plans {
+			localRecipes[plan.ComputeHash()] = plannedRecipe(plan)
 		}
-		params.Dismissed = append(params.Dismissed, *r)
+	}
+	params.Dismissed = make([]ai.Recipe, 0, len(selection.DismissedHashes))
+	for _, dismissedHash := range selection.DismissedHashes {
+		recipe, found := localRecipes[dismissedHash]
+		if !found {
+			slog.ErrorContext(ctx, "unknown dismissal while creating new params", "dismissed_hash", dismissedHash, "shopping_list_hash", hash)
+			return nil, fmt.Errorf("cannot resolve dismissed hash %q for shopping list %q", dismissedHash, hash)
+		}
+		params.Dismissed = append(params.Dismissed, *recipe)
 	}
 
 	return &params, nil

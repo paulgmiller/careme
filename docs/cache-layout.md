@@ -186,7 +186,7 @@ Recipe hashes are used by or stored in:
 - `recipes/<hash>` in the dedicated `recipe-images` backend.
 - `wine_recommendations/<hash>`, `recipe_thread/<hash>`, `recipe_feedback/<hash>`, and `recipe_critiques/<hash>`.
 - recipe-regeneration job identity.
-- `recipe_selection/<user_id>/<origin_hash>` values in `saved_hashes` and `dismissed_hashes`.
+- `recipe_selection/<user_id>/<origin_hash>` values in `saved_hashes` and `dismissed_hashes`. A meal hidden before review keeps its JSON recipe plan hash in `dismissed_hashes` even after review.
 - `users/<user_id>` entries in `last_recipes[].hash` and `dismissed_recipes[].hash`.
 
 Compatibility implications:
