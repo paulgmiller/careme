@@ -286,3 +286,14 @@ func TestMenusObserveTheSameMealByID(t *testing.T) {
 	require.Equal(t, "final", got[1].RecipeHash)
 	require.True(t, got[1].Reviewed)
 }
+
+func TestMealsReportsAllMissingRecipesWithoutPartialResults(t *testing.T) {
+	ctx := t.Context()
+	store := NewStore(cache.NewInMemoryCache())
+	require.NoError(t, store.saveRecipe(ctx, "ready", RecipeProgress{Reviewed: true, RecipeHash: "soup"}, cache.Unconditional()))
+	meals, err := store.Meals(ctx, []ai.RecipePlan{{GenerationID: "missing-a"}, {GenerationID: "ready"}, {GenerationID: "missing-b"}})
+	require.ErrorIs(t, err, cache.ErrNotFound)
+	require.ErrorContains(t, err, "missing-a")
+	require.ErrorContains(t, err, "missing-b")
+	require.Nil(t, meals)
+}

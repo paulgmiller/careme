@@ -15,6 +15,7 @@ import (
 
 	"careme/internal/ai"
 	"careme/internal/cache"
+	"careme/internal/parallelism"
 )
 
 const (
@@ -232,14 +233,13 @@ func (ss *Store) Load(ctx context.Context, hash string) (Status, error) {
 
 // Meals joins a saved menu with live recipe progress in display order.
 func (ss *Store) Meals(ctx context.Context, plans []ai.RecipePlan) ([]RecipeProgress, error) {
-	meals := make([]RecipeProgress, len(plans))
-	for i, plan := range plans {
+	meals, err := parallelism.MapWithErrors(plans, func(plan ai.RecipePlan) (RecipeProgress, error) {
 		progress, err := ss.recipe(ctx, plan.GenerationID)
-		if err != nil {
-			return nil, err
-		}
 		progress.Plan = plan
-		meals[i] = progress
+		return progress, err
+	})
+	if err != nil {
+		return nil, err
 	}
 	return meals, nil
 }
