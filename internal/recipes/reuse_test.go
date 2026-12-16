@@ -99,6 +99,46 @@ func TestRegenerateSharesPendingMealAcrossMenus(t *testing.T) {
 	})
 }
 
+func TestRegenerateCompletedListWithoutProgress(t *testing.T) {
+	ctx := t.Context()
+	c := cache.NewInMemoryCache()
+	progress := status.NewStore(c)
+	client := &captureRegenerateAIClient{
+		menuPlan: &ai.MenuPlan{ResponseID: "next", Plans: []ai.RecipePlan{{DishFormat: "salad"}}},
+		recipe:   &ai.Recipe{Title: "salad"},
+	}
+	g := newTestGenerator(t, client, nil, fixedStaplesService{}, progress, IO(c))
+	s := newTestServer(t, withTestCache(c), withTestGenerator(g))
+	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+	require.NoError(t, s.SaveParams(ctx, p))
+	soup := ai.Recipe{Title: "soup", PlanHash: "original"}
+	saveRecipesForOrigin(t, s, p.Hash(), soup)
+	require.NoError(t, s.SaveShoppingList(ctx, &ai.ShoppingList{
+		Plan:    &ai.MenuPlan{ResponseID: "mail", Plans: []ai.RecipePlan{{GenerationID: soup.PlanHash, DishFormat: "soup"}}},
+		Recipes: []ai.Recipe{soup},
+	}, p.Hash()))
+
+	req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate", nil)
+	req.SetPathValue("hash", p.Hash())
+	rr := httptest.NewRecorder()
+	s.handleRegenerate(rr, req)
+	s.Wait()
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	target, err := rr.Result().Location()
+	require.NoError(t, err)
+	hash := target.Query().Get(queryArgHash)
+	list, err := s.FromCache(ctx, hash)
+	require.NoError(t, err)
+	require.Len(t, list.Recipes, 2)
+	require.Equal(t, "salad", list.Recipes[0].Title)
+	require.Equal(t, soup.ComputeHash(), list.Recipes[1].ComputeHash())
+	_, meals, err := s.mealsInProgress(ctx, hash)
+	require.NoError(t, err)
+	require.Len(t, meals, 2)
+	require.True(t, meals[1].Reviewed)
+	require.Equal(t, soup.ComputeHash(), meals[1].RecipeHash)
+}
+
 func TestSharedFailureWaitsForExplicitRetry(t *testing.T) {
 	ctx := t.Context()
 	c := cache.NewInMemoryCache()
@@ -164,10 +204,11 @@ func TestRegenerateWithoutDismissalsKeepsAllGenerationIDs(t *testing.T) {
 			require.NoError(t, progress.Start(ctx, hash, ""))
 			require.NoError(t, progress.Plan(ctx, hash, plans))
 			list := &ai.ShoppingList{Plan: menu}
-			for _, plan := range plans[:tc.count] {
+			for i, plan := range plans[:tc.count] {
 				r := ai.Recipe{PlanHash: plan.GenerationID, Title: plan.DishFormat}
 				saveRecipesForOrigin(t, s, hash, r)
 				require.NoError(t, progress.RecipeReady(ctx, plan.GenerationID, r.ComputeHash()))
+				plans[i].ReviewedRecipeHash = r.ComputeHash()
 				list.Recipes = append(list.Recipes, r)
 			}
 			if tc.count == len(plans) {

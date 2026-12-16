@@ -168,23 +168,6 @@ func (ss *Store) recipe(ctx context.Context, id string) (RecipeProgress, error) 
 	return progress, nil
 }
 
-// Background records completed meals for reuse without imposing the interactive
-// generation timeout on campaign and mail jobs.
-type Background struct{ *Store }
-
-func (Background) Plan(context.Context, string, []ai.RecipePlan) error { return nil }
-func (Background) RecipeDraft(context.Context, string, string) error   { return nil }
-func (Background) Update(context.Context, string, string) error        { return nil }
-func (Background) RecipeFailed(context.Context, string, error) error   { return nil }
-
-func (b Background) RecipeReady(ctx context.Context, id, recipeHash string) error {
-	err := b.saveRecipe(ctx, id, RecipeProgress{RecipeHash: recipeHash, Reviewed: true}, cache.IfNoneMatch())
-	if errors.Is(err, cache.ErrAlreadyExists) {
-		return nil
-	}
-	return err
-}
-
 // ReuseRecipe returns a reviewed hash or waits for the original worker.
 // An empty hash authorizes the caller to generate this meal.
 func (ss *Store) ReuseRecipe(ctx context.Context, id string, inherited, retry bool) (string, error) {
@@ -228,6 +211,9 @@ func (ss *Store) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) e
 	for _, plan := range plans {
 		if plan.GenerationID == "" {
 			return fmt.Errorf("menu %s contains a meal without a generation ID", hash)
+		}
+		if plan.ReviewedRecipeHash != "" {
+			continue
 		}
 		err := ss.saveRecipe(ctx, plan.GenerationID, RecipeProgress{StartedAt: ss.now().UTC()}, cache.IfNoneMatch())
 		if err != nil && !errors.Is(err, cache.ErrAlreadyExists) {
@@ -282,6 +268,9 @@ func (ss *Store) Load(ctx context.Context, hash string) (Status, error) {
 // Meals joins a saved menu with live recipe progress in display order.
 func (ss *Store) Meals(ctx context.Context, plans []ai.RecipePlan) ([]RecipeProgress, error) {
 	meals, err := parallelism.MapWithErrors(plans, func(plan ai.RecipePlan) (RecipeProgress, error) {
+		if plan.ReviewedRecipeHash != "" {
+			return RecipeProgress{Plan: plan, RecipeHash: plan.ReviewedRecipeHash, Reviewed: true}, nil
+		}
 		progress, err := ss.recipe(ctx, plan.GenerationID)
 		progress.Plan = plan
 		return progress, err

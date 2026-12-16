@@ -192,12 +192,13 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 			return nil, fmt.Errorf("shopping list %s has no menu plan", hash)
 		}
 		// Finalization can omit meals from the original plan.
-		inList := make(map[string]bool)
+		ready := make(map[string]string)
 		for _, recipe := range list.Recipes {
-			inList[recipe.PlanHash] = true
+			ready[recipe.PlanHash] = recipe.ComputeHash()
 		}
-		list.Plan.Plans = slices.DeleteFunc(list.Plan.Plans, func(plan ai.RecipePlan) bool {
-			return !inList[plan.GenerationID]
+		list.Plan.Plans = lo.FilterMap(list.Plan.Plans, func(plan ai.RecipePlan, _ int) (ai.RecipePlan, bool) {
+			plan.ReviewedRecipeHash = ready[plan.GenerationID]
+			return plan, plan.ReviewedRecipeHash != ""
 		})
 		return list, nil
 	}
@@ -209,8 +210,9 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 		return nil, err
 	}
 	list = &ai.ShoppingList{Plan: plan}
-	for _, meal := range meals {
+	for i, meal := range meals {
 		if meal.Reviewed {
+			plan.Plans[i].ReviewedRecipeHash = meal.RecipeHash
 			recipe, err := s.SingleFromCache(ctx, meal.RecipeHash)
 			if err != nil {
 				return nil, err

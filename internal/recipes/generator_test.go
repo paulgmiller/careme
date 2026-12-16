@@ -1005,17 +1005,7 @@ func TestGenerateRecipes_EnrichesGeneratedIngredientsFromCatalogProductID(t *tes
 	assert.Equal(t, "7", critiquer.recipes[0].Ingredients[0].AisleNumber)
 }
 
-type noopstatuswriter struct{}
-
-func (noopstatuswriter) ReuseRecipe(context.Context, string, bool, bool) (string, error) {
-	return "", errors.New("unexpected recipe reuse")
-}
-
-func (noopstatuswriter) RecipeFailed(context.Context, string, error) error   { return nil }
-func (noopstatuswriter) Plan(context.Context, string, []ai.RecipePlan) error { return nil }
-func (noopstatuswriter) RecipeReady(context.Context, string, string) error   { return nil }
-func (noopstatuswriter) RecipeDraft(context.Context, string, string) error   { return nil }
-func (noopstatuswriter) Update(context.Context, string, string) error        { return nil }
+type noopstatuswriter = NoProgress
 
 func seededStaples(t *testing.T, params *generatorParams) staplesService {
 	t.Helper()

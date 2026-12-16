@@ -16,7 +16,6 @@ import (
 	"careme/internal/recipes"
 	"careme/internal/recipes/critique"
 	"careme/internal/recipes/prompts"
-	"careme/internal/recipes/status"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
@@ -79,7 +78,7 @@ func NewService(cfg *config.Config, providers providerFactory) (*service, error)
 	critiquer := critique.NewManager(cfg, c, httpClient)
 	store := recipes.IO(c)
 	postJobs := recipes.PostRecipeJobs{recipes.NewRecipeImageGenerator(recipes.NewImageStore(imageCache), client), recipes.NewRecipeWineGenerator(c, client, staples)}
-	generator, err := recipes.NewGenerator(client, critiquer, staples, status.Background{Store: status.NewStore(c)}, store, postJobs)
+	generator, err := recipes.NewGenerator(client, critiquer, staples, recipes.NoProgress{}, store, postJobs)
 	if err != nil {
 		return nil, fmt.Errorf("create campaign generator: %w", err)
 	}

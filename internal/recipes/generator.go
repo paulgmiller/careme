@@ -54,6 +54,20 @@ type statusWriter interface {
 	Update(ctx context.Context, hash string, message string) error
 }
 
+// NoProgress disables interactive progress for campaign/mail jobs, whose lifetime
+// is controlled by their job context rather than the interactive status timeout.
+type NoProgress struct{}
+
+func (NoProgress) ReuseRecipe(context.Context, string, bool, bool) (string, error) {
+	return "", fmt.Errorf("recipe reuse requires interactive progress")
+}
+
+func (NoProgress) RecipeFailed(context.Context, string, error) error   { return nil }
+func (NoProgress) Plan(context.Context, string, []ai.RecipePlan) error { return nil }
+func (NoProgress) RecipeReady(context.Context, string, string) error   { return nil }
+func (NoProgress) RecipeDraft(context.Context, string, string) error   { return nil }
+func (NoProgress) Update(context.Context, string, string) error        { return nil }
+
 type postRecipe interface {
 	RecipeReady(context.Context, ai.Recipe, string, time.Time) error
 }
@@ -201,13 +215,17 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 }
 
 func reuseRecipe(ctx context.Context, plan ai.RecipePlan, p *generatorParams, progress statusWriter, saver recipeSaver) (*ai.Recipe, error) {
-	inherited := slices.ContainsFunc(p.Kept, func(kept ai.RecipePlan) bool { return kept.GenerationID == plan.GenerationID })
-	if !inherited && p.retryPlan == nil {
-		return nil, nil
-	}
-	hash, err := progress.ReuseRecipe(ctx, plan.GenerationID, inherited, p.retryPlan != nil)
-	if err != nil || hash == "" {
-		return nil, err
+	hash := plan.ReviewedRecipeHash
+	if hash == "" {
+		inherited := slices.ContainsFunc(p.Kept, func(kept ai.RecipePlan) bool { return kept.GenerationID == plan.GenerationID })
+		if !inherited && p.retryPlan == nil {
+			return nil, nil
+		}
+		var err error
+		hash, err = progress.ReuseRecipe(ctx, plan.GenerationID, inherited, p.retryPlan != nil)
+		if err != nil || hash == "" {
+			return nil, err
+		}
 	}
 	recipe, err := saver.SingleFromCache(ctx, hash)
 	if err != nil {

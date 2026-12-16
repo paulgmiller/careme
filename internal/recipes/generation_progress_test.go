@@ -191,7 +191,7 @@ func TestBackgroundGenerationIgnoresInteractiveStatusTimeout(t *testing.T) {
 		critiquer := &captureCritiqueService{fn: func(ai.Recipe) (*ai.RecipeCritique, error) {
 			return &ai.RecipeCritique{OverallScore: 10}, nil
 		}}
-		g := newTestGenerator(t, client, critiquer, fixedStaplesService{}, status.Background{Store: interactive}, rio)
+		g := newTestGenerator(t, client, critiquer, fixedStaplesService{}, NoProgress{}, rio)
 		ctx, cancel := context.WithTimeout(t.Context(), ai.FlexJobTimeout)
 		defer cancel()
 		started := time.Now()
@@ -206,11 +206,6 @@ func TestBackgroundGenerationIgnoresInteractiveStatusTimeout(t *testing.T) {
 		saved, err := rio.FromCache(ctx, p.Hash())
 		require.NoError(t, err)
 		assert.Equal(t, recipe.Title, saved.Recipes[0].Title)
-		meals, err := interactive.Meals(ctx, saved.Plan.Plans)
-		require.NoError(t, err)
-		require.Len(t, meals, 1)
-		assert.True(t, meals[0].Reviewed)
-		assert.Equal(t, saved.Recipes[0].ComputeHash(), meals[0].RecipeHash)
 		progress, err := interactive.Load(ctx, p.Hash())
 		require.NoError(t, err)
 		assert.Equal(t, "Recipe generation timed out.", progress.Failed)
