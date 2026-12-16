@@ -9,6 +9,7 @@ import (
 
 	"careme/internal/auth"
 	"careme/internal/httpx"
+	"careme/internal/static"
 	"careme/internal/templates"
 	utypes "careme/internal/users/types"
 )
@@ -93,13 +94,28 @@ When multiple plans work, prefer the one that feels more distinctive and occasio
 		Blurb:         "Tell us how many people are coming. Build a Thanksgiving menu and shopping list with ingredients from your local store.",
 		ImageURL:      "https://test.careme.cooking/recipe/lqi74zXNvQNoFdRTrIBD2g==/image",
 		ImageAlt:      "A slice of pumpkin pie topped with whipped cream.",
-		Instructions: `Plan one cohesive Thanksgiving dinner, not a week of separate dinners. Create 6 recipes to serve together: one turkey centerpiece (or a vegetarian main if requested), four complementary holiday sides, and one dessert.
+		Instructions: holidayDinner("Thanksgiving", `Plan one cohesive Thanksgiving dinner, not a week of separate dinners. Create 6 recipes to serve together: one turkey centerpiece (or a vegetarian main if requested), four complementary holiday sides, and one dessert.
 Favor Thanksgiving classics such as stuffing, mashed potatoes, seasonal vegetables, cranberry sauce, and pumpkin pie, using ingredients available at the selected store. Size the main appropriately for the party rather than assuming a whole turkey is always needed.
-Size the menu as one shared meal for the guest count, not six complete dinners per person. Allocate a sensible share of the meal to the main, each side, and dessert. Choose each recipe's yield and portion size based on its role and the other dishes, with smaller tasting portions for multiple sides and modest leftovers. Do not blindly give every recipe the guest count in full dinner-sized servings, or divide the guest count equally by six; everyone should have enough to eat across the whole menu.
-In each recipe plan's recipe_instructions, state that it is part of the same six-dish Thanksgiving meal, the total guest count, its role, and a concrete yield with portion sizes or total quantities for that dish. Carry these portion targets into the final recipe quantities and servings; a side may have a different serving count from the main. Do not add a separate full meal or extra sides to each recipe.
-Include practical make-ahead steps, oven temperatures, and cooking times so the cook can coordinate the meal with a normal home kitchen and limited oven space.
-`,
+`),
 	},
+	"christmas": {
+		AskGuestCount: true,
+		Label:         "Christmas dinner",
+		Title:         "Gather around the Christmas table.",
+		Blurb:         "Tell us how many people are coming. Get a Christmas menu with a main, four sides, and dessert, plus a shopping list for your local store.",
+		ImageURL:      static.AssetPath + "christmas.webp",
+		ImageAlt:      "Sliced glazed ham with oranges and rosemary.",
+		Instructions: holidayDinner("Christmas", `Plan one cohesive Christmas dinner, not a week of separate dinners. Create 6 recipes to serve together. Return exactly six separate recipe plans: plan 1 is a festive centerpiece such as glazed ham or roast beef (or a vegetarian main if requested), plans 2 through 5 are four distinct vegetarian sides, and plan 6 is dessert. Only the centerpiece may contain meat or seafood. Give each side and dessert its own plan even though all six dishes share one table.
+Choose a roast or smaller cut suited to the guest count and ingredients available at the selected store. Balance rich dishes like potato gratin with bright winter vegetables and a citrus salad. Finish with a festive dessert such as gingerbread cake or spiced pears.
+`),
+	},
+}
+
+func holidayDinner(holiday, menu string) string {
+	return menu + fmt.Sprintf(`Size the menu as one shared meal for the guest count, not six complete dinners per person. Allocate a sensible share of the meal to the main, each side, and dessert. Choose each recipe's yield and portion size based on its role and the other dishes, with smaller tasting portions for multiple sides and modest leftovers. Do not blindly give every recipe the guest count in full dinner-sized servings, or divide the guest count equally by six; everyone should have enough to eat across the whole menu.
+In each recipe plan's recipe_instructions, state that it is part of the same six-dish %s meal, the total guest count, its role, and a concrete yield with portion sizes or total quantities for that dish. Carry these portion targets into the final recipe quantities and servings; a side may have a different serving count from the main. Do not add a separate full meal or extra sides to each recipe.
+Include practical make-ahead steps, oven temperatures, and cooking times so the cook can coordinate the meal with a normal home kitchen and limited oven space.
+`, holiday)
 }
 
 type landingUserLookup interface {

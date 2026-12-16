@@ -42,6 +42,7 @@ func TestLandingRoutes(t *testing.T) {
 		{"low-carb landing", http.MethodGet, "/c/low-carb", auth.ErrNoSession, http.StatusOK},
 		{"guest landing", http.MethodGet, "/c/fancy", auth.ErrNoSession, http.StatusOK},
 		{"thanksgiving landing", http.MethodGet, "/c/thanksgiving", auth.ErrNoSession, http.StatusOK},
+		{"christmas landing", http.MethodGet, "/c/christmas", auth.ErrNoSession, http.StatusOK},
 		{"landing subpath", http.MethodGet, "/c/fancy/extra", auth.ErrNoSession, http.StatusNotFound},
 		{"unknown campaign", http.MethodGet, "/c/missing", auth.ErrNoSession, http.StatusNotFound},
 		{"old URL", http.MethodGet, "/campaigns/fancy", auth.ErrNoSession, http.StatusNotFound},
@@ -92,7 +93,7 @@ func TestLandingRoutes(t *testing.T) {
 
 func TestLandingWithLocationQueryStillRenders(t *testing.T) {
 	require.NoError(t, templates.Init(&config.Config{}))
-	for _, slug := range []string{"fancy", "thanksgiving"} {
+	for _, slug := range []string{"fancy", "thanksgiving", "christmas"} {
 		for _, query := range []string{"zip=98101&guests=8", "lat=47.6&lon=-122.3&guests=0"} {
 			t.Run(slug+"/"+query, func(t *testing.T) {
 				mux := campaignTestMux(landingUserStub{err: auth.ErrNoSession}, recipes.IO(cache.NewInMemoryCache()))
@@ -107,7 +108,7 @@ func TestLandingWithLocationQueryStillRenders(t *testing.T) {
 }
 
 func TestGuestCountSubmission(t *testing.T) {
-	for _, slug := range []string{"fancy", "thanksgiving"} {
+	for _, slug := range []string{"fancy", "thanksgiving", "christmas"} {
 		for _, location := range []string{"zip=98101", "lat=47.6&lon=-122.3"} {
 			for _, guests := range []string{"1", "8", "100", "", "0", "-1", "101", "2.5", "lots"} {
 				t.Run(slug+"/"+location+"/"+guests, func(t *testing.T) {

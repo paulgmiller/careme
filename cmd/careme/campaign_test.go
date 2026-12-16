@@ -17,13 +17,24 @@ func TestCampaignLandingAndInstructions(t *testing.T) {
 	for _, campaign := range []struct{ slug, title string }{
 		{"fancy", "Make dinner an occasion."},
 		{"thanksgiving", "Bring everyone to the Thanksgiving table."},
+		{"christmas", "Gather around the Christmas table."},
 		{"budget", "Good dinners. Smaller grocery bills."},
 		{"vegetarian", "Vegetarian dinners worth gathering for."},
 		{"mediterranean", "Bring Mediterranean flavor to your weeknight."},
 		{"low-carb", "Less starch. Plenty to love at dinner."},
 	} {
 		t.Run(campaign.slug, func(t *testing.T) {
+			holiday := map[string]string{"thanksgiving": "Thanksgiving", "christmas": "Christmas"}[campaign.slug]
+			asksGuests := campaign.slug == "fancy" || holiday != ""
 			body := mustGetBody(t, client, srv.URL+"/c/"+campaign.slug)
+			if campaign.slug == "christmas" {
+				src := regexp.MustCompile(`src="(/static/[^"]+/christmas.webp)"`).FindStringSubmatch(body)
+				require.Len(t, src, 2)
+				resp := mustGet(t, client, srv.URL+src[1])
+				defer func() { require.NoError(t, resp.Body.Close()) }()
+				assert.Equal(t, http.StatusOK, resp.StatusCode)
+				assert.Equal(t, "image/webp", resp.Header.Get("Content-Type"))
+			}
 			assert.Contains(t, body, campaign.title)
 			assert.NotContains(t, body, "Your kitchen")
 			assert.NotContains(t, body, "Careme will:")
@@ -31,16 +42,16 @@ func TestCampaignLandingAndInstructions(t *testing.T) {
 				t.Run(query, func(t *testing.T) {
 					assert.Contains(t, body, `action="/c/`+campaign.slug+`/plan"`)
 					planURL := srv.URL + "/c/" + campaign.slug + "/plan?" + query
-					if campaign.slug == "fancy" || campaign.slug == "thanksgiving" {
+					if asksGuests {
 						planURL += "&guests=12"
 					}
 					locationsBody := mustGetBody(t, client, planURL)
 					instructions := extractHiddenValue(t, locationsBody, "instructions")
-					if campaign.slug == "fancy" || campaign.slug == "thanksgiving" {
+					if asksGuests {
 						assert.Contains(t, body, `name="guests"`)
 						assert.Contains(t, instructions, "Cook for 12 people.")
-						if campaign.slug == "thanksgiving" {
-							assert.Contains(t, instructions, "one cohesive Thanksgiving dinner")
+						if holiday != "" {
+							assert.Contains(t, instructions, "one cohesive "+holiday+" dinner")
 							assert.Contains(t, instructions, "Create 6 recipes")
 							assert.Contains(t, instructions, "Size the menu as one shared meal")
 							assert.Contains(t, instructions, "a concrete yield with portion sizes or total quantities")
