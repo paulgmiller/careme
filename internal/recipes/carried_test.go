@@ -51,12 +51,10 @@ func TestRegenerateKeepsOriginalWorkerAcrossPlans(t *testing.T) {
 	require.NoError(t, s.SaveParams(ctx, next))
 	_, err = s.saveMenuPlan(ctx, next.Hash(), nextMenu)
 	require.NoError(t, err)
-	// The soup title comes from the original plan, but Restore acts on this list.
+	// The inherited soup is rendered by the next poll.
 	card := httptest.NewRecorder()
 	s.writePlanCard(ctx, card, next.Hash(), plans[1].ComputeHash(), true)
-	require.Contains(t, card.Body.String(), "soup")
-	require.Contains(t, card.Body.String(), next.Hash())
-	require.NotContains(t, card.Body.String(), origin)
+	require.Equal(t, http.StatusNoContent, card.Code)
 
 	require.NoError(t, s.kickgeneration(ctx, next, guestUser.ID))
 	select {
@@ -198,5 +196,6 @@ func TestHiddenParentMealFinishesBeforeRestore(t *testing.T) {
 	require.Equal(t, []ai.Recipe{recipe}, next.Dismissed)
 	card := httptest.NewRecorder()
 	s.writePlanCard(ctx, card, p.Hash(), "soup", false)
-	require.Contains(t, card.Body.String(), recipe.Title)
+	require.Equal(t, http.StatusNoContent, card.Code)
+	require.Equal(t, "careme:plan-restored", card.Header().Get("HX-Trigger"))
 }

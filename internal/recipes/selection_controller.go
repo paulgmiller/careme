@@ -82,8 +82,6 @@ func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if pending {
-		// Completed lists have stopped polling and need one refresh after Restore.
-		w.Header().Set("HX-Trigger-After-Swap", "careme:plan-restored")
 		s.writePlanCard(ctx, w, shoppingListHash, recipeHash, false)
 		return
 	}
@@ -185,27 +183,27 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) writePlanCard(ctx context.Context, w http.ResponseWriter, listHash, planHash string, dismissed bool) {
-	list, _, err := s.listWithParents(ctx, listHash)
+	plan, err := s.menuPlanFromCache(ctx, listHash)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to load menu plan")
 		return
 	}
-	render := func(card shoppingRecipeView) {
+	for _, meal := range plan.Plans {
+		if meal.ComputeHash() != planHash {
+			continue
+		}
+		card := pendingRecipeView(meal, listHash)
 		card.Dismissed = dismissed
 		card.ServerSignedIn = true
+		if !dismissed {
+			w.Header().Set("HX-Trigger-After-Swap", "careme:plan-restored")
+		}
 		renderHTML(ctx, w, templates.ShoppingList, "shopping_recipe_card", card)
+		return
 	}
-	for _, meal := range list.Plan.Plans {
-		if meal.ComputeHash() == planHash {
-			render(pendingRecipeView(meal, listHash))
-			return
-		}
-	}
-	for _, recipe := range list.Recipes {
-		if recipe.PlanHash == planHash {
-			render(shoppingRecipeView{Recipe: recipe, ShoppingListHash: listHash, Hash: planHash, Pending: true})
-			return
-		}
+	// Inherited meals have no local preview. Completed lists no longer poll.
+	if !dismissed {
+		w.Header().Set("HX-Trigger", "careme:plan-restored")
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

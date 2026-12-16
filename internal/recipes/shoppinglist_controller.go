@@ -193,10 +193,22 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	if !errors.Is(err, cache.ErrNotFound) {
 		return nil, err
 	}
-	list, slots, err := s.listWithParents(ctx, hash)
+	plan, err := s.menuPlanFromCache(ctx, hash)
+	if err != nil {
+		return nil, fmt.Errorf("load menu plan: %w", err)
+	}
+	p, err := s.ParamsFromCache(ctx, hash)
 	if err != nil {
 		return nil, err
 	}
+	recipes, slots, err := s.parentMeals(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	for _, slot := range slots {
+		plan.Plans = append(plan.Plans, slot.Plan)
+	}
+	list = &ai.ShoppingList{Plan: plan, Recipes: recipes}
 	progress, err := s.generationStatuses.Load(ctx, hash)
 	if err != nil {
 		return nil, err
@@ -211,25 +223,6 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 		}
 	}
 	return list, nil
-}
-
-func (s *server) listWithParents(ctx context.Context, hash string) (*ai.ShoppingList, []status.Slot, error) {
-	plan, err := s.menuPlanFromCache(ctx, hash)
-	if err != nil {
-		return nil, nil, fmt.Errorf("load menu plan: %w", err)
-	}
-	p, err := s.ParamsFromCache(ctx, hash)
-	if err != nil {
-		return nil, nil, err
-	}
-	recipes, slots, err := s.parentMeals(ctx, p)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, slot := range slots {
-		plan.Plans = append(plan.Plans, slot.Plan)
-	}
-	return &ai.ShoppingList{Plan: plan, Recipes: recipes}, slots, nil
 }
 
 // paramsForAction merges old params saved recipes with current saved/dismissed selection into new params.
