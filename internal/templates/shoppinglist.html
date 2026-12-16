@@ -32,6 +32,7 @@
   </main>
   <script src="/static/htmx@2.0.10.js"></script>
   <script src="{{AssetPath}}share.js"></script>
+  <script src="{{AssetPath}}shoppinglist.js"></script>
   {{template "clerk_refresh.html" .}}
 </body>
 </html>
@@ -102,7 +103,7 @@ hx-sync="this:drop"
 
 {{define "shopping_recipe_card"}}
 {{if .Dismissed}}
-<article id="{{.DOMID}}" class="shopping-recipe-card rounded-2xl border border-gray-200 bg-gray-50/90 p-4 shadow-sm">
+<article id="{{.DOMID}}" data-dismissed class="shopping-recipe-card rounded-2xl border border-gray-200 bg-gray-50/90 p-4 shadow-sm">
   <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
     <div class="min-w-0">
       {{if not .Pending}}<a href="/recipe/{{.Hash}}" class="block truncate text-lg font-semibold text-brand-700 hover:text-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
@@ -421,8 +422,8 @@ hx-sync="this:drop"
                        value="{{.PendingInstructions}}"
                        placeholder="{{if .Instructions}}{{.Instructions}}{{else}}e.g. make it vegetarian{{end}}"
                        class="w-full flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-ink-900 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400" />
-                <button type="submit"
-                        class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
+                <button type="submit" disabled
+                        class="inline-flex items-center justify-center rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50">
                   Try again, chef
                 </button>
               </div>

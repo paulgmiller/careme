@@ -40,6 +40,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 		return rr.Body.String()
 	}
 	body := poll(false)
+	assert.Contains(t, body, "/shoppinglist.js")
 	assert.NotContains(t, body, `id="regenerateForm"`)
 	assert.NotContains(t, body, `href="/admin/mealplan/`)
 	assert.Contains(t, body, "Your meals are taking shape. You can add finished recipes as they arrive.")
@@ -67,6 +68,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.Contains(t, body, `hx-post="/recipes/`+hash+`/regenerate"`)
 	assert.Equal(t, 1, strings.Count(body, `name="instructions"`))
 	assert.Contains(t, body, `id="instructions" hx-preserve`)
+	assert.Contains(t, body, `<button type="submit" disabled`)
 	assert.NotContains(t, body, `/save"`)
 	assert.Contains(t, body, "/recipe/"+plans[0].ComputeHash()+"/dismiss?pending")
 	assert.NotContains(t, body, `href="/recipe/`)
@@ -410,6 +412,7 @@ func TestHidePlannedMeal(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, post("unknown", "dismiss?pending").Code)
 	require.Equal(t, http.StatusNoContent, post("unknown", "save?pending").Code)
 	rr := post(meal.ComputeHash(), "dismiss?pending")
+	assert.Contains(t, rr.Body.String(), "data-dismissed")
 	assert.Contains(t, rr.Body.String(), "Thai soup")
 	assert.NotContains(t, rr.Body.String(), "salad")
 	assert.NotContains(t, rr.Body.String(), `id="shopping-content"`)
@@ -439,6 +442,7 @@ func TestHidePlannedMeal(t *testing.T) {
 		return rr.Body.String()
 	}
 	preview := restore()
+	assert.NotContains(t, preview, "data-dismissed")
 	assert.Contains(t, preview, "Thai soup")
 	assert.Contains(t, preview, "/recipe/"+meal.ComputeHash()+"/dismiss?pending")
 	assert.NotContains(t, preview, "/save")
