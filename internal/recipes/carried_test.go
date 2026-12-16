@@ -2,6 +2,7 @@ package recipes
 
 import (
 	"errors"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -44,6 +45,13 @@ func TestRegenerateKeepsOriginalWorkerAcrossPlans(t *testing.T) {
 	require.NoError(t, s.SaveParams(ctx, next))
 	_, err = s.saveMenuPlan(ctx, next.Hash(), nextMenu)
 	require.NoError(t, err)
+	// The soup title comes from the original plan, but Restore acts on this list.
+	card := httptest.NewRecorder()
+	s.writePlanCard(ctx, card, next.Hash(), plans[1].ComputeHash(), true)
+	require.Contains(t, card.Body.String(), "soup")
+	require.Contains(t, card.Body.String(), next.Hash())
+	require.NotContains(t, card.Body.String(), origin)
+
 	require.NoError(t, s.kickgeneration(ctx, next, guestUser.ID))
 	select {
 	case <-generator.called:
