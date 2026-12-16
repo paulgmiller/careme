@@ -83,7 +83,7 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
 	}
-	if len(p.Dismissed) == 0 && len(currentList.Recipes) > 0 {
+	if len(p.Dismissed) == 0 {
 		p.Dismissed = recipesNotSaved(currentList.Recipes, p.Saved)
 	}
 	AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
