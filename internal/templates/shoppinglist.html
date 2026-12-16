@@ -221,7 +221,7 @@ hx-sync="this:drop"
   {{if .Dismissed}}
   {{if .ServerSignedIn}}
   <button type="button"
-          {{if .PlanHash}}hx-post="/recipe/{{.PlanHash}}/dismiss?pending&amp;restore" hx-target="#shopping-content"
+          {{if .PlanHash}}hx-post="/recipe/{{.PlanHash}}/restore" hx-target="#shopping-content"
           {{else}}hx-post="/recipe/{{.Hash}}/save" hx-target="closest .shopping-recipe-card"{{end}}
           hx-swap="outerHTML"
           hx-disabled-elt="this"

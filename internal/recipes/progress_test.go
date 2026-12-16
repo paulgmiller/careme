@@ -322,7 +322,7 @@ func TestPlanDismissalSurvivesCompletion(t *testing.T) {
 	meal := ai.RecipePlan{Cuisine: "Thai", DishFormat: "soup"}
 	recipe := ai.Recipe{Title: "Final soup", PlanHash: meal.ComputeHash()}
 	list := ai.ShoppingList{Recipes: []ai.Recipe{recipe}, Plan: &ai.MenuPlan{Plans: []ai.RecipePlan{meal}}}
-	selection := recipeSelection{DismissedHashes: []string{meal.ComputeHash()}}
+	selection := recipeSelection{DismissedHashes: []string{"unknown", meal.ComputeHash()}}
 	require.NoError(t, s.saveRecipeSelection(ctx, "user", p.Hash(), selection))
 	require.NoError(t, s.SaveShoppingList(ctx, &list, p.Hash()))
 	views, err := shoppingRecipeViews(shoppingListViewInput{list: list, selection: selection})
@@ -342,25 +342,24 @@ func TestHidePlannedMeal(t *testing.T) {
 	hash := p.Hash()
 	require.NoError(t, s.SaveParams(ctx, p))
 	meal := ai.RecipePlan{DishFormat: "soup"}
-	plan, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{Plans: []ai.RecipePlan{meal}})
-	require.NoError(t, err)
+	plan := &ai.MenuPlan{Plans: []ai.RecipePlan{meal}}
 	statuses := s.generationStatuses.(*status.Store)
 	require.NoError(t, statuses.Start(ctx, hash, ""))
 	require.NoError(t, statuses.Plan(ctx, hash, plan.Plans))
 	mux := http.NewServeMux()
 	s.registerSelectionRoutes(mux)
 	post := func(id, action string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/recipe/"+id+"/dismiss?pending"+action, strings.NewReader(url.Values{"h": {hash}}.Encode()))
+		req := httptest.NewRequest(http.MethodPost, "/recipe/"+id+"/"+action, strings.NewReader(url.Values{"h": {hash}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("HX-Request", "true")
-		req.Header.Set("HX-Target", "shopping-content")
 		rr := httptest.NewRecorder()
 		mux.ServeHTTP(rr, req)
 		return rr
 	}
-	require.Equal(t, http.StatusNotFound, post("unknown", "").Code)
-	rr := post(meal.ComputeHash(), "")
-	assert.Contains(t, rr.Body.String(), "/recipe/"+meal.ComputeHash()+"/dismiss?pending&amp;restore")
+	require.Equal(t, http.StatusOK, post("unknown", "dismiss?pending").Code)
+	require.Equal(t, http.StatusOK, post("unknown", "restore").Code)
+	rr := post(meal.ComputeHash(), "dismiss?pending")
+	assert.Contains(t, rr.Body.String(), "/recipe/"+meal.ComputeHash()+"/restore")
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.NotContains(t, rr.Body.String(), "/save")
 	selection, err := s.loadRecipeSelection(ctx, "mock-clerk-user-id", hash)
@@ -369,7 +368,7 @@ func TestHidePlannedMeal(t *testing.T) {
 	assert.Empty(t, selection.SavedHashes)
 
 	restore := func() {
-		rr := post(meal.ComputeHash(), "&restore")
+		rr := post(meal.ComputeHash(), "restore")
 		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 		selection, err := s.loadRecipeSelection(ctx, "mock-clerk-user-id", hash)
 		require.NoError(t, err)
@@ -377,7 +376,7 @@ func TestHidePlannedMeal(t *testing.T) {
 		assert.NotContains(t, rr.Body.String(), "Recipe added")
 	}
 	restore()
-	require.Equal(t, http.StatusOK, post(meal.ComputeHash(), "").Code)
+	require.Equal(t, http.StatusOK, post(meal.ComputeHash(), "dismiss?pending").Code)
 	require.NoError(t, s.SaveShoppingList(ctx, &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Soup", PlanHash: meal.ComputeHash()}}, Plan: plan}, hash))
 	restore()
 }

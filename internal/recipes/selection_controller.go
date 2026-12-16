@@ -25,6 +25,7 @@ import (
 func (s *server) registerSelectionRoutes(mux routing.Registrar) {
 	mux.HandleFunc("POST /recipe/{hash}/save", s.handleSaveRecipe)
 	mux.HandleFunc("POST /recipe/{hash}/dismiss", s.handleDismissRecipe)
+	mux.HandleFunc("POST /recipe/{hash}/restore", s.handleRestorePlannedRecipe)
 }
 
 func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +99,15 @@ func (s *server) saveRecipeForUser(ctx context.Context, currentUser *utypes.User
 }
 
 func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
+	s.updateRecipeDismissal(w, r, false)
+}
+
+// Undo a plan dismissal without adding the recipe, even if it has since finished.
+func (s *server) handleRestorePlannedRecipe(w http.ResponseWriter, r *http.Request) {
+	s.updateRecipeDismissal(w, r, true)
+}
+
+func (s *server) updateRecipeDismissal(w http.ResponseWriter, r *http.Request, restore bool) {
 	ctx := r.Context()
 	if !httpx.IsHTMX(r) {
 		http.Error(w, "htmx request required", http.StatusBadRequest)
@@ -135,37 +145,20 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 	selection, err := s.loadRecipeSelection(ctx, currentUser.ID, selectionHash)
 	if err != nil {
-		httpx.InternalError(ctx, w, err, "failed to dismiss recipe", "step", "load selection", "selection_hash", selectionHash)
+		httpx.InternalError(ctx, w, err, "failed to load recipe selection", "step", "load selection", "selection_hash", selectionHash)
 		return
 	}
-	// A pending action uses the plan hash even if the recipe has since finished.
-	pending := r.URL.Query().Has("pending")
-	if pending {
-		if !isShoppingPoll(r) {
-			http.Error(w, "shopping content target required", http.StatusBadRequest)
-			return
-		}
-		plan, err := s.menuPlanFromCache(ctx, selectionHash)
-		if err != nil {
-			httpx.InternalError(ctx, w, err, "failed to load menu plan")
-			return
-		}
-		if !slices.ContainsFunc(plan.Plans, func(p ai.RecipePlan) bool { return p.ComputeHash() == recipeHash }) {
-			http.Error(w, "meal not found", http.StatusNotFound)
-			return
-		}
-	}
-	if pending && r.URL.Query().Has("restore") {
+	if restore {
 		selection.DismissedHashes = slices.DeleteFunc(selection.DismissedHashes, func(h string) bool { return h == recipeHash })
 	} else {
 		selection.markDismissed(recipeHash)
 	}
 	if err := s.saveRecipeSelection(ctx, currentUser.ID, selectionHash, selection); err != nil {
-		httpx.InternalError(ctx, w, err, "failed to dismiss recipe", "step", "save selection", "selection_hash", selectionHash)
+		httpx.InternalError(ctx, w, err, "failed to save recipe selection", "step", "save selection", "selection_hash", selectionHash)
 		return
 	}
 
-	if pending {
+	if restore || r.URL.Query().Has("pending") {
 		// Refresh the menu without changing the user's saved recipes.
 		r.URL = &url.URL{Path: "/recipes", RawQuery: url.Values{queryArgHash: {selectionHash}}.Encode()}
 		s.handleRecipes(w, r)
