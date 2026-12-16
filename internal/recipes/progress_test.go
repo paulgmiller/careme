@@ -315,6 +315,37 @@ func TestFinalizedRecipesKeepTheirOwnCategories(t *testing.T) {
 	assert.Contains(t, views[0].Badges, recipeBadge{"Meal category", "🥗", "Healthy"})
 }
 
+func TestHandleRegenerateRejectsUnknownDismissal(t *testing.T) {
+	soup := ai.Recipe{Title: "Soup"}
+	for _, tc := range []struct {
+		name   string
+		hashes []string
+	}{
+		{"only unknown", []string{"unknown"}},
+		{"mixed", []string{soup.ComputeHash(), "unknown"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			generator := &captureKickgenerationGenerator{}
+			s := newTestServer(t, withTestGenerator(generator))
+			p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+			hash := p.Hash()
+			require.NoError(t, s.SaveParams(ctx, p))
+			list := &ai.ShoppingList{Recipes: []ai.Recipe{soup, {Title: "Salad"}}, Plan: &ai.MenuPlan{ResponseID: "menu"}}
+			require.NoError(t, s.SaveShoppingList(ctx, list, hash))
+			require.NoError(t, s.saveRecipeSelection(ctx, "mock-clerk-user-id", hash, recipeSelection{DismissedHashes: tc.hashes}))
+
+			req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/regenerate", nil)
+			req.SetPathValue("hash", hash)
+			rr := httptest.NewRecorder()
+			s.handleRegenerate(rr, req)
+			s.Wait()
+			assert.Equal(t, http.StatusInternalServerError, rr.Code)
+			assert.Nil(t, generator.LastParams())
+		})
+	}
+}
+
 func TestPlanDismissalSurvivesCompletion(t *testing.T) {
 	s := newTestServer(t)
 	ctx := t.Context()
@@ -323,7 +354,7 @@ func TestPlanDismissalSurvivesCompletion(t *testing.T) {
 	meal := ai.RecipePlan{Cuisine: "Thai", DishFormat: "soup", AnchorIngredient: "tofu", SideVegetable: "broccoli"}
 	recipe := ai.Recipe{Title: "Final soup", PlanHash: meal.ComputeHash()}
 	list := ai.ShoppingList{Recipes: []ai.Recipe{recipe}, Plan: &ai.MenuPlan{Plans: []ai.RecipePlan{meal}}}
-	selection := recipeSelection{DismissedHashes: []string{"unknown", meal.ComputeHash()}}
+	selection := recipeSelection{DismissedHashes: []string{meal.ComputeHash()}}
 	require.NoError(t, s.saveRecipeSelection(ctx, "user", p.Hash(), selection))
 	require.NoError(t, s.SaveShoppingList(ctx, &list, p.Hash()))
 	views, err := shoppingRecipeViews(shoppingListViewInput{list: list, selection: selection})

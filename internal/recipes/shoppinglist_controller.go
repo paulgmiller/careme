@@ -239,7 +239,7 @@ func paramsForAction(ctx context.Context, hash, userID, instructions string, io 
 		recipe, found := localRecipes[dismissedHash]
 		if !found {
 			slog.ErrorContext(ctx, "unknown dismissal while creating new params", "dismissed_hash", dismissedHash, "shopping_list_hash", hash)
-			continue
+			return nil, fmt.Errorf("cannot resolve dismissed hash %q for shopping list %q", dismissedHash, hash)
 		}
 		params.Dismissed = append(params.Dismissed, *recipe)
 	}
