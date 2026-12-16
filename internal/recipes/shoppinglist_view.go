@@ -168,8 +168,8 @@ func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
 }
 
 // shoppingRecipeViews renders slots first, followed by the list's recipes.
-// During generation the list contains only carried-forward saved recipes;
-// completed lists contain every recipe and have no slots.
+// During generation the list contains saved recipes and completed parent meals.
+// Completed lists contain every recipe and have no slots.
 func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, error) {
 	viewForRecipe := func(recipe ai.Recipe, ready bool, planHash string) (shoppingRecipeView, error) {
 		hash := recipe.ComputeHash()

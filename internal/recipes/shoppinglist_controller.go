@@ -201,8 +201,8 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	if err != nil {
 		return nil, err
 	}
-	list = &ai.ShoppingList{Plan: plan}
-	for _, slot := range append(progress.Slots, kept...) {
+	list = &ai.ShoppingList{Plan: plan, Recipes: kept.recipes}
+	for _, slot := range append(progress.Slots, kept.slots...) {
 		if slot.Reviewed {
 			recipe, err := s.SingleFromCache(ctx, slot.RecipeHash)
 			if err != nil {
@@ -214,22 +214,20 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	return list, nil
 }
 
-func (s *server) planWithParents(ctx context.Context, hash string) (*ai.MenuPlan, []status.Slot, error) {
+func (s *server) planWithParents(ctx context.Context, hash string) (*ai.MenuPlan, carriedMeals, error) {
 	plan, err := s.menuPlanFromCache(ctx, hash)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load menu plan: %w", err)
+		return nil, carriedMeals{}, fmt.Errorf("load menu plan: %w", err)
 	}
 	p, err := s.ParamsFromCache(ctx, hash)
 	if err != nil {
-		return nil, nil, err
+		return nil, carriedMeals{}, err
 	}
-	kept, err := s.parentSlots(ctx, p)
+	kept, err := s.parentMeals(ctx, p)
 	if err != nil {
-		return nil, nil, err
+		return nil, carriedMeals{}, err
 	}
-	for _, slot := range kept {
-		plan.Plans = append(plan.Plans, slot.Plan)
-	}
+	plan.Plans = append(plan.Plans, kept.plans...)
 	return plan, kept, nil
 }
 
@@ -322,15 +320,17 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 			}
 		}
 	}
+	list := ai.ShoppingList{Recipes: p.Saved}
 	if progress.Failed == "" && len(progress.Slots) > 0 {
-		kept, err := s.parentSlots(ctx, p)
+		kept, err := s.parentMeals(ctx, p)
 		if failed, ok := errors.AsType[*failedParent](err); ok {
 			progress.Failed = failed.Error()
 		} else if err != nil {
 			httpx.InternalError(ctx, w, err, "failed to load carried meals")
 			return
 		}
-		progress.Slots = append(progress.Slots, kept...)
+		progress.Slots = append(progress.Slots, kept.slots...)
+		list.Recipes = append(kept.recipes, p.Saved...)
 	}
 	if progress.Failed != "" {
 		if isShoppingPoll(r) {
@@ -342,7 +342,6 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 		renderGenerationRetry(ctx, w, r, retryURL.String(), progress.Failed)
 		return
 	}
-	list := ai.ShoppingList{Recipes: p.Saved}
 	finished := make(map[string]ai.Recipe, len(progress.Slots))
 	// TODO parallize
 	for _, slot := range progress.Slots {
@@ -629,7 +628,7 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = s.parentSlots(ctx, p)
+	_, err = s.parentMeals(ctx, p)
 	failed, ok := errors.AsType[*failedParent](err)
 	if err != nil && !ok {
 		httpx.InternalError(ctx, w, err, "failed to retry carried meals")
