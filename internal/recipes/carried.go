@@ -24,7 +24,6 @@ func (f *failedParent) Error() string {
 type carriedMeals struct {
 	slots   []status.Slot
 	recipes []ai.Recipe
-	plans   []ai.RecipePlan
 }
 
 // Each unfinished parent contains only its new meals. The first completed
@@ -48,21 +47,13 @@ func (s *server) parentMeals(ctx context.Context, p *generatorParams) (carriedMe
 			}
 		}
 
-		list, err := s.listWithPlanFromCache(ctx, hash)
+		list, err := s.FromCache(ctx, hash)
 		if err == nil {
-			// Finalized lists can reorder or omit meals from the plan.
-			plans := make(map[string]ai.RecipePlan)
-			for _, plan := range list.Plan.Plans {
-				plans[plan.ComputeHash()] = plan
-			}
 			for _, recipe := range list.Recipes {
 				if excluded[recipe.ComputeHash()] || excluded[recipe.PlanHash] {
 					continue
 				}
 				meals.recipes = append(meals.recipes, recipe)
-				if plan, ok := plans[recipe.PlanHash]; ok {
-					meals.plans = append(meals.plans, plan)
-				}
 			}
 			return meals, nil
 		}
@@ -88,7 +79,6 @@ func (s *server) parentMeals(ctx context.Context, p *generatorParams) (carriedMe
 				return carriedMeals{}, &failedParent{params: p, reason: progress.Failed}
 			}
 			meals.slots = append(meals.slots, slot)
-			meals.plans = append(meals.plans, slot.Plan)
 		}
 	}
 	return meals, nil
@@ -110,11 +100,11 @@ func (s *server) finishKept(ctx context.Context, p *generatorParams, list *ai.Sh
 				}
 				// The content cache can contain the same recipe from a different plan.
 				recipe.PlanHash = slot.Plan.ComputeHash()
+				list.Plan.Plans = append(list.Plan.Plans, slot.Plan)
 				recipes = append(recipes, *recipe)
 			}
 			recipes = append(recipes, kept.recipes...)
 			list.Recipes = slices.Insert(list.Recipes, len(list.Recipes)-len(p.Saved), recipes...)
-			list.Plan.Plans = append(list.Plan.Plans, kept.plans...)
 			return nil
 		}
 		select {

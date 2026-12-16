@@ -185,21 +185,28 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) writePlanCard(ctx context.Context, w http.ResponseWriter, listHash, planHash string, dismissed bool) {
-	plan, _, err := s.planWithParents(ctx, listHash)
+	plan, kept, err := s.planWithParents(ctx, listHash)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to load menu plan")
 		return
 	}
+	render := func(card shoppingRecipeView) {
+		card.Dismissed = dismissed
+		card.ServerSignedIn = true
+		renderHTML(ctx, w, templates.ShoppingList, "shopping_recipe_card", card)
+	}
 	for _, meal := range plan.Plans {
-		card := pendingRecipeView(meal, listHash)
-		if card.Hash == planHash {
-			card.Dismissed = dismissed
-			card.ServerSignedIn = true
-			renderHTML(ctx, w, templates.ShoppingList, "shopping_recipe_card", card)
+		if meal.ComputeHash() == planHash {
+			render(pendingRecipeView(meal, listHash))
 			return
 		}
 	}
-	// An unknown dismissal has no card to replace.
+	for _, recipe := range kept.recipes {
+		if recipe.PlanHash == planHash {
+			render(shoppingRecipeView{Recipe: recipe, ShoppingListHash: listHash, Hash: planHash, Pending: true})
+			return
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

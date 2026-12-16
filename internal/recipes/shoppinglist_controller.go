@@ -227,7 +227,9 @@ func (s *server) planWithParents(ctx context.Context, hash string) (*ai.MenuPlan
 	if err != nil {
 		return nil, carriedMeals{}, err
 	}
-	plan.Plans = append(plan.Plans, kept.plans...)
+	for _, slot := range kept.slots {
+		plan.Plans = append(plan.Plans, slot.Plan)
+	}
 	return plan, kept, nil
 }
 
@@ -269,6 +271,11 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 
 	}
 	// A meal hidden before review stays keyed by its plan even after it finishes.
+	for _, recipe := range currentList.Recipes {
+		if recipe.PlanHash != "" {
+			localRecipes[recipe.PlanHash] = &recipe
+		}
+	}
 	for _, plan := range currentList.Plan.Plans {
 		localRecipes[plan.ComputeHash()] = plannedRecipe(plan)
 	}

@@ -83,7 +83,6 @@ func TestRegenerateKeepsOriginalWorkerAcrossPlans(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, kept.slots)
 	require.Equal(t, result.Recipes[1:], kept.recipes)
-	require.Equal(t, plans[1:], kept.plans)
 }
 
 func TestRetryFailedCarriedMeal(t *testing.T) {
@@ -141,7 +140,6 @@ func TestKeptMealMatchesReorderedShoppingList(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, kept.slots)
 	require.Equal(t, []ai.Recipe{second}, kept.recipes)
-	require.Equal(t, []ai.RecipePlan{soup}, kept.plans)
 	result := &ai.ShoppingList{Plan: &ai.MenuPlan{}, Recipes: next.Saved}
 	require.NoError(t, s.finishKept(ctx, next, result))
 	require.Equal(t, []ai.Recipe{second, first}, result.Recipes)
@@ -171,9 +169,25 @@ func TestParentMealsDistinguishIdenticalPreviews(t *testing.T) {
 	require.Equal(t, []status.Slot{{Plan: second}}, kept.slots)
 }
 
-func TestParentMealsRejectsMissingMenuPlan(t *testing.T) {
+func TestHiddenParentMealFinishesBeforeRestore(t *testing.T) {
+	ctx := t.Context()
 	s := newTestServer(t)
-	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{}, "original"))
-	_, err := s.parentMeals(t.Context(), &generatorParams{ParentHash: "original"})
-	require.ErrorContains(t, err, "shopping list original has no menu plan")
+	recipe := ai.Recipe{Title: "Finished soup", PlanHash: "soup"}
+	require.NoError(t, s.SaveShoppingList(ctx, &ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, "parent"))
+	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+	p.ParentHash = "parent"
+	require.NoError(t, s.SaveParams(ctx, p))
+	_, err := s.saveMenuPlan(ctx, p.Hash(), &ai.MenuPlan{Plans: []ai.RecipePlan{{DishFormat: "salad"}}})
+	require.NoError(t, err)
+	require.NoError(t, s.generationStatuses.Start(ctx, p.Hash(), ""))
+	list, err := s.listForRegeneration(ctx, p.Hash())
+	require.NoError(t, err)
+	require.Len(t, list.Plan.Plans, 1)
+	require.NoError(t, s.saveRecipeSelection(ctx, "user", p.Hash(), recipeSelection{DismissedHashes: []string{"soup"}}))
+	next, err := s.paramsForAction(ctx, p.Hash(), "user", "", list)
+	require.NoError(t, err)
+	require.Equal(t, []ai.Recipe{recipe}, next.Dismissed)
+	card := httptest.NewRecorder()
+	s.writePlanCard(ctx, card, p.Hash(), "soup", false)
+	require.Contains(t, card.Body.String(), recipe.Title)
 }
