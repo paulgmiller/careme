@@ -80,10 +80,6 @@ type RecipePlan struct {
 	DishFormat       string       `json:"dish_format" yaml:"dish_format"`
 	SideVegetable    string       `json:"side_vegetable" yaml:"side_vegetable"`
 	Category         MealCategory `json:"category" yaml:"category"`
-
-	// Only set when carrying a finished meal into another menu.
-	ReviewedRecipeHash string `json:"reviewed_recipe_hash,omitempty" yaml:"-" jsonschema:"-"`
-
 	// so generic this is directive, user instructions, servings, time? Split it up?
 	RecipeInstructions []string `json:"recipe_instructions" yaml:"recipe_instructions,omitempty"`
 }

@@ -168,6 +168,15 @@ func (ss *Store) recipe(ctx context.Context, id string) (RecipeProgress, error) 
 	return progress, nil
 }
 
+// InitRecipe preserves existing progress when another menu shares this meal.
+func (ss *Store) InitRecipe(ctx context.Context, id string, initial RecipeProgress) error {
+	err := ss.saveRecipe(ctx, id, initial, cache.IfNoneMatch())
+	if errors.Is(err, cache.ErrAlreadyExists) {
+		return nil
+	}
+	return err
+}
+
 // ReuseRecipe returns a reviewed hash or waits for the original worker.
 // An empty hash authorizes the caller to generate this meal.
 func (ss *Store) ReuseRecipe(ctx context.Context, id string, inherited, retry bool) (string, error) {
@@ -212,11 +221,7 @@ func (ss *Store) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) e
 		if plan.GenerationID == "" {
 			return fmt.Errorf("menu %s contains a meal without a generation ID", hash)
 		}
-		if plan.ReviewedRecipeHash != "" {
-			continue
-		}
-		err := ss.saveRecipe(ctx, plan.GenerationID, RecipeProgress{StartedAt: ss.now().UTC()}, cache.IfNoneMatch())
-		if err != nil && !errors.Is(err, cache.ErrAlreadyExists) {
+		if err := ss.InitRecipe(ctx, plan.GenerationID, RecipeProgress{StartedAt: ss.now().UTC()}); err != nil {
 			return fmt.Errorf("initialize meal %s: %w", plan.GenerationID, err)
 		}
 	}
@@ -268,9 +273,6 @@ func (ss *Store) Load(ctx context.Context, hash string) (Status, error) {
 // Meals joins a saved menu with live recipe progress in display order.
 func (ss *Store) Meals(ctx context.Context, plans []ai.RecipePlan) ([]RecipeProgress, error) {
 	meals, err := parallelism.MapWithErrors(plans, func(plan ai.RecipePlan) (RecipeProgress, error) {
-		if plan.ReviewedRecipeHash != "" {
-			return RecipeProgress{Plan: plan, RecipeHash: plan.ReviewedRecipeHash, Reviewed: true}, nil
-		}
 		progress, err := ss.recipe(ctx, plan.GenerationID)
 		progress.Plan = plan
 		return progress, err

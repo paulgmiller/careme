@@ -384,7 +384,6 @@ func TestMenuPlanSchemaExcludesResponseID(t *testing.T) {
 	client := NewClient(testAIConfig(config.DefaultRecipeModel), nil, nil)
 	body := mustJSON(t, client.menuSchema)
 	assert.NotContains(t, body, "generation_id")
-	assert.NotContains(t, body, "reviewed_recipe_hash")
 	if strings.Contains(body, "response_id") {
 		t.Fatalf("menu plan schema should not expose response_id to the model: %s", body)
 	}

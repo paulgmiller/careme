@@ -36,7 +36,6 @@ type generatorParams struct {
 	Saved     []ai.Recipe     `json:"saved_recipes,omitempty"`
 	Dismissed []ai.Recipe     `json:"dismissed_recipes,omitempty"`
 	Kept      []ai.RecipePlan `json:"kept,omitempty"`
-	retryPlan *ai.MenuPlan
 
 	// regeneration-only context from the origin params; not hashed
 	PriorSavedHashes               []string `json:"-"`

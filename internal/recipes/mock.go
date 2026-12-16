@@ -15,7 +15,7 @@ import (
 )
 
 type mock struct {
-	saver     recipeSaver
+	store     recipeStore
 	critiquer mockRecipeCritiquer
 	statuses  statusWriter
 	postJobs  postRecipe
@@ -25,8 +25,8 @@ type mockRecipeCritiquer interface {
 	CritiqueRecipe(ctx context.Context, recipe ai.Recipe) (*ai.RecipeCritique, error)
 }
 
-func NewMockGenerator(saver recipeSaver, critiquer mockRecipeCritiquer, statuses statusWriter, postJobs postRecipe) mock {
-	return mock{saver: saver, critiquer: critiquer, statuses: statuses, postJobs: postJobs}
+func NewMockGenerator(store recipeStore, critiquer mockRecipeCritiquer, statuses statusWriter, postJobs postRecipe) mock {
+	return mock{store: store, critiquer: critiquer, statuses: statuses, postJobs: postJobs}
 }
 
 func NewMockImageGen() mock {
@@ -401,8 +401,7 @@ var mockRecipes = []ai.Recipe{
 	},
 }
 
-func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
-	originHash := p.Hash()
+func mockMenu(p *generatorParams) *ai.MenuPlan {
 	// Keep the planning stage observable in local mock mode.
 	time.Sleep(100 * time.Millisecond)
 
@@ -416,7 +415,7 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 	plan := &ai.MenuPlan{}
 	categories := []ai.MealCategory{ai.MealCategoryHealthy, ai.MealCategoryFancy, ai.MealCategoryLocal, ai.MealCategoryDifferent}
 	seen := map[string]bool{}
-	for _, recipe := range append(p.Saved, p.Dismissed...) {
+	for _, recipe := range slices.Concat(p.Saved, p.Dismissed) {
 		seen[recipe.ComputeHash()] = true
 	}
 	for _, i := range rng.Perm(len(mockRecipes)) {
@@ -429,13 +428,14 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 		}
 		plan.Plans = append(plan.Plans, ai.RecipePlan{GenerationID: uuid.NewString(), Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
 	}
-	plan.Plans = append(plan.Plans, p.Kept...)
-	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
-		return nil, err
-	}
-	plan, err := m.saver.saveMenuPlan(ctx, originHash, plan)
+	return plan
+}
+
+func (m mock) generateRecipes(ctx context.Context, p *generatorParams, retry bool) (*ai.ShoppingList, error) {
+	originHash := p.Hash()
+	plan, err := getOrCreateMenuPlan(ctx, p, m.store, m.statuses, func() (*ai.MenuPlan, error) { return mockMenu(p), nil })
 	if err != nil {
-		return nil, fmt.Errorf("save mock menu plan: %w", err)
+		return nil, fmt.Errorf("prepare mock menu: %w", err)
 	}
 	selectedRecipes := make([]ai.Recipe, 0, len(plan.Plans)+len(p.Saved))
 	for _, meal := range plan.Plans {
@@ -455,7 +455,7 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 
 	for i, recipe := range selectedRecipes {
 		if i < len(plan.Plans) {
-			reused, err := reuseRecipe(ctx, plan.Plans[i], p, m.statuses, m.saver)
+			reused, err := m.store.recipeForGeneration(ctx, plan.Plans[i].GenerationID, p.Kept, retry)
 			if err != nil {
 				return nil, err
 			}
@@ -464,7 +464,7 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 				continue
 			}
 		}
-		if err := m.saver.saveRecipe(ctx, recipe); err != nil {
+		if err := m.store.saveRecipe(ctx, recipe); err != nil {
 			return nil, err
 		}
 		if m.critiquer != nil {

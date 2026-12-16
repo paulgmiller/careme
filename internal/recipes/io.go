@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"careme/internal/ai"
 	"careme/internal/cache"
 	"careme/internal/recipes/feedback"
+	"careme/internal/recipes/status"
 
 	"github.com/samber/lo"
 )
@@ -61,6 +63,23 @@ func (rio recipeio) menuPlanFromCache(ctx context.Context, hash string) (*ai.Men
 		return nil, fmt.Errorf("decode menu plan for %s: %w", hash, err)
 	}
 	return &menu, nil
+}
+
+func (rio recipeio) recipeForGeneration(ctx context.Context, id string, kept []ai.RecipePlan, retry bool) (*ai.Recipe, error) {
+	inherited := slices.ContainsFunc(kept, func(meal ai.RecipePlan) bool { return meal.GenerationID == id })
+	if !inherited && !retry {
+		return nil, nil
+	}
+	hash, err := status.NewStore(rio.Cache).ReuseRecipe(ctx, id, inherited, retry)
+	if err != nil || hash == "" {
+		return nil, err
+	}
+	recipe, err := rio.SingleFromCache(ctx, hash)
+	if err != nil {
+		return nil, fmt.Errorf("load reviewed meal %s: %w", id, err)
+	}
+	recipe.PlanHash = id
+	return recipe, nil
 }
 
 func (rio recipeio) SingleFromCache(ctx context.Context, hash string) (*ai.Recipe, error) {

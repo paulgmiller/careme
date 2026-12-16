@@ -73,7 +73,7 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	currentList, err := s.listForRegeneration(ctx, hash)
+	currentList, finished, err := s.listForRegeneration(ctx, hash)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "hash", hash)
 		return
@@ -83,7 +83,18 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
 	}
-	p.Kept = keptPlans(currentList.Plan.Plans, p)
+	p.Kept = keptPlans(currentList.Plan.Plans, p, finished)
+	if finished != nil {
+		// Mail and campaign menus have no interactive progress until someone tries again.
+		progress := status.NewStore(s.Cache)
+		for _, plan := range p.Kept {
+			meal := status.RecipeProgress{Reviewed: true, RecipeHash: finished[plan.GenerationID]}
+			if err := progress.InitRecipe(ctx, plan.GenerationID, meal); err != nil {
+				httpx.InternalError(ctx, w, err, "failed to initialize kept meal", "hash", hash, "meal", plan.GenerationID)
+				return
+			}
+		}
+	}
 	AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
 	newHash := p.Hash()
 
@@ -95,7 +106,7 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "save params for regeneration", "hash", newHash)
 		return
 	}
-	if err := s.kickgeneration(ctx, p, currentUser.ID); err != nil {
+	if err := s.kickgeneration(ctx, p, currentUser.ID, false); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", newHash)
 		return
 	}
@@ -185,53 +196,48 @@ func (s *server) mealsInProgress(ctx context.Context, hash string) (*ai.MenuPlan
 }
 
 // listForRegeneration uses the persisted plan while its recipes are still being written.
-func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.ShoppingList, error) {
+func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.ShoppingList, map[string]string, error) {
 	list, err := s.FromCache(ctx, hash)
 	if err == nil {
 		if list.Plan == nil {
-			return nil, fmt.Errorf("shopping list %s has no menu plan", hash)
+			return nil, nil, fmt.Errorf("shopping list %s has no menu plan", hash)
 		}
 		// Finalization can omit meals from the original plan.
 		ready := make(map[string]string)
 		for _, recipe := range list.Recipes {
 			ready[recipe.PlanHash] = recipe.ComputeHash()
 		}
-		list.Plan.Plans = lo.FilterMap(list.Plan.Plans, func(plan ai.RecipePlan, _ int) (ai.RecipePlan, bool) {
-			plan.ReviewedRecipeHash = ready[plan.GenerationID]
-			return plan, plan.ReviewedRecipeHash != ""
-		})
-		return list, nil
+		return list, ready, nil
 	}
 	if !errors.Is(err, cache.ErrNotFound) {
-		return nil, err
+		return nil, nil, err
 	}
 	plan, meals, err := s.mealsInProgress(ctx, hash)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	list = &ai.ShoppingList{Plan: plan}
-	for i, meal := range meals {
+	for _, meal := range meals {
 		if meal.Reviewed {
-			plan.Plans[i].ReviewedRecipeHash = meal.RecipeHash
 			recipe, err := s.SingleFromCache(ctx, meal.RecipeHash)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			recipe.PlanHash = meal.Plan.GenerationID
 			list.Recipes = append(list.Recipes, *recipe)
 		}
 	}
-	return list, nil
+	return list, nil, nil
 }
 
 // Keep the original generation IDs so each list can follow its own meals directly.
-func keptPlans(plans []ai.RecipePlan, p *generatorParams) []ai.RecipePlan {
+func keptPlans(plans []ai.RecipePlan, p *generatorParams, finished map[string]string) []ai.RecipePlan {
 	excluded := make(map[string]bool)
 	for _, r := range slices.Concat(p.Saved, p.Dismissed) {
 		excluded[r.PlanHash] = true
 	}
 	return lo.Filter(plans, func(plan ai.RecipePlan, _ int) bool {
-		return !excluded[plan.GenerationID]
+		return !excluded[plan.GenerationID] && (finished == nil || finished[plan.GenerationID] != "")
 	})
 }
 
@@ -257,8 +263,7 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	}
 	originalSelection := selectionFromSaved(baseParams.Saved)
 	selection = originalSelection.override(selection)
-	all := append(params.Saved, params.Dismissed...)
-	all = append(all, currentList.Recipes...)
+	all := slices.Concat(params.Saved, params.Dismissed, currentList.Recipes)
 	localRecipes := lo.SliceToMap(all,
 		func(r ai.Recipe) (string, *ai.Recipe) {
 			return r.ComputeHash(), &r
@@ -594,7 +599,7 @@ func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 
 	hash := p.Hash()
 
-	if err := s.kickgeneration(ctx, p, currentUser.ID); err != nil {
+	if err := s.kickgeneration(ctx, p, currentUser.ID, false); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
 		return
 	}
@@ -631,12 +636,7 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	p.retryPlan, err = s.menuPlanFromCache(ctx, hash)
-	if err != nil && !errors.Is(err, cache.ErrNotFound) {
-		httpx.InternalError(ctx, w, err, "failed to load menu for retry", "hash", hash)
-		return
-	}
-	if err := s.kickgeneration(ctx, p, userID); err != nil {
+	if err := s.kickgeneration(ctx, p, userID, true); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
 		return
 	}
@@ -682,7 +682,7 @@ func augmentParamsFromUserAt(ctx context.Context, user utypes.User, fio feedback
 	p.Directive = user.Directive
 }
 
-func (s *server) kickgeneration(ctx context.Context, p *generatorParams, userID string) error {
+func (s *server) kickgeneration(ctx context.Context, p *generatorParams, userID string, retry bool) error {
 	hash := p.Hash()
 	if err := s.generationStatuses.Start(ctx, hash, status.InitialMessage); err != nil {
 		return fmt.Errorf("start generation status %w", err)
@@ -690,7 +690,7 @@ func (s *server) kickgeneration(ctx context.Context, p *generatorParams, userID 
 	ctx = context.WithoutCancel(ctx)
 	s.wg.Go(func() {
 		slog.InfoContext(ctx, "generating cached recipes", "params", p.String(), "hash", hash)
-		shoppingList, err := s.generator.GenerateRecipes(ctx, p)
+		shoppingList, err := s.generator.generateRecipes(ctx, p, retry)
 		if err != nil {
 			slog.ErrorContext(ctx, "generate error", "error", err)
 			if statusErr := s.generationStatuses.Fail(ctx, hash, err); statusErr != nil {
