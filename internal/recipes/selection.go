@@ -31,6 +31,10 @@ func (s *recipeSelection) markSaved(recipeHash string) {
 		return
 	}
 	s.SavedHashes = lo.Uniq(append(s.SavedHashes, hash))
+	s.clearDismissal(hash)
+}
+
+func (s *recipeSelection) clearDismissal(hash string) {
 	s.DismissedHashes = lo.Filter(s.DismissedHashes, func(v string, _ int) bool { return v != hash })
 }
 

@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -66,23 +65,28 @@ func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "unable to load account", "operation", "save recipe")
 		return
 	}
+	selection, err := s.loadRecipeSelection(ctx, currentUser.ID, shoppingListHash)
+	if err != nil {
+		httpx.InternalError(ctx, w, err, "failed to load recipe selection")
+		return
+	}
 	if pending {
-		// A plan dismissal is undone without adding the recipe, even after review.
-		selection, err := s.loadRecipeSelection(ctx, currentUser.ID, shoppingListHash)
-		if err != nil {
-			httpx.InternalError(ctx, w, err, "failed to load recipe selection")
-			return
-		}
-		selection.DismissedHashes = slices.DeleteFunc(selection.DismissedHashes, func(hash string) bool { return hash == recipeHash })
-		if err := s.saveRecipeSelection(ctx, currentUser.ID, shoppingListHash, selection); err != nil {
-			httpx.InternalError(ctx, w, err, "failed to restore planned recipe")
-			return
-		}
+		// Undo a plan dismissal without adding the recipe, even after review.
+		selection.clearDismissal(recipeHash)
+	} else {
+		selection.markSaved(recipeHash)
+	}
+	if err := s.saveRecipeSelection(ctx, currentUser.ID, shoppingListHash, selection); err != nil {
+		httpx.InternalError(ctx, w, err, "failed to save recipe selection")
+		return
+	}
+
+	if pending {
 		r.URL = &url.URL{Path: "/recipes", RawQuery: url.Values{queryArgHash: {shoppingListHash}}.Encode()}
 		s.handleRecipes(w, r)
 		return
 	}
-	recipe, err := s.saveRecipeForUser(ctx, currentUser, shoppingListHash, recipeHash)
+	recipe, err := s.saveRecipeForUser(ctx, currentUser, recipeHash)
 	if err != nil {
 		if errors.Is(err, cache.ErrNotFound) {
 			http.Error(w, "recipe not found", http.StatusNotFound)
@@ -97,16 +101,7 @@ func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *server) saveRecipeForUser(ctx context.Context, currentUser *utypes.User, shoppingListHash, recipeHash string) (*ai.Recipe, error) {
-	selection, err := s.loadRecipeSelection(ctx, currentUser.ID, shoppingListHash)
-	if err != nil {
-		return nil, fmt.Errorf("load recipe selection: %w", err)
-	}
-	selection.markSaved(recipeHash)
-	if err := s.saveRecipeSelection(ctx, currentUser.ID, shoppingListHash, selection); err != nil {
-		return nil, fmt.Errorf("save recipe selection: %w", err)
-	}
-
+func (s *server) saveRecipeForUser(ctx context.Context, currentUser *utypes.User, recipeHash string) (*ai.Recipe, error) {
 	recipe, err := s.SingleFromCache(ctx, recipeHash)
 	if err != nil {
 		return nil, fmt.Errorf("load recipe: %w", err)

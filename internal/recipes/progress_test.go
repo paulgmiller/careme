@@ -384,13 +384,16 @@ func TestHidePlannedMeal(t *testing.T) {
 	assert.Equal(t, []string{meal.ComputeHash()}, selection.DismissedHashes)
 	assert.Empty(t, selection.SavedHashes)
 
+	saladHash := plan.Plans[1].ComputeHash()
+	require.Equal(t, http.StatusOK, post(saladHash, "dismiss?pending").Code)
 	restore := func() {
 		rr := post(meal.ComputeHash(), "save?pending")
 		assert.Empty(t, rr.Header().Get("HX-Trigger"))
 		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 		selection, err := s.loadRecipeSelection(ctx, "mock-clerk-user-id", hash)
 		require.NoError(t, err)
-		assert.True(t, selection.empty())
+		assert.Equal(t, []string{saladHash}, selection.DismissedHashes)
+		assert.Empty(t, selection.SavedHashes)
 		assert.NotContains(t, rr.Body.String(), "Recipe added")
 	}
 	restore()
