@@ -151,6 +151,7 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 
 func plannedRecipe(plan ai.RecipePlan) *ai.Recipe {
 	return &ai.Recipe{
+		PlanHash:    plan.GenerationID,
 		Title:       strings.TrimSpace(plan.Cuisine + " " + plan.DishFormat),
 		Description: "using " + plan.AnchorIngredient + " and " + plan.SideVegetable,
 	}

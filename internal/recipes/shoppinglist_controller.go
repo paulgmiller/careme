@@ -54,6 +54,10 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil {
 		if errors.Is(err, auth.ErrNoSession) {
+			if instructions == "" {
+				http.Error(w, "add a chef note to try again", http.StatusBadRequest)
+				return
+			}
 			if !guest.UseShoppingList(w, r) {
 				redirectToAccountRequired(
 					w,
@@ -83,13 +87,23 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
 	}
-	if len(p.Dismissed) == 0 {
-		p.Dismissed = recipesNotSaved(currentList.Recipes, p.Saved)
+	if instructions == "" && len(p.Dismissed) == 0 {
+		http.Error(w, "hide a meal or add a chef note to try again", http.StatusBadRequest)
+		return
+	}
+	p.Kept, err = s.keptPlans(ctx, currentList, p)
+	if err != nil {
+		httpx.InternalError(ctx, w, err, "failed to keep meals", "hash", hash)
+		return
 	}
 	AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
 	newHash := p.Hash()
 
-	if err := s.SaveParams(ctx, p); err != nil && !errors.Is(err, ErrAlreadyExists) {
+	if err := s.SaveParams(ctx, p); err != nil {
+		if errors.Is(err, ErrAlreadyExists) {
+			redirectToHash(w, r, newHash)
+			return
+		}
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "save params for regeneration", "hash", newHash)
 		return
 	}
@@ -108,17 +122,6 @@ func shoppingListArgs(args map[string]string) string {
 		}
 	}
 	return "/recipes?" + values.Encode()
-}
-
-func recipesNotSaved(recipes []ai.Recipe, saved []ai.Recipe) []ai.Recipe {
-	savedByHash := make(map[string]struct{}, len(saved))
-	for _, recipe := range saved {
-		savedByHash[recipe.ComputeHash()] = struct{}{}
-	}
-	return lo.Filter(recipes, func(recipe ai.Recipe, _ int) bool {
-		_, ok := savedByHash[recipe.ComputeHash()]
-		return !ok
-	})
 }
 
 func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
@@ -200,6 +203,21 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 		if list.Plan == nil {
 			return nil, fmt.Errorf("shopping list %s has no menu plan", hash)
 		}
+		plans := make(map[string]ai.RecipePlan)
+		for _, plan := range list.Plan.Plans {
+			plans[plan.GenerationID] = plan
+		}
+		list.Plan.Plans = nil
+		for i := range list.Recipes {
+			r := &list.Recipes[i]
+			plan, ok := plans[r.PlanHash]
+			if !ok || r.PlanHash == "" {
+				// Older lists and previously saved recipes may have no plan.
+				plan = ai.RecipePlan{DishFormat: r.Title, GenerationID: status.ID(hash, r.ComputeHash())}
+				r.PlanHash = plan.GenerationID
+			}
+			list.Plan.Plans = append(list.Plan.Plans, plan)
+		}
 		return list, nil
 	}
 	if !errors.Is(err, cache.ErrNotFound) {
@@ -216,10 +234,41 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 			if err != nil {
 				return nil, err
 			}
+			recipe.PlanHash = meal.Plan.GenerationID
 			list.Recipes = append(list.Recipes, *recipe)
 		}
 	}
 	return list, nil
+}
+
+// Keep the original generation IDs so each list can follow its own meals directly.
+func (s *server) keptPlans(ctx context.Context, list *ai.ShoppingList, p *generatorParams) ([]ai.RecipePlan, error) {
+	excluded := make(map[string]bool)
+	for _, r := range slices.Concat(p.Saved, p.Dismissed) {
+		excluded[r.ComputeHash()] = true
+		excluded[r.PlanHash] = true
+	}
+	ready := make(map[string]string)
+	for _, r := range list.Recipes {
+		ready[r.PlanHash] = r.ComputeHash()
+	}
+	progress := status.NewStore(s.Cache)
+	var kept []ai.RecipePlan
+	for _, plan := range list.Plan.Plans {
+		id := plan.GenerationID
+		recipeHash := ready[id]
+		if excluded[id] || recipeHash != "" && excluded[recipeHash] {
+			continue
+		}
+		if recipeHash != "" {
+			// Older and campaign lists may have no interactive status.
+			if err := progress.RememberReviewed(ctx, id, recipeHash); err != nil {
+				return nil, err
+			}
+		}
+		kept = append(kept, plan)
+	}
+	return kept, nil
 }
 
 // paramsForAction merges old params saved recipes with current saved/dismissed selection into new params.
@@ -235,6 +284,7 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	}
 
 	params := *baseParams
+	params.Kept = nil
 	params.Instructions = instructions
 	params.PriorSavedHashes = lo.Map(baseParams.Saved, func(r ai.Recipe, _ int) string { return r.ComputeHash() })
 	if currentList.Plan != nil {
@@ -617,6 +667,11 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	p.retryPlan, err = s.menuPlanFromCache(ctx, hash)
+	if err != nil && !errors.Is(err, cache.ErrNotFound) {
+		httpx.InternalError(ctx, w, err, "failed to load menu for retry", "hash", hash)
+		return
+	}
 	if err := s.kickgeneration(ctx, p, userID); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
 		return

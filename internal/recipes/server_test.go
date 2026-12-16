@@ -2555,8 +2555,9 @@ func TestHandleRegenerate_GuestUsesRemainingGenerationAndRedirects(t *testing.T)
 	require.Equal(t, "resp-menu-original", captured.PreviousMenuPlanResponseID)
 	require.Equal(t, "careme:store-day:v1:test", captured.PreviousMenuPlanPromptCacheKey)
 	require.Empty(t, captured.Saved)
-	require.Len(t, captured.Dismissed, 1)
-	require.Equal(t, recipe.ComputeHash(), captured.Dismissed[0].ComputeHash())
+	require.Empty(t, captured.Dismissed)
+	require.Len(t, captured.Kept, 1)
+	require.Equal(t, recipe.Title, captured.Kept[0].DishFormat)
 	require.Empty(t, captured.LastRecipes)
 }
 
@@ -2572,6 +2573,36 @@ func TestHandleRegenerate_PreparationFailureReturnsInternalServerError(t *testin
 
 	require.Equal(t, http.StatusInternalServerError, rr.Code)
 	require.Equal(t, "failed to prepare regeneration\n", rr.Body.String())
+}
+
+func TestHandleRegenerateSkipsEmptyOrCachedRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		clerk  auth.AuthClient
+		note   string
+		status int
+	}{
+		{"empty", auth.DefaultMock(), "", http.StatusBadRequest},
+		{"guest whitespace", noSessionAuth{}, "  ", http.StatusBadRequest},
+		{"same note", auth.DefaultMock(), "vegetarian", http.StatusSeeOther},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			generator := &captureKickgenerationGenerator{}
+			s := newTestServer(t, withTestClerk(tc.clerk), withTestGenerator(generator))
+			p := DefaultParams(&locations.Location{ID: "70001001"}, time.Now())
+			p.Instructions = "vegetarian"
+			require.NoError(t, s.SaveParams(t.Context(), p))
+			require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Plan: &ai.MenuPlan{ResponseID: "menu"}}, p.Hash()))
+			req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate?instructions="+url.QueryEscape(tc.note), nil)
+			req.SetPathValue("hash", p.Hash())
+			rr := httptest.NewRecorder()
+			s.handleRegenerate(rr, req)
+			s.Wait()
+			require.Equal(t, tc.status, rr.Code)
+			require.Empty(t, rr.Result().Cookies())
+			require.Nil(t, generator.LastParams())
+		})
+	}
 }
 
 func TestHandleRegenerate_GuestStartsAllowanceWhenCookieMissing(t *testing.T) {
@@ -2590,7 +2621,7 @@ func TestHandleRegenerate_GuestStartsAllowanceWhenCookieMissing(t *testing.T) {
 		Recipes: []ai.Recipe{{Title: "Original dinner"}}, Plan: &ai.MenuPlan{ResponseID: "menu"},
 	}, p.Hash()))
 
-	req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate", nil)
+	req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate?instructions=vegetarian", nil)
 	req.SetPathValue("hash", p.Hash())
 	rr := httptest.NewRecorder()
 
@@ -2650,7 +2681,7 @@ func TestHandleRegenerate_GuestHTMXRedirectsToSignInWhenCookieLimitReached(t *te
 		withTestClerk(noSessionAuth{}),
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/recipes/origin-hash/regenerate", nil)
+	req := httptest.NewRequest(http.MethodPost, "/recipes/origin-hash/regenerate?instructions=vegetarian", nil)
 	req.Header.Set("HX-Request", "true")
 	req.AddCookie(&http.Cookie{Name: guest.ShoppingListCookieName, Value: "2"})
 	req.SetPathValue("hash", "origin-hash")
@@ -2659,7 +2690,7 @@ func TestHandleRegenerate_GuestHTMXRedirectsToSignInWhenCookieLimitReached(t *te
 	s.handleRegenerate(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code)
-	returnTo := shoppingListArgs(map[string]string{queryArgHash: "origin-hash"})
+	returnTo := shoppingListArgs(map[string]string{queryArgHash: "origin-hash", queryArgInstructions: "vegetarian"})
 	if got, want := rr.Header().Get("HX-Redirect"), auth.AccountRequiredPath(auth.AccountRequiredGenerationLimit, returnTo); got != want {
 		t.Fatalf("expected HX-Redirect %q, got %q", want, got)
 	}
@@ -2704,7 +2735,7 @@ func TestHandleRecipes_ReturnFromSignInPreservesChefNoteWithoutRegenerating(t *t
 	}
 }
 
-func TestHandleRegenerate_PassesPriorSavedHashesAndDismissesUnsavedRecipesToGenerator(t *testing.T) {
+func TestHandleRegenerate_PassesPriorSavedHashesAndKeepsUnsavedRecipes(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	storage := users.NewStorage(cacheStore)
@@ -2730,7 +2761,7 @@ func TestHandleRegenerate_PassesPriorSavedHashesAndDismissesUnsavedRecipesToGene
 	saveRecipesForOrigin(t, s, originHash, alreadySaved, newlySaved, available)
 	if err := s.SaveShoppingList(t.Context(), &ai.ShoppingList{
 		Recipes: []ai.Recipe{alreadySaved, newlySaved, available},
-		Plan:    &ai.MenuPlan{ResponseID: "resp-menu-old"},
+		Plan:    &ai.MenuPlan{ResponseID: "resp-menu-old", Plans: []ai.RecipePlan{{DishFormat: "Soup"}, {DishFormat: "Salad"}}},
 	}, originHash); err != nil {
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
@@ -2771,9 +2802,10 @@ func TestHandleRegenerate_PassesPriorSavedHashesAndDismissesUnsavedRecipesToGene
 	if len(captured.Saved) != 2 {
 		t.Fatalf("expected both current saved recipes, got %#v", captured.Saved)
 	}
-	if len(captured.Dismissed) != 1 || captured.Dismissed[0].ComputeHash() != available.ComputeHash() {
-		t.Fatalf("expected only unsaved current recipes to be dismissed, got %#v", captured.Dismissed)
-	}
+	require.Empty(t, captured.Dismissed)
+	require.Len(t, captured.Kept, 1)
+	require.Equal(t, available.Title, captured.Kept[0].DishFormat)
+	require.NotEmpty(t, captured.Kept[0].GenerationID)
 }
 
 func TestHandleRegenerate_AllRecipesSavedDoesNotCarryBaseDismissed(t *testing.T) {

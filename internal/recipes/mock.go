@@ -410,6 +410,9 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 	// Create a new random generator with current time as seed
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 	toGenerate := 3 - len(p.Saved)
+	if len(p.Kept) > 0 || len(p.Dismissed) > 0 {
+		toGenerate = max(1, len(p.Dismissed))
+	}
 	plan := &ai.MenuPlan{}
 	categories := []ai.MealCategory{ai.MealCategoryHealthy, ai.MealCategoryFancy, ai.MealCategoryLocal, ai.MealCategoryDifferent}
 	seen := map[string]bool{}
@@ -421,11 +424,12 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 			break
 		}
 		recipe := mockRecipes[i]
-		if seen[recipe.ComputeHash()] {
+		if seen[recipe.ComputeHash()] || slices.ContainsFunc(p.Kept, func(meal ai.RecipePlan) bool { return meal.Cuisine == recipe.Title }) {
 			continue
 		}
 		plan.Plans = append(plan.Plans, ai.RecipePlan{GenerationID: uuid.NewString(), Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
 	}
+	plan.Plans = append(plan.Plans, p.Kept...)
 	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
 		return nil, err
 	}
@@ -450,6 +454,16 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 	selectedRecipes = append(selectedRecipes, p.Saved...)
 
 	for i, recipe := range selectedRecipes {
+		if i < len(plan.Plans) {
+			reused, err := reuseRecipe(ctx, plan.Plans[i], p, m.statuses, m.saver)
+			if err != nil {
+				return nil, err
+			}
+			if reused != nil {
+				selectedRecipes[i] = *reused
+				continue
+			}
+		}
 		if err := m.saver.saveRecipe(ctx, recipe); err != nil {
 			return nil, err
 		}

@@ -98,6 +98,10 @@ func (fixedStaplesService) FetchWines(context.Context, string, []string, time.Ti
 
 type noopRecipeSaver struct{}
 
+func (noopRecipeSaver) SingleFromCache(context.Context, string) (*ai.Recipe, error) {
+	panic("unexpected recipe lookup")
+}
+
 type captureRecipeSaver struct {
 	noopRecipeSaver
 	mu      sync.Mutex

@@ -35,6 +35,7 @@ type staplesService interface {
 }
 
 type recipeSaver interface {
+	SingleFromCache(context.Context, string) (*ai.Recipe, error)
 	saveMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error)
 	saveRecipe(ctx context.Context, recipes ai.Recipe) error
 }
@@ -45,6 +46,7 @@ type recipeCritiquer interface {
 }
 
 type statusWriter interface {
+	ReuseRecipe(ctx context.Context, id string, inherited, retry bool) (string, error)
 	RecipeFailed(ctx context.Context, id string, err error) error
 	Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error
 	RecipeReady(ctx context.Context, id, recipeHash string) error
@@ -55,6 +57,10 @@ type statusWriter interface {
 // NoProgress disables interactive progress for campaign/mail jobs, whose lifetime
 // is controlled by their job context rather than the interactive status timeout.
 type NoProgress struct{}
+
+func (NoProgress) ReuseRecipe(context.Context, string, bool, bool) (string, error) {
+	return "", fmt.Errorf("recipe reuse requires interactive progress")
+}
 
 func (NoProgress) RecipeFailed(context.Context, string, error) error   { return nil }
 func (NoProgress) Plan(context.Context, string, []ai.RecipePlan) error { return nil }
@@ -124,25 +130,28 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		return nil, fmt.Errorf("failed to get staples: %w", err)
 	}
 
-	var menuPlan *ai.MenuPlan
-	if regenerating {
-		menuPlan, err = g.replacementMenuPlan(ctx, p)
-		if err != nil {
-			return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
+	menuPlan := p.retryPlan
+	if menuPlan == nil {
+		if regenerating {
+			menuPlan, err = g.replacementMenuPlan(ctx, p)
+			if err != nil {
+				return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
+			}
+		} else {
+			menuPlan, err = g.initialMenuPlan(ctx, hash, p, ingredients)
+			if err != nil {
+				return nil, fmt.Errorf("failed to plan recipe variety: %w", err)
+			}
 		}
-	} else {
-		menuPlan, err = g.initialMenuPlan(ctx, hash, p, ingredients)
-		if err != nil {
-			return nil, fmt.Errorf("failed to plan recipe variety: %w", err)
-		}
-	}
 
-	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
-		return nil, fmt.Errorf("initialize meal progress: %w", err)
-	}
-	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, menuPlan)
-	if err != nil {
-		return nil, fmt.Errorf("save menu plan: %w", err)
+		menuPlan.Plans = append(menuPlan.Plans, p.Kept...)
+		if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
+			return nil, fmt.Errorf("initialize meal progress: %w", err)
+		}
+		menuPlan, err = g.saver.saveMenuPlan(ctx, hash, menuPlan)
+		if err != nil {
+			return nil, fmt.Errorf("save menu plan: %w", err)
+		}
 	}
 	menuResponse := menuPlan.ResponseRef()
 
@@ -150,6 +159,9 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 
 	ingMap := inputIngredientMap(ingredients)
 	results, err := parallelism.MapWithErrors(menuPlan.Plans, func(plan ai.RecipePlan) (_ *ai.Recipe, workerErr error) {
+		if recipe, err := reuseRecipe(ctx, plan, p, g.statusWriter, g.saver); err != nil || recipe != nil {
+			return recipe, err
+		}
 		defer func() {
 			if workerErr != nil {
 				if err := g.statusWriter.RecipeFailed(context.WithoutCancel(ctx), plan.GenerationID, workerErr); err != nil {
@@ -200,6 +212,23 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		Recipes: append(lo.FromSlicePtr(results), p.Saved...),
 		Plan:    menuPlan,
 	}, nil
+}
+
+func reuseRecipe(ctx context.Context, plan ai.RecipePlan, p *generatorParams, progress statusWriter, saver recipeSaver) (*ai.Recipe, error) {
+	inherited := slices.ContainsFunc(p.Kept, func(kept ai.RecipePlan) bool { return kept.GenerationID == plan.GenerationID })
+	if !inherited && p.retryPlan == nil {
+		return nil, nil
+	}
+	hash, err := progress.ReuseRecipe(ctx, plan.GenerationID, inherited, p.retryPlan != nil)
+	if err != nil || hash == "" {
+		return nil, err
+	}
+	recipe, err := saver.SingleFromCache(ctx, hash)
+	if err != nil {
+		return nil, fmt.Errorf("load reviewed meal %s: %w", plan.GenerationID, err)
+	}
+	recipe.PlanHash = plan.GenerationID
+	return recipe, nil
 }
 
 func (p *generatorParams) isRegeneration() bool {

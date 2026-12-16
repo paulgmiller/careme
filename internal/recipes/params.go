@@ -33,8 +33,10 @@ type generatorParams struct {
 	// UserID         string      `json:"user_id,omitempty"`
 	// ideally this would be a section and we'd fetch titles and other things as needed
 	// as is this records a selectio at the time of a regeneration
-	Saved     []ai.Recipe `json:"saved_recipes,omitempty"`
-	Dismissed []ai.Recipe `json:"dismissed_recipes,omitempty"`
+	Saved     []ai.Recipe     `json:"saved_recipes,omitempty"`
+	Dismissed []ai.Recipe     `json:"dismissed_recipes,omitempty"`
+	Kept      []ai.RecipePlan `json:"kept,omitempty"`
+	retryPlan *ai.MenuPlan
 
 	// regeneration-only context from the origin params; not hashed
 	PriorSavedHashes               []string `json:"-"`
@@ -66,6 +68,9 @@ func (g *generatorParams) Hash() string {
 	fnv := cachekey.HashForStore(g.Location.ID, g.Date)
 	lo.Must(io.WriteString(fnv, g.Instructions)) // rethink this? if they're all in convo should we have one id and ability to walk back?
 	lo.Must(io.WriteString(fnv, g.Directive))
+	for _, plan := range g.Kept {
+		lo.Must(io.WriteString(fnv, "kept"+plan.GenerationID))
+	}
 	for _, saved := range g.Saved {
 		lo.Must(io.WriteString(fnv, "saved"+saved.ComputeHash()))
 	}
