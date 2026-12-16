@@ -81,32 +81,34 @@ func (s *server) parentMeals(ctx context.Context, p *generatorParams) ([]ai.Reci
 }
 
 // Replacement work runs immediately. Only publication waits for the kept meals.
-func (s *server) finishKept(ctx context.Context, p *generatorParams, list *ai.ShoppingList) error {
+func (s *server) waitForKeptRecipes(ctx context.Context, p *generatorParams) ([]ai.Recipe, error) {
 	for {
 		completed, slots, err := s.parentMeals(ctx, p)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if !slices.ContainsFunc(slots, func(slot status.Slot) bool { return !slot.Reviewed }) {
-			var recipes []ai.Recipe
-			for _, slot := range slots {
-				recipe, err := s.SingleFromCache(ctx, slot.RecipeHash)
-				if err != nil {
-					return fmt.Errorf("load carried recipe: %w", err)
-				}
-				// The content cache can contain the same recipe from a different plan.
-				recipe.PlanHash = slot.Plan.ComputeHash()
-				list.Plan.Plans = append(list.Plan.Plans, slot.Plan)
-				recipes = append(recipes, *recipe)
+		if len(slots) == 0 {
+			return completed, nil
+		}
+		if slices.ContainsFunc(slots, func(slot status.Slot) bool { return !slot.Reviewed }) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Second):
+				continue
 			}
-			recipes = append(recipes, completed...)
-			list.Recipes = slices.Insert(list.Recipes, len(list.Recipes)-len(p.Saved), recipes...)
-			return nil
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Second):
+
+		recipes := make([]ai.Recipe, 0, len(slots)+len(completed))
+		for _, slot := range slots {
+			recipe, err := s.SingleFromCache(ctx, slot.RecipeHash)
+			if err != nil {
+				return nil, fmt.Errorf("load carried recipe %s: %w", slot.RecipeHash, err)
+			}
+			// The content cache can contain the same recipe from a different plan.
+			recipe.PlanHash = slot.Plan.ComputeHash()
+			recipes = append(recipes, *recipe)
 		}
+		return append(recipes, completed...), nil
 	}
 }

@@ -728,9 +728,11 @@ func (s *server) generateAndSave(ctx context.Context, p *generatorParams, userID
 		return err
 	}
 	if p.ParentHash != "" {
-		if err := s.finishKept(ctx, p, list); err != nil {
+		kept, err := s.waitForKeptRecipes(ctx, p)
+		if err != nil {
 			return err
 		}
+		list.Recipes = slices.Insert(list.Recipes, len(list.Recipes)-len(p.Saved), kept...)
 	}
 	if err := s.SaveShoppingList(ctx, list, hash); err != nil && !errors.Is(err, cache.ErrAlreadyExists) {
 		return err

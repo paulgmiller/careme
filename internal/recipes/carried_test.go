@@ -76,7 +76,9 @@ func TestRegenerateKeepsOriginalWorkerAcrossPlans(t *testing.T) {
 	require.Len(t, result.Recipes, 3)
 	require.Equal(t, soup.ComputeHash(), result.Recipes[1].ComputeHash())
 	require.Equal(t, salad.ComputeHash(), result.Recipes[2].ComputeHash())
-	require.Equal(t, plans[1:], result.Plan.Plans[1:])
+	require.Equal(t, []ai.RecipePlan{{DishFormat: "tacos"}}, result.Plan.Plans)
+	require.Equal(t, plans[1].ComputeHash(), result.Recipes[1].PlanHash)
+	require.Equal(t, plans[2].ComputeHash(), result.Recipes[2].PlanHash)
 
 	// The same two meals now come from the completed middle list.
 	recipes, slots, err := s.parentMeals(ctx, third)
@@ -140,9 +142,9 @@ func TestKeptMealMatchesReorderedShoppingList(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, slots)
 	require.Equal(t, []ai.Recipe{second}, recipes)
-	result := &ai.ShoppingList{Plan: &ai.MenuPlan{}, Recipes: next.Saved}
-	require.NoError(t, s.finishKept(ctx, next, result))
-	require.Equal(t, []ai.Recipe{second, first}, result.Recipes)
+	kept, err := s.waitForKeptRecipes(ctx, next)
+	require.NoError(t, err)
+	require.Equal(t, []ai.Recipe{second}, kept)
 	views, err := shoppingRecipeViews(shoppingListViewInput{list: list, selection: recipeSelection{DismissedHashes: []string{soup.ComputeHash()}}})
 	require.NoError(t, err)
 	require.False(t, views[0].Dismissed)
