@@ -28,6 +28,7 @@ import (
 	"careme/internal/recipes"
 	"careme/internal/recipes/critique"
 	"careme/internal/recipes/prompts"
+	"careme/internal/recipes/status"
 	"careme/internal/users"
 
 	utypes "careme/internal/users/types"
@@ -105,7 +106,7 @@ func NewMailer(cfg *config.Config, providers providerFactory) (*mailer, error) {
 	aiConfig.ServiceTier = "flex"
 	aiClient := ai.NewClient(aiConfig, aiHTTPClient, prompts.NewCacheRecorder(cacheStore))
 	postJobs := recipes.PostRecipeJobs{recipes.NewRecipeImageGenerator(recipes.NewImageStore(imageCache), aiClient), recipes.NewRecipeWineGenerator(cacheStore, aiClient, staples)}
-	generator, err := recipes.NewGenerator(aiClient, mc, staples, recipes.NoProgress{}, recipes.IO(cacheStore), postJobs)
+	generator, err := recipes.NewGenerator(aiClient, mc, staples, status.Background{Store: status.NewStore(cacheStore)}, recipes.IO(cacheStore), postJobs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create recipe generator: %w", err)
 	}

@@ -168,8 +168,17 @@ func (ss *Store) recipe(ctx context.Context, id string) (RecipeProgress, error) 
 	return progress, nil
 }
 
-func (ss *Store) RememberReviewed(ctx context.Context, id, recipeHash string) error {
-	err := ss.saveRecipe(ctx, id, RecipeProgress{RecipeHash: recipeHash, Reviewed: true}, cache.IfNoneMatch())
+// Background records completed meals for reuse without imposing the interactive
+// generation timeout on campaign and mail jobs.
+type Background struct{ *Store }
+
+func (Background) Plan(context.Context, string, []ai.RecipePlan) error { return nil }
+func (Background) RecipeDraft(context.Context, string, string) error   { return nil }
+func (Background) Update(context.Context, string, string) error        { return nil }
+func (Background) RecipeFailed(context.Context, string, error) error   { return nil }
+
+func (b Background) RecipeReady(ctx context.Context, id, recipeHash string) error {
+	err := b.saveRecipe(ctx, id, RecipeProgress{RecipeHash: recipeHash, Reviewed: true}, cache.IfNoneMatch())
 	if errors.Is(err, cache.ErrAlreadyExists) {
 		return nil
 	}

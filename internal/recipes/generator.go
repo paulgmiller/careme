@@ -54,20 +54,6 @@ type statusWriter interface {
 	Update(ctx context.Context, hash string, message string) error
 }
 
-// NoProgress disables interactive progress for campaign/mail jobs, whose lifetime
-// is controlled by their job context rather than the interactive status timeout.
-type NoProgress struct{}
-
-func (NoProgress) ReuseRecipe(context.Context, string, bool, bool) (string, error) {
-	return "", fmt.Errorf("recipe reuse requires interactive progress")
-}
-
-func (NoProgress) RecipeFailed(context.Context, string, error) error   { return nil }
-func (NoProgress) Plan(context.Context, string, []ai.RecipePlan) error { return nil }
-func (NoProgress) RecipeReady(context.Context, string, string) error   { return nil }
-func (NoProgress) RecipeDraft(context.Context, string, string) error   { return nil }
-func (NoProgress) Update(context.Context, string, string) error        { return nil }
-
 type postRecipe interface {
 	RecipeReady(context.Context, ai.Recipe, string, time.Time) error
 }

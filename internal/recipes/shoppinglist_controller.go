@@ -83,11 +83,7 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
 	}
-	p.Kept, err = s.keptPlans(ctx, currentList, p)
-	if err != nil {
-		httpx.InternalError(ctx, w, err, "failed to keep meals", "hash", hash)
-		return
-	}
+	p.Kept = keptPlans(currentList.Plan.Plans, p)
 	AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
 	newHash := p.Hash()
 
@@ -195,21 +191,14 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 		if list.Plan == nil {
 			return nil, fmt.Errorf("shopping list %s has no menu plan", hash)
 		}
-		plans := make(map[string]ai.RecipePlan)
-		for _, plan := range list.Plan.Plans {
-			plans[plan.GenerationID] = plan
+		// Finalization can omit meals from the original plan.
+		inList := make(map[string]bool)
+		for _, recipe := range list.Recipes {
+			inList[recipe.PlanHash] = true
 		}
-		list.Plan.Plans = nil
-		for i := range list.Recipes {
-			r := &list.Recipes[i]
-			plan, ok := plans[r.PlanHash]
-			if !ok || r.PlanHash == "" {
-				// Older lists and previously saved recipes may have no plan.
-				plan = ai.RecipePlan{DishFormat: r.Title, GenerationID: status.ID(hash, r.ComputeHash())}
-				r.PlanHash = plan.GenerationID
-			}
-			list.Plan.Plans = append(list.Plan.Plans, plan)
-		}
+		list.Plan.Plans = slices.DeleteFunc(list.Plan.Plans, func(plan ai.RecipePlan) bool {
+			return !inList[plan.GenerationID]
+		})
 		return list, nil
 	}
 	if !errors.Is(err, cache.ErrNotFound) {
@@ -234,33 +223,14 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 }
 
 // Keep the original generation IDs so each list can follow its own meals directly.
-func (s *server) keptPlans(ctx context.Context, list *ai.ShoppingList, p *generatorParams) ([]ai.RecipePlan, error) {
+func keptPlans(plans []ai.RecipePlan, p *generatorParams) []ai.RecipePlan {
 	excluded := make(map[string]bool)
 	for _, r := range slices.Concat(p.Saved, p.Dismissed) {
-		excluded[r.ComputeHash()] = true
 		excluded[r.PlanHash] = true
 	}
-	ready := make(map[string]string)
-	for _, r := range list.Recipes {
-		ready[r.PlanHash] = r.ComputeHash()
-	}
-	progress := status.NewStore(s.Cache)
-	var kept []ai.RecipePlan
-	for _, plan := range list.Plan.Plans {
-		id := plan.GenerationID
-		recipeHash := ready[id]
-		if excluded[id] || recipeHash != "" && excluded[recipeHash] {
-			continue
-		}
-		if recipeHash != "" {
-			// Older and campaign lists may have no interactive status.
-			if err := progress.RememberReviewed(ctx, id, recipeHash); err != nil {
-				return nil, err
-			}
-		}
-		kept = append(kept, plan)
-	}
-	return kept, nil
+	return lo.Filter(plans, func(plan ai.RecipePlan, _ int) bool {
+		return !excluded[plan.GenerationID]
+	})
 }
 
 // paramsForAction merges old params saved recipes with current saved/dismissed selection into new params.
