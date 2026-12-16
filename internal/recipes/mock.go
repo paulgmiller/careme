@@ -439,6 +439,7 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 		recipe := mockRecipes[idx]
 		recipe.OriginHash = originHash
 		recipe.ResponseID = uuid.NewString()
+		recipe.PlanHash = meal.ComputeHash()
 		recipe.PlanCategory = meal.Category
 		slog.InfoContext(ctx, "adding", "title", recipe.Title)
 		selectedRecipes = append(selectedRecipes, recipe)
