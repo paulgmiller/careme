@@ -26,7 +26,6 @@ import (
 	"careme/internal/providerregistry"
 	"careme/internal/recipes"
 	"careme/internal/recipes/critique"
-	"careme/internal/recipes/status"
 	"careme/internal/routing"
 	"careme/internal/static"
 	"careme/internal/templates"
@@ -337,7 +336,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 
 	backgroundJobs := postJobs.Background()
 	t.Cleanup(backgroundJobs.Wait)
-	generator := recipes.NewMockGenerator(recipes.IO(cacheStore), critique.NewMock(cacheStore), status.NewStore(cacheStore), backgroundJobs)
+	generator := recipes.NewMockGenerator(recipes.IO(cacheStore), critique.NewMock(cacheStore), recipes.NewRecipeProgress(cacheStore), backgroundJobs)
 	centroids := locations.LoadCentroids()
 	locationBackends, err := providerregistry.NewFactory(cfg).NewLocationBackends(centroids)
 	if err != nil {

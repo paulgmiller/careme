@@ -15,8 +15,9 @@ import (
 )
 
 type mock struct {
-	generationStore
+	saver     recipeSaver
 	critiquer mockRecipeCritiquer
+	statuses  statusWriter
 	postJobs  postRecipe
 }
 
@@ -24,8 +25,8 @@ type mockRecipeCritiquer interface {
 	CritiqueRecipe(ctx context.Context, recipe ai.Recipe) (*ai.RecipeCritique, error)
 }
 
-func NewMockGenerator(store recipeStore, critiquer mockRecipeCritiquer, statuses generationProgress, postJobs postRecipe) mock {
-	return mock{generationStore: generationStore{progress: statuses, store: store}, critiquer: critiquer, postJobs: postJobs}
+func NewMockGenerator(saver recipeSaver, critiquer mockRecipeCritiquer, statuses statusWriter, postJobs postRecipe) mock {
+	return mock{saver: saver, critiquer: critiquer, statuses: statuses, postJobs: postJobs}
 }
 
 func NewMockImageGen() mock {
@@ -428,11 +429,11 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 		}
 		plan.Plans = append(plan.Plans, ai.RecipePlan{GenerationID: uuid.NewString(), Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
 	}
-	if err := m.progress.Plan(ctx, originHash, plan.Plans); err != nil {
+	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
 		return nil, err
 	}
 	plan.Plans = append(plan.Plans, p.Kept...)
-	plan, err := m.store.saveMenuPlan(ctx, originHash, plan)
+	plan, err := m.saver.saveMenuPlan(ctx, originHash, plan)
 	if err != nil {
 		return nil, fmt.Errorf("save mock menu plan: %w", err)
 	}
@@ -453,17 +454,15 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 	selectedRecipes = append(selectedRecipes, p.Saved...)
 
 	for i, recipe := range selectedRecipes {
-		if i < len(plan.Plans) {
-			reused, err := m.recipeForGeneration(ctx, plan.Plans[i].GenerationID, p.Kept)
+		if i < len(plan.Plans) && p.keeps(recipe.PlanHash) {
+			reused, err := m.statuses.recipeForGeneration(ctx, recipe.PlanHash)
 			if err != nil {
 				return nil, err
 			}
-			if reused != nil {
-				selectedRecipes[i] = *reused
-				continue
-			}
+			selectedRecipes[i] = *reused
+			continue
 		}
-		if err := m.store.saveRecipe(ctx, recipe); err != nil {
+		if err := m.saver.saveRecipe(ctx, recipe); err != nil {
 			return nil, err
 		}
 		if m.critiquer != nil {
@@ -476,7 +475,7 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 				return nil, err
 			}
 			time.Sleep(100 * time.Millisecond)
-			if err := m.progress.RecipeReady(ctx, recipe.PlanHash, recipe.ComputeHash()); err != nil {
+			if err := m.statuses.RecipeReady(ctx, recipe.PlanHash, recipe.ComputeHash()); err != nil {
 				return nil, err
 			}
 		}

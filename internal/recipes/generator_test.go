@@ -13,7 +13,6 @@ import (
 	"careme/internal/cache"
 	ingredientgrading "careme/internal/ingredients/grading"
 	"careme/internal/locations"
-	"careme/internal/recipes/status"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -98,10 +97,6 @@ func (fixedStaplesService) FetchWines(context.Context, string, []string, time.Ti
 
 type noopRecipeSaver struct{}
 
-func (noopRecipeSaver) SingleFromCache(context.Context, string) (*ai.Recipe, error) {
-	panic("unexpected recipe lookup")
-}
-
 type captureRecipeSaver struct {
 	noopRecipeSaver
 	mu      sync.Mutex
@@ -113,8 +108,8 @@ func newTestGenerator(
 	aiClient aiClient,
 	critiquer recipeCritiquer,
 	staples staplesService,
-	statuses generationProgress,
-	saver recipeStore,
+	statuses statusWriter,
+	saver recipeSaver,
 ) *generatorService {
 	t.Helper()
 	if critiquer == nil {
@@ -1104,7 +1099,7 @@ func TestGenerateRecipes_RetriesLowScoringGeneratedRecipesOnce(t *testing.T) {
 	}
 
 	saver := &captureRecipeSaver{}
-	progress := status.NewStore(cacheStore)
+	progress := NewRecipeProgress(cacheStore)
 	require.NoError(t, progress.Start(t.Context(), params.Hash(), ""))
 	g := newTestGenerator(t, aiStub, critiquer, &cachedStaplesService{cache: io, grader: ingredientgrading.NewManager(nil, nil, nil)}, progress, saver)
 
@@ -1539,7 +1534,7 @@ func TestGenerateRecipesPublishesDraftBeforeCritique(t *testing.T) {
 			initial := ai.Recipe{Title: "First dinner", ResponseID: "first-response"}
 			revised := ai.Recipe{Title: "Revised dinner", ResponseID: "revised-response"}
 			store := cache.NewInMemoryCache()
-			progress := status.NewStore(store)
+			progress := NewRecipeProgress(store)
 			saver := IO(store)
 			require.NoError(t, progress.Start(t.Context(), params.Hash(), ""))
 			critiquer := &captureCritiqueService{fn: func(recipe ai.Recipe) (*ai.RecipeCritique, error) {
@@ -1634,7 +1629,7 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 				p.PreviousMenuPlanResponseID = "prior"
 			}
 			cacheStore := cache.NewInMemoryCache()
-			rio, progress := IO(cacheStore), status.NewStore(cacheStore)
+			rio, progress := IO(cacheStore), NewRecipeProgress(cacheStore)
 			require.NoError(t, progress.Start(ctx, p.Hash(), ""))
 			client := &sequenceAIClient{generateResponses: []*ai.ShoppingList{{Recipes: []ai.Recipe{{Title: "Soup"}, {Title: "Pasta"}}}}}
 			staples := fixedStaplesService{ingredients: []ai.InputIngredient{{ProductID: "ungraded", AisleNumber: "7"}}}
@@ -1654,7 +1649,7 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 				{Title: "Soup", Ingredients: []ai.Ingredient{{ProductID: "ungraded"}}},
 				{Title: "Pasta"},
 			}}}
-			g.store = rio
+			g.saver = rio
 			list, err = g.GenerateRecipes(ctx, p)
 			require.NoError(t, err)
 			assert.Equal(t, winner, list.Plan)

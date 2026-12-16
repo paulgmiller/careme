@@ -22,7 +22,7 @@ func TestRegenerateSharesPendingMealAcrossMenus(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		c := cache.NewInMemoryCache()
-		progress := status.NewStore(c)
+		progress := NewRecipeProgress(c)
 		rio := IO(c)
 		p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 		var soupCalls atomic.Int32
@@ -103,7 +103,7 @@ func TestMissingKeptMealDoesNotStartNewProgress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		c := cache.NewInMemoryCache()
-		progress := status.NewStore(c)
+		progress := NewRecipeProgress(c)
 		p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 		p.PreviousMenuPlanResponseID = "first"
 		p.Kept = []ai.RecipePlan{{GenerationID: "missing", DishFormat: "soup"}}
@@ -122,7 +122,7 @@ func TestMissingKeptMealDoesNotStartNewProgress(t *testing.T) {
 func TestRegenerateCompletedListWithoutProgress(t *testing.T) {
 	ctx := t.Context()
 	c := cache.NewInMemoryCache()
-	progress := status.NewStore(c)
+	progress := NewRecipeProgress(c)
 	client := &captureRegenerateAIClient{
 		menuPlan: &ai.MenuPlan{ResponseID: "next", Plans: []ai.RecipePlan{{DishFormat: "salad"}}},
 		recipe:   &ai.Recipe{Title: "salad"},
@@ -159,12 +159,26 @@ func TestRegenerateCompletedListWithoutProgress(t *testing.T) {
 	require.Equal(t, soup.ComputeHash(), meals[1].RecipeHash)
 }
 
+func TestSharedRecipeUsesCurrentGenerationID(t *testing.T) {
+	ctx := t.Context()
+	c := cache.NewInMemoryCache()
+	progress := NewRecipeProgress(c)
+	soup := ai.Recipe{Title: "Soup", PlanHash: "first"}
+	require.NoError(t, IO(c).saveRecipe(ctx, soup))
+	require.NoError(t, progress.InitRecipe(ctx, "second", status.RecipeProgress{Reviewed: true, RecipeHash: soup.ComputeHash()}))
+	got, err := progress.recipeForGeneration(ctx, "second")
+	require.NoError(t, err)
+	require.Equal(t, "second", got.PlanHash)
+	cached, err := IO(c).SingleFromCache(ctx, soup.ComputeHash())
+	require.NoError(t, err)
+	require.Equal(t, "first", cached.PlanHash)
+}
+
 func TestKeptMealFailureStopsRegeneration(t *testing.T) {
 	ctx := t.Context()
-	progress := status.NewStore(cache.NewInMemoryCache())
+	progress := NewRecipeProgress(cache.NewInMemoryCache())
 	require.NoError(t, progress.RecipeFailed(ctx, "soup", errors.New("review failed")))
-	lookup := generationStore{progress: progress, store: IO(cache.NewInMemoryCache())}
-	recipe, err := lookup.recipeForGeneration(ctx, "soup", []ai.RecipePlan{{GenerationID: "soup"}})
+	recipe, err := progress.recipeForGeneration(ctx, "soup")
 	require.ErrorContains(t, err, "meal soup failed: review failed")
 	require.Nil(t, recipe)
 }

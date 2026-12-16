@@ -21,7 +21,7 @@ func TestInitialCritiqueFailureLeavesMealUnreviewed(t *testing.T) {
 	t.Parallel()
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
 	c := cache.NewInMemoryCache()
-	progress := status.NewStore(c)
+	progress := NewRecipeProgress(c)
 	require.NoError(t, progress.Start(t.Context(), p.Hash(), ""))
 	client := &sequenceAIClient{generateResponses: []*ai.ShoppingList{{Recipes: []ai.Recipe{{Title: "Draft", ResponseID: "response"}}}}}
 	g := newTestGenerator(t, client, &captureCritiqueService{err: errors.New("review unavailable")}, seededStaples(t, p), progress, IO(c))
@@ -96,7 +96,7 @@ func TestRegeneratedMealReadyBeforeBackgroundCritiqueCompletes(t *testing.T) {
 				p.PreviousMenuPlanResponseID = "previous-menu"
 			}
 			c := cache.NewInMemoryCache()
-			progress := status.NewStore(c)
+			progress := NewRecipeProgress(c)
 			require.NoError(t, progress.Start(t.Context(), p.Hash(), ""))
 			revised := ai.Recipe{Title: "Revised dinner", ResponseID: "revision"}
 			client := &sequenceAIClient{generateResponses: []*ai.ShoppingList{{Recipes: []ai.Recipe{{Title: "Draft", ResponseID: "response"}}}}, regenerateResponses: []*ai.Recipe{&revised}}

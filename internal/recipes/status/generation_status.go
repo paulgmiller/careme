@@ -177,8 +177,8 @@ func (ss *Store) InitRecipe(ctx context.Context, id string, initial RecipeProgre
 	return err
 }
 
-// ReuseRecipe returns a reviewed hash or waits for the original worker.
-func (ss *Store) ReuseRecipe(ctx context.Context, id string) (string, error) {
+// WaitOnGeneration returns a reviewed hash or waits for the original worker.
+func (ss *Store) WaitOnGeneration(ctx context.Context, id string) (string, error) {
 	for {
 		progress, err := ss.recipe(ctx, id)
 		if err != nil {

@@ -26,7 +26,6 @@ import (
 	"careme/internal/recipes/critique"
 	"careme/internal/recipes/producescore"
 	"careme/internal/recipes/prompts"
-	"careme/internal/recipes/status"
 	"careme/internal/routing"
 	"careme/internal/seasons"
 	"careme/internal/sitemap"
@@ -100,7 +99,7 @@ func runServer(cfg *config.Config, addr string) error {
 			recipes.NewMockWineGenerator(cache),
 		}
 		generator = recipes.NewMockGenerator(recipes.IO(cache), mc,
-			status.NewStore(cache), postJobs) // no background for post jobs
+			recipes.NewRecipeProgress(cache), postJobs) // no background for post jobs
 		marketExtractor = farmersmarket.MockExtractor{}
 		shoppingMerger = recipes.SimpleShoppingQuantityMerger{}
 
@@ -119,7 +118,7 @@ func runServer(cfg *config.Config, addr string) error {
 		}
 		staples := recipes.NewCachedStaplesService(backends, cache, grader)
 		watchdogServer.Add("staples", recipes.NewStaplesWatchdog(locationStorage, staples), 6.*time.Hour)
-		ss := status.NewStore(cache)
+		ss := recipes.NewRecipeProgress(cache)
 		postJobs := recipes.PostRecipeJobs{
 			recipes.NewRecipeImageGenerator(recipes.NewImageStore(imageCache), aiclient),
 			recipes.NewRecipeWineGenerator(cache, aiclient, staples),

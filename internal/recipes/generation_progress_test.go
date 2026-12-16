@@ -28,7 +28,7 @@ func (c progressAIClient) GenerateRecipe(ctx context.Context, instructions []str
 }
 
 type notifyingProgress struct {
-	*status.Store
+	*recipeProgress
 	ready chan string
 }
 
@@ -54,7 +54,7 @@ func TestGenerationPublishesRecipesBeforeReviewInPlanOrder(t *testing.T) {
 			if replacement {
 				p.PreviousMenuPlanResponseID = "previous-menu"
 			}
-			progress := notifyingProgress{Store: status.NewStore(c), ready: make(chan string, 4)}
+			progress := notifyingProgress{recipeProgress: NewRecipeProgress(c), ready: make(chan string, 4)}
 			require.NoError(t, progress.Start(t.Context(), p.Hash(), ""))
 			releaseReview := make(chan struct{})
 			reviewStarted := make(chan struct{})
