@@ -138,7 +138,7 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	currentList, err := s.FromCache(ctx, hash)
+	currentList, err := s.listWithPlanFromCache(ctx, hash)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "load shopping list for finalize", "hash", hash)
 		return
@@ -186,11 +186,8 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 
 // listForRegeneration uses the persisted plan while its recipes are still being written.
 func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.ShoppingList, error) {
-	list, err := s.FromCache(ctx, hash)
+	list, err := s.listWithPlanFromCache(ctx, hash)
 	if err == nil {
-		if list.Plan == nil {
-			return nil, fmt.Errorf("shopping list %s has no menu plan", hash)
-		}
 		return list, nil
 	}
 	if !errors.Is(err, cache.ErrNotFound) {
@@ -252,10 +249,8 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	params.ParentHash = hash
 	params.Instructions = instructions
 	params.PriorSavedHashes = lo.Map(baseParams.Saved, func(r ai.Recipe, _ int) string { return r.ComputeHash() })
-	if currentList.Plan != nil {
-		params.PreviousMenuPlanResponseID = currentList.Plan.ResponseID
-		params.PreviousMenuPlanPromptCacheKey = currentList.Plan.PromptCacheKey
-	}
+	params.PreviousMenuPlanResponseID = currentList.Plan.ResponseID
+	params.PreviousMenuPlanPromptCacheKey = currentList.Plan.PromptCacheKey
 	originalSelection := selectionFromSaved(baseParams.Saved)
 	selection = originalSelection.override(selection)
 	all := append(params.Saved, params.Dismissed...)
@@ -276,10 +271,8 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 
 	}
 	// A meal hidden before review stays keyed by its plan even after it finishes.
-	if currentList.Plan != nil {
-		for _, plan := range currentList.Plan.Plans {
-			localRecipes[plan.ComputeHash()] = plannedRecipe(plan)
-		}
+	for _, plan := range currentList.Plan.Plans {
+		localRecipes[plan.ComputeHash()] = plannedRecipe(plan)
 	}
 	params.Dismissed = make([]ai.Recipe, 0, len(selection.DismissedHashes))
 	for _, dismissedHash := range selection.DismissedHashes {

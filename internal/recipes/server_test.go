@@ -2296,7 +2296,7 @@ func TestHandleFinalize_RejectsNativePost(t *testing.T) {
 func TestHandleFinalize_MissingParamsReturnsInternalServerError(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{}, "list"))
+	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Plan: &ai.MenuPlan{}}, "list"))
 	req := httptest.NewRequest(http.MethodPost, "/recipes/list/finalize", nil)
 	req.Header.Set("HX-Request", "true")
 	req.SetPathValue("hash", "list")
@@ -2968,6 +2968,7 @@ func TestParamsForAction_PreservesBaseSavedSelectionAndDropsBaseDismissedWhenSel
 		t.Fatalf("failed to save params: %v", err)
 	}
 	if err := s.SaveShoppingList(t.Context(), &ai.ShoppingList{
+		Plan:    &ai.MenuPlan{},
 		Recipes: []ai.Recipe{savedRecipe, dismissedRecipe},
 	}, originHash); err != nil {
 		t.Fatalf("failed to save shopping list: %v", err)
@@ -3006,6 +3007,7 @@ func TestParamsForAction_MergesSelectionAndRemovesOppositeRecipes(t *testing.T) 
 		t.Fatalf("failed to save params: %v", err)
 	}
 	if err := s.SaveShoppingList(t.Context(), &ai.ShoppingList{
+		Plan:    &ai.MenuPlan{},
 		Recipes: []ai.Recipe{savedRecipe, dismissedRecipe},
 	}, originHash); err != nil {
 		t.Fatalf("failed to save shopping list: %v", err)

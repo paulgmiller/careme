@@ -33,11 +33,8 @@ func (s *server) parentSlots(ctx context.Context, p *generatorParams, retryFaile
 			}
 		}
 
-		list, err := s.FromCache(ctx, hash)
+		list, err := s.listWithPlanFromCache(ctx, hash)
 		if err == nil {
-			if list.Plan == nil {
-				return nil, fmt.Errorf("shopping list %s has no menu plan", hash)
-			}
 			return append(slots, completedSlots(list, excluded)...), nil
 		}
 		if !errors.Is(err, cache.ErrNotFound) {

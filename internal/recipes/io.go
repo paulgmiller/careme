@@ -82,6 +82,17 @@ func (rio recipeio) SingleFromCache(ctx context.Context, hash string) (*ai.Recip
 	return &singleRecipe, nil
 }
 
+func (rio recipeio) listWithPlanFromCache(ctx context.Context, hash string) (*ai.ShoppingList, error) {
+	list, err := rio.FromCache(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	if list.Plan == nil {
+		return nil, fmt.Errorf("shopping list %s has no menu plan", hash)
+	}
+	return list, nil
+}
+
 func (rio recipeio) FromCache(ctx context.Context, hash string) (*ai.ShoppingList, error) {
 	primaryKey := ShoppingListCachePrefix + hash
 	shoppinglist, err := rio.Cache.Get(ctx, primaryKey)

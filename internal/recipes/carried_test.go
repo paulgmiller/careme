@@ -95,10 +95,14 @@ func TestRetryFailedCarriedMeal(t *testing.T) {
 	plan, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{Plans: []ai.RecipePlan{{DishFormat: "soup"}}})
 	require.NoError(t, err)
 	statuses := s.generationStatuses.(*status.Store)
+	next := &generatorParams{ParentHash: hash}
 	require.NoError(t, statuses.Start(ctx, hash, ""))
+	// Between Start and Plan, the child must still wait for soup.
+	slots, err := s.parentSlots(ctx, next, false)
+	require.NoError(t, err)
+	require.Equal(t, []status.Slot{{Plan: plan.Plans[0]}}, slots)
 	require.NoError(t, statuses.Plan(ctx, hash, plan.Plans))
 	require.NoError(t, statuses.Fail(ctx, hash, errors.New("failed soup")))
-	next := &generatorParams{ParentHash: hash}
 	_, err = s.parentSlots(ctx, next, false)
 	require.ErrorContains(t, err, "failed soup")
 	_, err = s.parentSlots(ctx, next, true)
@@ -146,4 +150,11 @@ func TestParentSlotsDistinguishIdenticalPreviews(t *testing.T) {
 	slots, err := s.parentSlots(ctx, next, false)
 	require.NoError(t, err)
 	require.Equal(t, []status.Slot{{Plan: second}}, slots)
+}
+
+func TestParentSlotsRejectsMissingMenuPlan(t *testing.T) {
+	s := newTestServer(t)
+	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{}, "original"))
+	_, err := s.parentSlots(t.Context(), &generatorParams{ParentHash: "original"}, false)
+	require.ErrorContains(t, err, "shopping list original has no menu plan")
 }
