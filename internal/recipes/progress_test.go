@@ -362,7 +362,7 @@ func TestPlanDismissalSurvivesCompletion(t *testing.T) {
 	require.True(t, views[0].Dismissed)
 	require.True(t, views[0].Pending)
 	require.Equal(t, meal.ComputeHash(), views[0].Hash)
-	next, err := paramsForAction(ctx, p.Hash(), "user", "", s.recipeio)
+	next, err := s.paramsForAction(ctx, p.Hash(), "user", "", &list)
 	require.NoError(t, err)
 	require.Len(t, next.Dismissed, 1)
 	assert.Equal(t, "Thai soup", next.Dismissed[0].Title)
@@ -451,4 +451,29 @@ func TestHidePlannedMeal(t *testing.T) {
 	require.Equal(t, http.StatusOK, refreshed.Code)
 	assert.Contains(t, refreshed.Body.String(), "/recipe/"+soup.ComputeHash()+"/save")
 	assert.NotContains(t, refreshed.Body.String(), `hx-trigger="every 1s"`)
+}
+
+func TestRegenerateFromSavedPlan(t *testing.T) {
+	ctx := t.Context()
+	generator := &captureKickgenerationGenerator{}
+	s := newTestServer(t, withTestGenerator(generator))
+	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+	hash := p.Hash()
+	require.NoError(t, s.SaveParams(ctx, p))
+	meal := ai.RecipePlan{DishFormat: "soup"}
+	_, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{ResponseID: "menu", PromptCacheKey: "key", Plans: []ai.RecipePlan{meal}})
+	require.NoError(t, err)
+	require.NoError(t, s.generationStatuses.Start(ctx, hash, ""))
+	require.NoError(t, s.saveRecipeSelection(ctx, "mock-clerk-user-id", hash, recipeSelection{DismissedHashes: []string{meal.ComputeHash()}}))
+	req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/regenerate?instructions=vegetarian", nil)
+	req.SetPathValue("hash", hash)
+	rr := httptest.NewRecorder()
+	s.handleRegenerate(rr, req)
+	require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
+	s.Wait()
+	next := generator.LastParams()
+	require.NotNil(t, next)
+	assert.NotEqual(t, hash, next.Hash())
+	assert.Equal(t, ai.ResponseRef{ID: "menu", PromptCacheKey: "key"}, next.previousMenuPlanResponse())
+	assert.Equal(t, []string{"vegetarian", "Passed on soup"}, regenerateInstructions(next))
 }
