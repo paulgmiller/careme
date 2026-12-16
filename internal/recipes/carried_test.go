@@ -146,7 +146,4 @@ func TestParentSlotsDistinguishIdenticalPreviews(t *testing.T) {
 	slots, err := s.parentSlots(ctx, next, false)
 	require.NoError(t, err)
 	require.Equal(t, []status.Slot{{Plan: second}}, slots)
-	firstHash := next.Hash()
-	next.Dismissed = []ai.Recipe{*plannedRecipe(second)}
-	require.NotEqual(t, firstHash, next.Hash())
 }

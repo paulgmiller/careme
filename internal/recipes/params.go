@@ -67,15 +67,11 @@ func (g *generatorParams) Hash() string {
 	fnv := cachekey.HashForStore(g.Location.ID, g.Date)
 	lo.Must(io.WriteString(fnv, g.Instructions)) // rethink this? if they're all in convo should we have one id and ability to walk back?
 	lo.Must(io.WriteString(fnv, g.Directive))
-	if g.ParentHash != "" {
-		lo.Must(io.WriteString(fnv, "parent:"+g.ParentHash))
-	}
 	for _, saved := range g.Saved {
 		lo.Must(io.WriteString(fnv, "saved"+saved.ComputeHash()))
 	}
 	for _, dismissed := range g.Dismissed {
 		lo.Must(io.WriteString(fnv, "dismissed"+dismissed.ComputeHash()))
-		lo.Must(io.WriteString(fnv, dismissed.PlanHash))
 	}
 	return base64.RawURLEncoding.EncodeToString(fnv.Sum(nil))
 }

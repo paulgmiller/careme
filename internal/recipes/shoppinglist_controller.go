@@ -54,6 +54,11 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil {
 		if errors.Is(err, auth.ErrNoSession) {
+			// Guests cannot hide meals.
+			if instructions == "" {
+				http.Error(w, "add a chef note to try again", http.StatusBadRequest)
+				return
+			}
 			if !guest.UseShoppingList(w, r) {
 				redirectToAccountRequired(
 					w,
@@ -83,10 +88,18 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
 	}
+	if instructions == "" && len(p.Dismissed) == 0 {
+		http.Error(w, "hide a meal or add a chef note to try again", http.StatusBadRequest)
+		return
+	}
 	AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
 	newHash := p.Hash()
 
-	if err := s.SaveParams(ctx, p); err != nil && !errors.Is(err, ErrAlreadyExists) {
+	if err := s.SaveParams(ctx, p); err != nil {
+		if errors.Is(err, ErrAlreadyExists) {
+			redirectToHash(w, r, newHash)
+			return
+		}
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "save params for regeneration", "hash", newHash)
 		return
 	}

@@ -465,7 +465,7 @@ func TestRegenerateFromSavedPlan(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.generationStatuses.Start(ctx, hash, ""))
 	require.NoError(t, s.saveRecipeSelection(ctx, "mock-clerk-user-id", hash, recipeSelection{DismissedHashes: []string{meal.ComputeHash()}}))
-	req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/regenerate?instructions=vegetarian", nil)
+	req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/regenerate", nil)
 	req.SetPathValue("hash", hash)
 	rr := httptest.NewRecorder()
 	s.handleRegenerate(rr, req)
@@ -476,5 +476,5 @@ func TestRegenerateFromSavedPlan(t *testing.T) {
 	assert.Equal(t, hash, next.ParentHash)
 	assert.NotEqual(t, hash, next.Hash())
 	assert.Equal(t, ai.ResponseRef{ID: "menu", PromptCacheKey: "key"}, next.previousMenuPlanResponse())
-	assert.Equal(t, []string{"vegetarian", "Passed on soup"}, regenerateInstructions(next))
+	assert.Equal(t, []string{"Passed on soup"}, regenerateInstructions(next))
 }

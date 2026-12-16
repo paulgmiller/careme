@@ -2581,6 +2581,36 @@ func TestHandleRegenerate_PreparationFailureReturnsInternalServerError(t *testin
 	require.Equal(t, "failed to prepare regeneration\n", rr.Body.String())
 }
 
+func TestHandleRegenerateSkipsEmptyOrCachedRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		clerk  auth.AuthClient
+		note   string
+		status int
+	}{
+		{"empty", auth.DefaultMock(), "", http.StatusBadRequest},
+		{"guest whitespace", noSessionAuth{}, "  ", http.StatusBadRequest},
+		{"same note", auth.DefaultMock(), "vegetarian", http.StatusSeeOther},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			generator := &captureKickgenerationGenerator{}
+			s := newTestServer(t, withTestClerk(tc.clerk), withTestGenerator(generator))
+			p := DefaultParams(&locations.Location{ID: "70001001"}, time.Now())
+			p.Instructions = "vegetarian"
+			require.NoError(t, s.SaveParams(t.Context(), p))
+			require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Plan: &ai.MenuPlan{ResponseID: "menu"}}, p.Hash()))
+			req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate?instructions="+url.QueryEscape(tc.note), nil)
+			req.SetPathValue("hash", p.Hash())
+			rr := httptest.NewRecorder()
+			s.handleRegenerate(rr, req)
+			s.Wait()
+			require.Equal(t, tc.status, rr.Code)
+			require.Empty(t, rr.Result().Cookies())
+			require.Nil(t, generator.LastParams())
+		})
+	}
+}
+
 func TestHandleRegenerate_GuestStartsAllowanceWhenCookieMissing(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
@@ -2597,7 +2627,7 @@ func TestHandleRegenerate_GuestStartsAllowanceWhenCookieMissing(t *testing.T) {
 		Recipes: []ai.Recipe{{Title: "Original dinner"}}, Plan: &ai.MenuPlan{ResponseID: "menu"},
 	}, p.Hash()))
 
-	req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate", nil)
+	req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate?instructions=vegetarian", nil)
 	req.SetPathValue("hash", p.Hash())
 	rr := httptest.NewRecorder()
 
@@ -2657,7 +2687,7 @@ func TestHandleRegenerate_GuestHTMXRedirectsToSignInWhenCookieLimitReached(t *te
 		withTestClerk(noSessionAuth{}),
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/recipes/origin-hash/regenerate", nil)
+	req := httptest.NewRequest(http.MethodPost, "/recipes/origin-hash/regenerate?instructions=vegetarian", nil)
 	req.Header.Set("HX-Request", "true")
 	req.AddCookie(&http.Cookie{Name: guest.ShoppingListCookieName, Value: "2"})
 	req.SetPathValue("hash", "origin-hash")
@@ -2666,7 +2696,7 @@ func TestHandleRegenerate_GuestHTMXRedirectsToSignInWhenCookieLimitReached(t *te
 	s.handleRegenerate(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code)
-	returnTo := shoppingListArgs(map[string]string{queryArgHash: "origin-hash"})
+	returnTo := shoppingListArgs(map[string]string{queryArgHash: "origin-hash", queryArgInstructions: "vegetarian"})
 	if got, want := rr.Header().Get("HX-Redirect"), auth.AccountRequiredPath(auth.AccountRequiredGenerationLimit, returnTo); got != want {
 		t.Fatalf("expected HX-Redirect %q, got %q", want, got)
 	}
