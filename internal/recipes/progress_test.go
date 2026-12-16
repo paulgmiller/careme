@@ -53,8 +53,8 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 		assert.Contains(t, body, "whitespace-pre-line")
 	}
 	plans := []ai.RecipePlan{
-		{Cuisine: "Italian", DishFormat: "stew", AnchorIngredient: "beans", SideVegetable: "kale"},
-		{Cuisine: "Thai", DishFormat: "stir-fry", AnchorIngredient: "tofu", SideVegetable: "broccoli", Category: ai.MealCategoryLocal},
+		{GenerationID: "stew", Cuisine: "Italian", DishFormat: "stew", AnchorIngredient: "beans", SideVegetable: "kale"},
+		{GenerationID: "tofu", Cuisine: "Thai", DishFormat: "stir-fry", AnchorIngredient: "tofu", SideVegetable: "broccoli", Category: ai.MealCategoryLocal},
 	}
 	_, err := s.saveMenuPlan(t.Context(), hash, &ai.MenuPlan{Plans: plans})
 	require.NoError(t, err)
@@ -71,7 +71,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	draft := ai.Recipe{Title: "Draft beans", OriginHash: hash}
 	require.NoError(t, s.saveRecipe(t.Context(), ready))
 	require.NoError(t, s.saveRecipe(t.Context(), draft))
-	require.NoError(t, statuses.RecipeReady(t.Context(), hash, 1, ready.ComputeHash()))
+	require.NoError(t, statuses.RecipeReady(t.Context(), plans[1].GenerationID, ready.ComputeHash()))
 	body = poll(true)
 	require.Contains(t, body, "Italian stew")
 	require.Contains(t, body, "using beans and kale")
@@ -179,7 +179,7 @@ func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
 	p.Saved = []ai.Recipe{saved}
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	require.NoError(t, s.generationStatuses.Start(t.Context(), p.Hash(), ""))
-	require.NoError(t, s.generationStatuses.(*status.Store).Plan(t.Context(), p.Hash(), []ai.RecipePlan{{Cuisine: "French", AnchorIngredient: "beans"}}))
+	require.NoError(t, s.generationStatuses.(*status.Store).Plan(t.Context(), p.Hash(), []ai.RecipePlan{{GenerationID: "beans", Cuisine: "French", AnchorIngredient: "beans"}}))
 	rr := httptest.NewRecorder()
 	s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil))
 	require.Equal(t, http.StatusOK, rr.Code)
@@ -387,8 +387,8 @@ func TestHidePlannedMeal(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 	hash := p.Hash()
 	require.NoError(t, s.SaveParams(ctx, p))
-	meal := ai.RecipePlan{Cuisine: "Thai", DishFormat: "soup"}
-	plan, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{Plans: []ai.RecipePlan{meal, {DishFormat: "salad"}}})
+	meal := ai.RecipePlan{GenerationID: "soup", Cuisine: "Thai", DishFormat: "soup"}
+	plan, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{Plans: []ai.RecipePlan{meal, {GenerationID: "salad", DishFormat: "salad"}}})
 	require.NoError(t, err)
 	statuses := s.generationStatuses.(*status.Store)
 	require.NoError(t, statuses.Start(ctx, hash, ""))

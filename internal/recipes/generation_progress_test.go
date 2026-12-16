@@ -29,14 +29,14 @@ func (c progressAIClient) GenerateRecipe(ctx context.Context, instructions []str
 
 type notifyingProgress struct {
 	*status.Store
-	ready chan int
+	ready chan string
 }
 
-func (p notifyingProgress) RecipeReady(ctx context.Context, hash string, index int, recipeHash string) error {
-	if err := p.Store.RecipeReady(ctx, hash, index, recipeHash); err != nil {
+func (p notifyingProgress) RecipeReady(ctx context.Context, id, recipeHash string) error {
+	if err := p.Store.RecipeReady(ctx, id, recipeHash); err != nil {
 		return err
 	}
-	p.ready <- index
+	p.ready <- id
 	return nil
 }
 
@@ -54,7 +54,7 @@ func TestGenerationPublishesRecipesBeforeReviewInPlanOrder(t *testing.T) {
 			if replacement {
 				p.PreviousMenuPlanResponseID = "previous-menu"
 			}
-			progress := notifyingProgress{Store: status.NewStore(c), ready: make(chan int, 4)}
+			progress := notifyingProgress{Store: status.NewStore(c), ready: make(chan string, 4)}
 			require.NoError(t, progress.Start(t.Context(), p.Hash(), ""))
 			releaseReview := make(chan struct{})
 			reviewStarted := make(chan struct{})
@@ -141,7 +141,7 @@ func (p failingProgress) Plan(context.Context, string, []ai.RecipePlan) error {
 	return nil
 }
 
-func (p failingProgress) RecipeReady(context.Context, string, int, string) error {
+func (p failingProgress) RecipeReady(context.Context, string, string) error {
 	return errors.New("progress storage unavailable")
 }
 

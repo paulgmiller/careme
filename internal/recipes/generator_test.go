@@ -1631,7 +1631,7 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			assert.Empty(t, published.Slots)
 			assert.Empty(t, client.generateInstructions)
 
-			winner := &ai.MenuPlan{ResponseID: "winner", Plans: []ai.RecipePlan{{AnchorIngredient: "Pasta"}, {AnchorIngredient: "Soup"}}}
+			winner := &ai.MenuPlan{ResponseID: "winner", Plans: []ai.RecipePlan{{GenerationID: "pasta", AnchorIngredient: "Pasta"}, {GenerationID: "soup", AnchorIngredient: "Soup"}}}
 			_, err = rio.saveMenuPlan(ctx, p.Hash(), winner)
 			require.NoError(t, err)
 			client.generateResponses = []*ai.ShoppingList{{Recipes: []ai.Recipe{

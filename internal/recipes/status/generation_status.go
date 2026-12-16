@@ -38,11 +38,11 @@ type Status struct {
 }
 
 type payload struct {
-	Slots     []Slot    `json:"slots,omitempty"`
-	Message   string    `json:"message,omitempty"`
-	StartedAt time.Time `json:"started_at"`
-	Error     string    `json:"error,omitempty"`
-	Redirect  string    `json:"redirect,omitempty"`
+	Plans     []ai.RecipePlan `json:"plans,omitempty"`
+	Message   string          `json:"message,omitempty"`
+	StartedAt time.Time       `json:"started_at"`
+	Error     string          `json:"error,omitempty"`
+	Redirect  string          `json:"redirect,omitempty"`
 }
 
 func (p payload) failed() string {
@@ -74,7 +74,7 @@ func IsValidID(id string) bool {
 }
 
 type Store struct {
-	// only upodate, and recipe ready use mutex. Rest have single caller.
+	// Serialize concurrent message updates within this process.
 	// Need to replace with etags
 	mu    sync.Mutex
 	cache cache.Cache
@@ -184,55 +184,47 @@ func (ss *Store) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) e
 	if stored.failed() != "" || stored.Redirect != "" {
 		return fmt.Errorf("generation %s is no longer running", hash)
 	}
-	stored.Slots = make([]Slot, len(plans))
-	for i, plan := range plans {
-		if plan.GenerationID != "" {
-			err := ss.saveRecipe(ctx, plan.GenerationID, recipeProgress{StartedAt: ss.now().UTC()}, cache.IfNoneMatch())
-			if err != nil && !errors.Is(err, cache.ErrAlreadyExists) {
-				return fmt.Errorf("initialize meal %s: %w", plan.GenerationID, err)
-			}
+	for _, plan := range plans {
+		if plan.GenerationID == "" {
+			return fmt.Errorf("menu %s contains a meal without a generation ID", hash)
 		}
-		stored.Slots[i].Plan = plan
+		err := ss.saveRecipe(ctx, plan.GenerationID, recipeProgress{StartedAt: ss.now().UTC()}, cache.IfNoneMatch())
+		if err != nil && !errors.Is(err, cache.ErrAlreadyExists) {
+			return fmt.Errorf("initialize meal %s: %w", plan.GenerationID, err)
+		}
 	}
+	stored.Plans = plans
 	return ss.save(ctx, hash, stored)
 }
 
 func (ss *Store) RecipeFailed(ctx context.Context, id string, cause error) error {
-	if id == "" {
-		return nil
-	}
-	return ss.saveRecipe(ctx, id, recipeProgress{Error: cause.Error()}, cache.Unconditional())
+	return ss.saveRecipe(ctx, id, recipeProgress{Error: cause.Error(), StartedAt: ss.now().UTC()}, cache.Unconditional())
 }
 
 // RecipeDraft makes a persisted recipe visible while critique is still running.
-func (ss *Store) RecipeDraft(ctx context.Context, hash string, index int, recipeHash string) error {
-	return ss.publishRecipe(ctx, hash, index, recipeHash, false)
+func (ss *Store) RecipeDraft(ctx context.Context, id, recipeHash string) error {
+	return ss.publishRecipe(ctx, id, recipeHash, false)
 }
 
 // RecipeReady enables saving the final, reviewed recipe in a slot.
-func (ss *Store) RecipeReady(ctx context.Context, hash string, index int, recipeHash string) error {
-	return ss.publishRecipe(ctx, hash, index, recipeHash, true)
+func (ss *Store) RecipeReady(ctx context.Context, id, recipeHash string) error {
+	return ss.publishRecipe(ctx, id, recipeHash, true)
 }
 
-func (ss *Store) publishRecipe(ctx context.Context, hash string, index int, recipeHash string, reviewed bool) error {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-	stored, err := ss.load(ctx, hash)
+func (ss *Store) publishRecipe(ctx context.Context, id, recipeHash string, reviewed bool) error {
+	progress, err := ss.recipe(ctx, id)
 	if err != nil {
 		return err
 	}
-	if stored.failed() != "" || stored.Redirect != "" {
-		return fmt.Errorf("generation %s is no longer running", hash)
+	if progress.Reviewed || progress.Error != "" || ss.now().Sub(progress.StartedAt) >= recipeGenerationTimeout {
+		return fmt.Errorf("meal %s is no longer running", id)
 	}
-	if index < 0 || index >= len(stored.Slots) || recipeHash == "" {
-		return fmt.Errorf("invalid ready recipe slot %d", index)
+	if recipeHash == "" {
+		return fmt.Errorf("meal %s has no recipe hash", id)
 	}
-	if id := stored.Slots[index].Plan.GenerationID; id != "" {
-		return ss.saveRecipe(ctx, id, recipeProgress{RecipeHash: recipeHash, Reviewed: reviewed, StartedAt: stored.StartedAt}, cache.Unconditional())
-	}
-	stored.Slots[index].RecipeHash = recipeHash
-	stored.Slots[index].Reviewed = reviewed
-	return ss.save(ctx, hash, stored)
+	progress.RecipeHash = recipeHash
+	progress.Reviewed = reviewed
+	return ss.saveRecipe(ctx, id, progress, cache.Unconditional())
 }
 
 func (ss *Store) Load(ctx context.Context, hash string) (Status, error) {
@@ -240,19 +232,16 @@ func (ss *Store) Load(ctx context.Context, hash string) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	for i, slot := range stored.Slots {
-		if slot.Plan.GenerationID == "" {
-			continue
-		}
-		progress, err := ss.recipe(ctx, slot.Plan.GenerationID)
+	slots := make([]Slot, len(stored.Plans))
+	for i, plan := range stored.Plans {
+		progress, err := ss.recipe(ctx, plan.GenerationID)
 		if err != nil {
 			return Status{}, err
 		}
-		stored.Slots[i].RecipeHash = progress.RecipeHash
-		stored.Slots[i].Reviewed = progress.Reviewed
+		slots[i] = Slot{Plan: plan, RecipeHash: progress.RecipeHash, Reviewed: progress.Reviewed}
 	}
 	return Status{
-		Slots:    stored.Slots,
+		Slots:    slots,
 		Message:  stored.Message,
 		Failed:   stored.failed(),
 		Redirect: stored.Redirect,

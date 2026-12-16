@@ -47,8 +47,8 @@ type recipeCritiquer interface {
 type statusWriter interface {
 	RecipeFailed(ctx context.Context, id string, err error) error
 	Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error
-	RecipeReady(ctx context.Context, hash string, index int, recipeHash string) error
-	RecipeDraft(ctx context.Context, hash string, index int, recipeHash string) error
+	RecipeReady(ctx context.Context, id, recipeHash string) error
+	RecipeDraft(ctx context.Context, id, recipeHash string) error
 	Update(ctx context.Context, hash string, message string) error
 }
 
@@ -56,11 +56,11 @@ type statusWriter interface {
 // is controlled by their job context rather than the interactive status timeout.
 type NoProgress struct{}
 
-func (NoProgress) RecipeFailed(context.Context, string, error) error      { return nil }
-func (NoProgress) Plan(context.Context, string, []ai.RecipePlan) error    { return nil }
-func (NoProgress) RecipeReady(context.Context, string, int, string) error { return nil }
-func (NoProgress) RecipeDraft(context.Context, string, int, string) error { return nil }
-func (NoProgress) Update(context.Context, string, string) error           { return nil }
+func (NoProgress) RecipeFailed(context.Context, string, error) error   { return nil }
+func (NoProgress) Plan(context.Context, string, []ai.RecipePlan) error { return nil }
+func (NoProgress) RecipeReady(context.Context, string, string) error   { return nil }
+func (NoProgress) RecipeDraft(context.Context, string, string) error   { return nil }
+func (NoProgress) Update(context.Context, string, string) error        { return nil }
 
 type postRecipe interface {
 	RecipeReady(context.Context, ai.Recipe, string, time.Time) error
@@ -181,7 +181,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		if err := g.saver.saveRecipe(ctx, *recipe); err != nil {
 			return nil, err
 		}
-		if err := g.statusWriter.RecipeDraft(ctx, hash, index, recipe.ComputeHash()); err != nil {
+		if err := g.statusWriter.RecipeDraft(ctx, plan.GenerationID, recipe.ComputeHash()); err != nil {
 			slog.ErrorContext(ctx, "failed to publish recipe before critique", "hash", hash, "index", index, "error", err)
 		}
 		final, err := g.critiqueAndMaybeRetryRecipe(ctx, hash, recipe, ingMap)
@@ -191,7 +191,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		if err := g.postJobs.RecipeReady(ctx, *final, p.Location.ID, p.Date); err != nil {
 			return nil, fmt.Errorf("complete recipe %q: %w", final.Title, err)
 		}
-		if err := g.statusWriter.RecipeReady(ctx, hash, index, final.ComputeHash()); err != nil {
+		if err := g.statusWriter.RecipeReady(ctx, plan.GenerationID, final.ComputeHash()); err != nil {
 			return nil, fmt.Errorf("publish reviewed recipe %s: %w", plan.GenerationID, err)
 		}
 		return final, nil

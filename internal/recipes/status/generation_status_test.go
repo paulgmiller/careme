@@ -206,13 +206,16 @@ func TestRecipeProgressConcurrentCompletionAndFailure(t *testing.T) {
 	require.NoError(t, store.Start(t.Context(), hash, ""))
 	plans := make([]ai.RecipePlan, 12)
 	for i := range plans {
+		plans[i].GenerationID = fmt.Sprint(i)
 		plans[i].Cuisine = fmt.Sprintf("Cuisine %d", i)
 		plans[i].Category = ai.MealCategoryFancy
 	}
 	require.NoError(t, store.Plan(t.Context(), hash, plans))
 	var wg sync.WaitGroup
 	for i := range plans {
-		wg.Go(func() { assert.NoError(t, store.RecipeReady(t.Context(), hash, i, fmt.Sprintf("recipe-%d", i))) })
+		wg.Go(func() {
+			assert.NoError(t, store.RecipeReady(t.Context(), plans[i].GenerationID, fmt.Sprintf("recipe-%d", i)))
+		})
 	}
 	wg.Go(func() { assert.NoError(t, store.Update(t.Context(), hash, "Reviewing recipes")) })
 	wg.Wait()
@@ -225,7 +228,7 @@ func TestRecipeProgressConcurrentCompletionAndFailure(t *testing.T) {
 	}
 	require.NoError(t, store.Fail(t.Context(), hash, errors.New("failed")))
 	require.NoError(t, store.Update(t.Context(), hash, "Late message"))
-	require.Error(t, store.RecipeReady(t.Context(), hash, 0, "late-recipe"))
+	require.Error(t, store.RecipeReady(t.Context(), plans[0].GenerationID, "late-recipe"))
 	got, err = store.Load(t.Context(), hash)
 	require.NoError(t, err)
 	assert.Equal(t, "failed", got.Failed)
@@ -239,15 +242,16 @@ func TestRecipeProgressConcurrentCompletionAndFailure(t *testing.T) {
 func TestRecipeProgressTimeoutRetainsReadyRecipes(t *testing.T) {
 	t.Parallel()
 	store := NewStore(cache.NewInMemoryCache())
+	require.NoError(t, store.saveRecipe(t.Context(), "meal", recipeProgress{RecipeHash: "ready", Reviewed: true}, cache.Unconditional()))
 	require.NoError(t, store.save(t.Context(), "timeout", payload{
 		StartedAt: time.Now().Add(-11 * time.Minute),
-		Slots:     []Slot{{RecipeHash: "ready"}},
+		Plans:     []ai.RecipePlan{{GenerationID: "meal"}},
 	}))
 	got, err := store.Load(t.Context(), "timeout")
 	require.NoError(t, err)
 	assert.Equal(t, "Recipe generation timed out.", got.Failed)
 	assert.Equal(t, "ready", got.Slots[0].RecipeHash)
-	require.Error(t, store.RecipeReady(t.Context(), "timeout", 0, "late"))
+	require.Error(t, store.RecipeReady(t.Context(), "meal", "late"))
 }
 
 func TestMenusObserveTheSameMealByID(t *testing.T) {
@@ -258,13 +262,13 @@ func TestMenusObserveTheSameMealByID(t *testing.T) {
 	other := ai.RecipePlan{GenerationID: ID("second", "0"), DishFormat: "soup"}
 	require.NoError(t, writer.Start(ctx, "first", ""))
 	require.NoError(t, writer.Plan(ctx, "first", []ai.RecipePlan{soup}))
-	require.NoError(t, writer.RecipeDraft(ctx, "first", 0, "draft"))
+	require.NoError(t, writer.RecipeDraft(ctx, soup.GenerationID, "draft"))
 	require.NoError(t, reader.Start(ctx, "second", ""))
 	require.NoError(t, reader.Plan(ctx, "second", []ai.RecipePlan{other, soup}))
 	got, err := reader.Load(ctx, "second")
 	require.NoError(t, err)
 	require.Equal(t, []Slot{{Plan: other}, {Plan: soup, RecipeHash: "draft"}}, got.Slots)
-	require.NoError(t, writer.RecipeReady(ctx, "first", 0, "final"))
+	require.NoError(t, writer.RecipeReady(ctx, soup.GenerationID, "final"))
 	got, err = reader.Load(ctx, "second")
 	require.NoError(t, err)
 	require.Equal(t, Slot{Plan: soup, RecipeHash: "final", Reviewed: true}, got.Slots[1])
