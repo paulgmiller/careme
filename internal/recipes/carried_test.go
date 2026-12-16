@@ -199,3 +199,53 @@ func TestHiddenParentMealFinishesBeforeRestore(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, card.Code)
 	require.Equal(t, "careme:plan-restored", card.Header().Get("HX-Trigger"))
 }
+
+func TestNoteOnlyRegenerationKeepsAllMeals(t *testing.T) {
+	for name, reviewed := range map[string]int{"pending": 0, "partial": 1, "complete": 3} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			generator := &captureKickgenerationGenerator{shoppingList: &ai.ShoppingList{
+				Plan:    &ai.MenuPlan{Plans: []ai.RecipePlan{{DishFormat: "tacos"}}},
+				Recipes: []ai.Recipe{{Title: "Tacos"}},
+			}}
+			s := newTestServer(t, withTestGenerator(generator))
+			p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+			hash := p.Hash()
+			require.NoError(t, s.SaveParams(ctx, p))
+			plans := []ai.RecipePlan{{DishFormat: "stew"}, {DishFormat: "soup"}, {DishFormat: "salad"}}
+			plan, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{ResponseID: "menu", Plans: plans})
+			require.NoError(t, err)
+			statuses := s.generationStatuses.(*status.Store)
+			require.NoError(t, statuses.Start(ctx, hash, ""))
+			require.NoError(t, statuses.Plan(ctx, hash, plans))
+			var recipes []ai.Recipe
+			reviewThrough := func(count int) {
+				for i := len(recipes); i < count; i++ {
+					r := ai.Recipe{Title: plans[i].DishFormat, PlanHash: plans[i].ComputeHash(), OriginHash: hash}
+					require.NoError(t, s.saveRecipe(ctx, r))
+					require.NoError(t, statuses.RecipeReady(ctx, hash, i, r.ComputeHash()))
+					recipes = append(recipes, r)
+				}
+			}
+			reviewThrough(reviewed)
+			if reviewed == len(plans) {
+				require.NoError(t, s.SaveShoppingList(ctx, &ai.ShoppingList{Plan: plan, Recipes: recipes}, hash))
+			}
+			req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/regenerate?instructions=make+it+vegetarian", nil)
+			req.SetPathValue("hash", hash)
+			rr := httptest.NewRecorder()
+			s.handleRegenerate(rr, req)
+			require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
+			reviewThrough(len(plans))
+			s.Wait()
+			next := generator.LastParams()
+			require.NotNil(t, next)
+			require.Empty(t, next.Saved)
+			require.Empty(t, next.Dismissed)
+			result, err := s.FromCache(ctx, next.Hash())
+			require.NoError(t, err)
+			require.Len(t, result.Recipes, 4)
+			require.Equal(t, recipes, result.Recipes[1:])
+		})
+	}
+}
