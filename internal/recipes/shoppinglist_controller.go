@@ -107,7 +107,7 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "save params for regeneration", "hash", newHash)
 		return
 	}
-	if err := s.kickgeneration(ctx, p, currentUser.ID); err != nil {
+	if err := s.kickgeneration(ctx, p, currentUser.ID, false); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", newHash)
 		return
 	}
@@ -594,7 +594,7 @@ func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 
 	hash := p.Hash()
 
-	if err := s.kickgeneration(ctx, p, currentUser.ID); err != nil {
+	if err := s.kickgeneration(ctx, p, currentUser.ID, false); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
 		return
 	}
@@ -631,7 +631,7 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.kickgeneration(ctx, p, userID); err != nil {
+	if err := s.kickgeneration(ctx, p, userID, true); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
 		return
 	}
@@ -677,7 +677,7 @@ func augmentParamsFromUserAt(ctx context.Context, user utypes.User, fio feedback
 	p.Directive = user.Directive
 }
 
-func (s *server) kickgeneration(ctx context.Context, p *generatorParams, userID string) error {
+func (s *server) kickgeneration(ctx context.Context, p *generatorParams, userID string, retry bool) error {
 	hash := p.Hash()
 	if err := s.generationStatuses.Start(ctx, hash, status.InitialMessage); err != nil {
 		return fmt.Errorf("start generation status %w", err)
@@ -685,7 +685,7 @@ func (s *server) kickgeneration(ctx context.Context, p *generatorParams, userID 
 	ctx = context.WithoutCancel(ctx)
 	s.wg.Go(func() {
 		slog.InfoContext(ctx, "generating cached recipes", "params", p.String(), "hash", hash)
-		shoppingList, err := s.generator.GenerateRecipes(ctx, p)
+		shoppingList, err := s.generator.generateRecipes(ctx, p, retry)
 		if err != nil {
 			slog.ErrorContext(ctx, "generate error", "error", err)
 			if statusErr := s.generationStatuses.Fail(ctx, hash, err); statusErr != nil {

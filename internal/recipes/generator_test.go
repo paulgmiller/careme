@@ -97,6 +97,10 @@ func (fixedStaplesService) FetchWines(context.Context, string, []string, time.Ti
 
 type noopRecipeSaver struct{}
 
+func (noopRecipeSaver) menuPlanFromCache(context.Context, string) (*ai.MenuPlan, error) {
+	return nil, cache.ErrNotFound
+}
+
 type captureRecipeSaver struct {
 	noopRecipeSaver
 	mu      sync.Mutex
@@ -109,7 +113,7 @@ func newTestGenerator(
 	critiquer recipeCritiquer,
 	staples staplesService,
 	statuses statusWriter,
-	saver recipeSaver,
+	saver menuStore,
 ) *generatorService {
 	t.Helper()
 	if critiquer == nil {
@@ -1645,13 +1649,15 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			require.NoError(t, progress.Plan(ctx, p.Hash(), winner.Plans))
 			_, err = rio.saveMenuPlan(ctx, p.Hash(), winner)
 			require.NoError(t, err)
-			client.generateResponses = []*ai.ShoppingList{{Recipes: []ai.Recipe{
+			client.plannedRecipes = []ai.Recipe{
 				{Title: "Soup", Ingredients: []ai.Ingredient{{ProductID: "ungraded"}}},
 				{Title: "Pasta"},
-			}}}
+			}
+			calls := len(client.menuPlanCounts)
 			g.saver = rio
 			list, err = g.GenerateRecipes(ctx, p)
 			require.NoError(t, err)
+			assert.Len(t, client.menuPlanCounts, calls, "a cached menu skips the planner")
 			assert.Equal(t, winner, list.Plan)
 			require.Len(t, list.Recipes, 2)
 			for i, plan := range winner.Plans {

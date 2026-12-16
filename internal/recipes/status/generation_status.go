@@ -178,7 +178,8 @@ func (ss *Store) InitRecipe(ctx context.Context, id string, initial RecipeProgre
 }
 
 // WaitOnGeneration returns a reviewed hash or waits for the original worker.
-func (ss *Store) WaitOnGeneration(ctx context.Context, id string) (string, error) {
+// An empty hash authorizes the caller to generate this meal.
+func (ss *Store) WaitOnGeneration(ctx context.Context, id string, inherited, retry bool) (string, error) {
 	for {
 		progress, err := ss.recipe(ctx, id)
 		if err != nil {
@@ -187,11 +188,17 @@ func (ss *Store) WaitOnGeneration(ctx context.Context, id string) (string, error
 		if progress.Reviewed {
 			return progress.RecipeHash, nil
 		}
-		if progress.Error != "" {
-			return "", fmt.Errorf("meal %s failed: %s", id, progress.Error)
+		if progress.Error != "" || ss.now().Sub(progress.StartedAt) >= recipeGenerationTimeout {
+			if !retry {
+				if progress.Error == "" {
+					return "", fmt.Errorf("meal %s timed out", id)
+				}
+				return "", fmt.Errorf("meal %s failed: %s", id, progress.Error)
+			}
+			return "", ss.saveRecipe(ctx, id, RecipeProgress{StartedAt: ss.now().UTC()}, cache.Unconditional())
 		}
-		if ss.now().Sub(progress.StartedAt) >= recipeGenerationTimeout {
-			return "", fmt.Errorf("meal %s timed out", id)
+		if !inherited {
+			return "", nil
 		}
 		select {
 		case <-ctx.Done():
