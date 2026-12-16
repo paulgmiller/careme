@@ -128,3 +128,13 @@ func TestNormalizeLegacyRecipeHash(t *testing.T) {
 		t.Fatalf("expected canonical hash %q not to be treated as legacy", hash)
 	}
 }
+
+func TestRegenerationHashDistinguishesParents(t *testing.T) {
+	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+	p.ParentHash = "first"
+	first := p.Hash()
+	p.ParentHash = "second"
+	if p.Hash() == first {
+		t.Fatal("identical requests from different lists must keep distinct parents")
+	}
+}

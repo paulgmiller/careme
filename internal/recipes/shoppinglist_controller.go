@@ -135,7 +135,7 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "prepare parameters for finalize", "hash", hash)
 		return
 	}
-	p.Kept = nil // Only explicitly added recipes go into purchases.
+	p.ParentHash = ""
 	if len(p.Saved) == 0 {
 		// ui does not allow this
 		slog.ErrorContext(ctx, "Got zero saved recipes finalize", "hash", hash)
@@ -183,44 +183,44 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	if !errors.Is(err, cache.ErrNotFound) {
 		return nil, err
 	}
-	plan, err := s.menuPlanFromCache(ctx, hash)
+	plan, kept, err := s.planWithParents(ctx, hash)
 	if err != nil {
-		return nil, fmt.Errorf("load menu plan: %w", err)
+		return nil, err
 	}
 	progress, err := s.generationStatuses.Load(ctx, hash)
 	if err != nil {
 		return nil, err
 	}
-	p, err := s.ParamsFromCache(ctx, hash)
-	if err != nil {
-		return nil, err
-	}
-	kept, err := s.keptSlots(ctx, p.Kept)
-	if err != nil {
-		return nil, err
-	}
-	if len(progress.Slots) == 0 {
-		for _, meal := range plan.Plans {
-			progress.Slots = append(progress.Slots, status.Slot{Plan: meal})
-		}
-	}
 	list = &ai.ShoppingList{Plan: plan}
 	for _, slot := range append(progress.Slots, kept...) {
-		recipe := ai.Recipe{PlanHash: slot.Plan.ComputeHash()}
 		if slot.Reviewed {
-			reviewed, err := s.SingleFromCache(ctx, slot.RecipeHash)
+			recipe, err := s.SingleFromCache(ctx, slot.RecipeHash)
 			if err != nil {
 				return nil, err
 			}
-			recipe = *reviewed
-			recipe.PlanHash = slot.Plan.ComputeHash()
+			list.Recipes = append(list.Recipes, *recipe)
 		}
-		list.Recipes = append(list.Recipes, recipe)
+	}
+	return list, nil
+}
+
+func (s *server) planWithParents(ctx context.Context, hash string) (*ai.MenuPlan, []status.Slot, error) {
+	plan, err := s.menuPlanFromCache(ctx, hash)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load menu plan: %w", err)
+	}
+	p, err := s.ParamsFromCache(ctx, hash)
+	if err != nil {
+		return nil, nil, err
+	}
+	kept, err := s.parentSlots(ctx, p, false)
+	if err != nil {
+		return nil, nil, err
 	}
 	for _, slot := range kept {
 		plan.Plans = append(plan.Plans, slot.Plan)
 	}
-	return list, nil
+	return plan, kept, nil
 }
 
 // paramsForAction merges old params saved recipes with current saved/dismissed selection into new params.
@@ -236,7 +236,7 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	}
 
 	params := *baseParams
-	params.Kept = nil
+	params.ParentHash = hash
 	params.Instructions = instructions
 	params.PriorSavedHashes = lo.Map(baseParams.Saved, func(r ai.Recipe, _ int) string { return r.ComputeHash() })
 	if currentList.Plan != nil {
@@ -245,25 +245,6 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	}
 	originalSelection := selectionFromSaved(baseParams.Saved)
 	selection = originalSelection.override(selection)
-	// Keep the original worker even when a meal has already crossed several menus.
-	for _, recipe := range currentList.Recipes {
-		recipeHash := recipe.ComputeHash()
-		if selection.isSaved(recipeHash) || selection.isDismissed(recipeHash) || selection.isDismissed(recipe.PlanHash) {
-			continue
-		}
-		source := mealSource{Hash: hash, PlanHash: recipe.PlanHash}
-		if source.PlanHash == "" {
-			// Completed recipes from before plan hashes already have a content hash.
-			source.PlanHash = recipeHash
-		}
-		for _, prior := range baseParams.Kept {
-			if prior.PlanHash == source.PlanHash {
-				source = prior
-				break
-			}
-		}
-		params.Kept = append(params.Kept, source)
-	}
 	all := append(params.Saved, params.Dismissed...)
 	all = append(all, currentList.Recipes...)
 	localRecipes := lo.SliceToMap(all,
@@ -346,7 +327,7 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 		return
 	}
 	if len(progress.Slots) > 0 {
-		kept, err := s.keptSlots(ctx, p.Kept)
+		kept, err := s.parentSlots(ctx, p, false)
 		if err != nil {
 			httpx.InternalError(ctx, w, err, "failed to load carried meals")
 			return
@@ -640,7 +621,7 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.retryKept(ctx, p.Kept); err != nil {
+	if _, err := s.parentSlots(ctx, p, true); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to retry carried meals")
 		return
 	}
@@ -699,7 +680,7 @@ func (s *server) kickgeneration(ctx context.Context, p *generatorParams, userID 
 	s.wg.Go(func() {
 		slog.InfoContext(ctx, "generating cached recipes", "params", p.String(), "hash", hash)
 		shoppingList, err := s.generator.GenerateRecipes(ctx, p)
-		if err == nil && len(p.Kept) > 0 {
+		if err == nil && p.ParentHash != "" {
 			err = s.finishKept(ctx, p, shoppingList)
 		}
 		if err != nil {

@@ -12,97 +12,107 @@ import (
 	"careme/internal/recipes/status"
 )
 
-// Completed lists may contain a subset of the plan, in any order.
-type sourceMeals struct {
-	byHash map[string]status.Slot
-	failed string
-}
+// Each unfinished parent contains only its new meals. The first completed
+// list already includes everything it inherited, so stop there.
+func (s *server) parentSlots(ctx context.Context, p *generatorParams, retryFailed bool) ([]status.Slot, error) {
+	var slots []status.Slot
+	excluded := make(map[string]bool)
+	visited := make(map[string]bool)
+	for p.ParentHash != "" {
+		hash := p.ParentHash
+		if visited[hash] {
+			return nil, fmt.Errorf("cycle in menu parents at %s", hash)
+		}
+		visited[hash] = true
 
-func (s *server) sourceProgress(ctx context.Context, hash string) (sourceMeals, error) {
-	meals := sourceMeals{byHash: make(map[string]status.Slot)}
-	list, err := s.FromCache(ctx, hash)
-	if err == nil {
-		plans := map[string]ai.RecipePlan{}
-		if list.Plan != nil {
-			for _, p := range list.Plan.Plans {
-				plans[p.ComputeHash()] = p
+		// Use the selection at regeneration time, even if the user later edits the parent.
+		for _, recipe := range slices.Concat(p.Saved, p.Dismissed) {
+			excluded[recipe.ComputeHash()] = true
+			if recipe.PlanHash != "" {
+				excluded[recipe.PlanHash] = true
 			}
 		}
-		for _, recipe := range list.Recipes {
-			key := recipe.PlanHash
-			if key == "" {
-				key = recipe.ComputeHash()
+
+		list, err := s.FromCache(ctx, hash)
+		if err == nil {
+			if list.Plan == nil {
+				return nil, fmt.Errorf("shopping list %s has no menu plan", hash)
 			}
-			meals.byHash[key] = status.Slot{Plan: plans[key], RecipeHash: recipe.ComputeHash(), Reviewed: true}
+			return append(slots, completedSlots(list, excluded)...), nil
 		}
-		return meals, nil
-	}
-	if !errors.Is(err, cache.ErrNotFound) {
-		return meals, err
-	}
-	progress, err := s.generationStatuses.Load(ctx, hash)
-	if err != nil {
-		return meals, err
-	}
-	meals.failed = progress.Failed
-	for _, slot := range progress.Slots {
-		meals.byHash[slot.Plan.ComputeHash()] = slot
-	}
-	if len(progress.Slots) == 0 {
-		// A retry clears status while the persisted plan stays in place.
-		plan, err := s.menuPlanFromCache(ctx, hash)
+		if !errors.Is(err, cache.ErrNotFound) {
+			return nil, err
+		}
+		p, err = s.ParamsFromCache(ctx, hash)
 		if err != nil {
-			return meals, err
+			return nil, err
 		}
-		for _, p := range plan.Plans {
-			meals.byHash[p.ComputeHash()] = status.Slot{Plan: p}
+		progress, err := s.generationStatuses.Load(ctx, hash)
+		if err != nil {
+			return nil, err
 		}
-	}
-	return meals, nil
-}
-
-// Each source is an original recipe worker, even after several regenerations.
-// Read its progress once per list so all its cards reflect the same poll.
-func (s *server) keptSlots(ctx context.Context, kept []mealSource) ([]status.Slot, error) {
-	sources := map[string]sourceMeals{}
-	slots := make([]status.Slot, len(kept))
-	for i, meal := range kept {
-		progress, ok := sources[meal.Hash]
-		if !ok {
-			var err error
-			progress, err = s.sourceProgress(ctx, meal.Hash)
+		if len(progress.Slots) == 0 {
+			// A retry clears the status before it republishes the saved plan.
+			plan, err := s.menuPlanFromCache(ctx, hash)
 			if err != nil {
 				return nil, err
 			}
-			sources[meal.Hash] = progress
+			for _, meal := range plan.Plans {
+				progress.Slots = append(progress.Slots, status.Slot{Plan: meal})
+			}
 		}
-		slot, ok := progress.byHash[meal.PlanHash]
-		if !ok {
-			return nil, fmt.Errorf("missing meal %s from %s", meal.PlanHash, meal.Hash)
-		}
-		slots[i] = slot
-		if !slots[i].Reviewed && progress.failed != "" {
-			return nil, fmt.Errorf("carried meal failed: %s", progress.failed)
+		for _, slot := range progress.Slots {
+			if excluded[slot.RecipeHash] || excluded[slot.Plan.ComputeHash()] {
+				continue
+			}
+			if !slot.Reviewed && progress.Failed != "" {
+				if !retryFailed {
+					return nil, fmt.Errorf("carried meal from %s failed: %s", hash, progress.Failed)
+				}
+				if err := s.kickgeneration(ctx, p, guestUser.ID); err != nil {
+					return nil, err
+				}
+				break // One retry restarts all slots in this parent.
+			}
+			slots = append(slots, slot)
 		}
 	}
 	return slots, nil
 }
 
+// Finalized lists can be reordered or contain only part of the plan.
+func completedSlots(list *ai.ShoppingList, excluded map[string]bool) []status.Slot {
+	plans := make(map[string]ai.RecipePlan)
+	for _, plan := range list.Plan.Plans {
+		plans[plan.ComputeHash()] = plan
+	}
+	var slots []status.Slot
+	for _, recipe := range list.Recipes {
+		hash := recipe.ComputeHash()
+		if excluded[hash] || excluded[recipe.PlanHash] {
+			continue
+		}
+		slots = append(slots, status.Slot{Plan: plans[recipe.PlanHash], RecipeHash: hash, Reviewed: true})
+	}
+	return slots
+}
+
 // Replacement work runs immediately. Only publication waits for the kept meals.
 func (s *server) finishKept(ctx context.Context, p *generatorParams, list *ai.ShoppingList) error {
 	for {
-		slots, err := s.keptSlots(ctx, p.Kept)
+		slots, err := s.parentSlots(ctx, p, false)
 		if err != nil {
 			return err
 		}
 		if !slices.ContainsFunc(slots, func(slot status.Slot) bool { return !slot.Reviewed }) {
-			for i, slot := range slots {
+			for _, slot := range slots {
 				recipe, err := s.SingleFromCache(ctx, slot.RecipeHash)
 				if err != nil {
 					return fmt.Errorf("load carried recipe: %w", err)
 				}
-				if p.Kept[i].PlanHash != slot.RecipeHash {
-					recipe.PlanHash = p.Kept[i].PlanHash
+				// The content cache can contain the same recipe from a different plan.
+				if slot.Plan.ComputeHash() != (ai.RecipePlan{}).ComputeHash() {
+					recipe.PlanHash = slot.Plan.ComputeHash()
 					list.Plan.Plans = append(list.Plan.Plans, slot.Plan)
 				}
 				list.Recipes = slices.Insert(list.Recipes, len(list.Recipes)-len(p.Saved), *recipe)
@@ -115,25 +125,4 @@ func (s *server) finishKept(ctx context.Context, p *generatorParams, list *ai.Sh
 		case <-time.After(time.Second):
 		}
 	}
-}
-
-// Retry failed source jobs without adding another copy to the viewer's history.
-func (s *server) retryKept(ctx context.Context, kept []mealSource) error {
-	for _, meal := range kept {
-		progress, err := s.sourceProgress(ctx, meal.Hash)
-		if err != nil {
-			return err
-		}
-		if progress.failed == "" || progress.byHash[meal.PlanHash].Reviewed {
-			continue
-		}
-		original, err := s.ParamsFromCache(ctx, meal.Hash)
-		if err != nil {
-			return err
-		}
-		if err := s.kickgeneration(ctx, original, guestUser.ID); err != nil {
-			return err
-		}
-	}
-	return nil
 }

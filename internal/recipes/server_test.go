@@ -2472,6 +2472,7 @@ func TestHandleRegenerate_UsesServerSideSelectionAndRedirects(t *testing.T) {
 	if updatedParams.Instructions != "make it vegetarian" {
 		t.Fatalf("expected instructions to persist, got %q", updatedParams.Instructions)
 	}
+	require.Equal(t, originHash, updatedParams.ParentHash)
 	require.Equal(t, currentUser.Directive, updatedParams.Directive)
 	require.Equal(t, newHash, updatedParams.Hash())
 	if len(updatedParams.Saved) != 1 || updatedParams.Saved[0].ComputeHash() != savedRecipe.ComputeHash() {
@@ -2499,6 +2500,7 @@ func TestHandleRegenerate_GuestUsesRemainingGenerationAndRedirects(t *testing.T)
 		t.Fatalf("failed to save params: %v", err)
 	}
 	recipe := ai.Recipe{Title: "Guest Recipe", Description: "Guest", ResponseID: "resp-guest"}
+	saveRecipesForOrigin(t, s, originHash, recipe)
 	if err := s.SaveShoppingList(t.Context(), &ai.ShoppingList{
 		Recipes: []ai.Recipe{recipe},
 		Plan: &ai.MenuPlan{
@@ -2556,8 +2558,13 @@ func TestHandleRegenerate_GuestUsesRemainingGenerationAndRedirects(t *testing.T)
 	require.Equal(t, "careme:store-day:v1:test", captured.PreviousMenuPlanPromptCacheKey)
 	require.Empty(t, captured.Saved)
 	require.Empty(t, captured.Dismissed)
-	require.Equal(t, []mealSource{{Hash: originHash, PlanHash: recipe.ComputeHash()}}, captured.Kept)
+	require.Equal(t, originHash, captured.ParentHash)
 	require.Empty(t, captured.LastRecipes)
+	s.Wait()
+	result, err := s.FromCache(t.Context(), captured.Hash())
+	require.NoError(t, err)
+	require.Len(t, result.Recipes, 1)
+	require.Equal(t, recipe.ComputeHash(), result.Recipes[0].ComputeHash())
 }
 
 func TestHandleRegenerate_PreparationFailureReturnsInternalServerError(t *testing.T) {
@@ -2772,7 +2779,12 @@ func TestHandleRegenerate_PassesPriorSavedHashesAndKeepsUnsavedRecipes(t *testin
 		t.Fatalf("expected both current saved recipes, got %#v", captured.Saved)
 	}
 	require.Empty(t, captured.Dismissed)
-	require.Equal(t, []mealSource{{Hash: originHash, PlanHash: available.ComputeHash()}}, captured.Kept)
+	require.Equal(t, originHash, captured.ParentHash)
+	s.Wait()
+	result, err := s.FromCache(t.Context(), captured.Hash())
+	require.NoError(t, err)
+	require.Len(t, result.Recipes, 3)
+	require.Equal(t, available.ComputeHash(), result.Recipes[0].ComputeHash())
 }
 
 func TestHandleRegenerate_AllRecipesSavedDoesNotCarryBaseDismissed(t *testing.T) {
@@ -2847,6 +2859,7 @@ func TestHandleFinalize_UsesServerSideSelection(t *testing.T) {
 	}))
 
 	p := DefaultParams(&locations.Location{ID: "70004001", Name: "Store"}, time.Now())
+	p.ParentHash = "earlier-list"
 	originHash := p.Hash()
 	if err := s.SaveParams(t.Context(), p); err != nil {
 		t.Fatalf("failed to save params: %v", err)
@@ -2895,6 +2908,9 @@ func TestHandleFinalize_UsesServerSideSelection(t *testing.T) {
 		t.Fatalf("expected redirect hash in %q", location)
 	}
 
+	finalParams, err := s.ParamsFromCache(t.Context(), finalHash)
+	require.NoError(t, err)
+	require.Empty(t, finalParams.ParentHash)
 	finalList, err := s.FromCache(t.Context(), finalHash)
 	if err != nil {
 		t.Fatalf("failed to load finalized list: %v", err)

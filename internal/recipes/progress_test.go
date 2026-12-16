@@ -473,6 +473,7 @@ func TestRegenerateFromSavedPlan(t *testing.T) {
 	s.Wait()
 	next := generator.LastParams()
 	require.NotNil(t, next)
+	assert.Equal(t, hash, next.ParentHash)
 	assert.NotEqual(t, hash, next.Hash())
 	assert.Equal(t, ai.ResponseRef{ID: "menu", PromptCacheKey: "key"}, next.previousMenuPlanResponse())
 	assert.Equal(t, []string{"vegetarian", "Passed on soup"}, regenerateInstructions(next))

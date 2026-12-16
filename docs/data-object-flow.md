@@ -56,7 +56,7 @@ Regeneration entry:
 2. Uses the completed shopping list or the saved `menuplan/<hash>` and progress while recipes are running.
 3. Loads `recipeSelection` for `(user_id, hash)`.
 4. Sends hidden meals and the chef note to the planner using the menu response. Added recipes stay saved.
-5. Includes untouched meals in the new hash as references to their original generation and recipe plan hash. Replacements start immediately. The list waits for reviewed results before publication.
+5. Records the parent list hash. To find untouched meals, follow parent links back to the first completed list, excluding meals saved or dismissed at each step. Replacements start immediately. The list waits for reviewed results before publication.
 
 Then:
 1. New params is saved at `params/<new_hash>`.

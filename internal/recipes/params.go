@@ -24,14 +24,8 @@ const (
 
 var nowFn = time.Now
 
-// A carried meal points directly at the generation writing that recipe.
-type mealSource struct {
-	Hash     string `json:"hash"`
-	PlanHash string `json:"plan_hash"`
-}
-
 type generatorParams struct {
-	Kept         []mealSource        `json:"kept,omitempty"`
+	ParentHash   string              `json:"parent_hash,omitempty"` // params used to start this regeneration
 	Location     *locations.Location `json:"location,omitempty"`
 	Date         time.Time           `json:"date"`
 	Instructions string              `json:"instructions,omitempty"`
@@ -73,14 +67,15 @@ func (g *generatorParams) Hash() string {
 	fnv := cachekey.HashForStore(g.Location.ID, g.Date)
 	lo.Must(io.WriteString(fnv, g.Instructions)) // rethink this? if they're all in convo should we have one id and ability to walk back?
 	lo.Must(io.WriteString(fnv, g.Directive))
-	for _, meal := range g.Kept {
-		lo.Must(io.WriteString(fnv, "kept:"+meal.Hash+":"+meal.PlanHash))
+	if g.ParentHash != "" {
+		lo.Must(io.WriteString(fnv, "parent:"+g.ParentHash))
 	}
 	for _, saved := range g.Saved {
 		lo.Must(io.WriteString(fnv, "saved"+saved.ComputeHash()))
 	}
 	for _, dismissed := range g.Dismissed {
 		lo.Must(io.WriteString(fnv, "dismissed"+dismissed.ComputeHash()))
+		lo.Must(io.WriteString(fnv, dismissed.PlanHash))
 	}
 	return base64.RawURLEncoding.EncodeToString(fnv.Sum(nil))
 }

@@ -185,19 +185,7 @@ func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) writePlanCard(ctx context.Context, w http.ResponseWriter, listHash, planHash string, dismissed bool) {
-	params, err := s.ParamsFromCache(ctx, listHash)
-	if err != nil {
-		httpx.InternalError(ctx, w, err, "failed to load shopping list parameters")
-		return
-	}
-	sourceHash := listHash
-	for _, meal := range params.Kept {
-		if meal.PlanHash == planHash {
-			sourceHash = meal.Hash
-			break
-		}
-	}
-	plan, err := s.menuPlanFromCache(ctx, sourceHash)
+	plan, _, err := s.planWithParents(ctx, listHash)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to load menu plan")
 		return
