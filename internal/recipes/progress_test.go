@@ -320,7 +320,7 @@ func TestPlanDismissalSurvivesCompletion(t *testing.T) {
 	ctx := t.Context()
 	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 	require.NoError(t, s.SaveParams(ctx, p))
-	meal := ai.RecipePlan{Cuisine: "Thai", DishFormat: "soup"}
+	meal := ai.RecipePlan{Cuisine: "Thai", DishFormat: "soup", AnchorIngredient: "tofu", SideVegetable: "broccoli"}
 	recipe := ai.Recipe{Title: "Final soup", PlanHash: meal.ComputeHash()}
 	list := ai.ShoppingList{Recipes: []ai.Recipe{recipe}, Plan: &ai.MenuPlan{Plans: []ai.RecipePlan{meal}}}
 	selection := recipeSelection{DismissedHashes: []string{"unknown", meal.ComputeHash()}}
@@ -335,6 +335,7 @@ func TestPlanDismissalSurvivesCompletion(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, next.Dismissed, 1)
 	assert.Equal(t, "Thai soup", next.Dismissed[0].Title)
+	assert.Equal(t, "using tofu and broccoli", next.Dismissed[0].Description)
 }
 
 func TestRestorePlannedRecipeRequiresSession(t *testing.T) {

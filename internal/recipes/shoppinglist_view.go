@@ -54,8 +54,8 @@ func (v shoppingRecipeView) Image() recipeImageView {
 
 type shoppingProgress struct {
 	StatusMessage string
-	Slots         []status.Slot        // meal-plan order, with hashes for finished recipes
-	Finished      map[string]ai.Recipe // generated recipes referenced by slots
+	Slots         []status.Slot        // meal-plan order, with hashes once drafts are cached
+	Finished      map[string]ai.Recipe // drafts and reviewed recipes referenced by slots
 	// Generating stays true until the final shopping list is cached; the slots
 	// are also empty before planning finishes.
 	Generating bool
@@ -152,15 +152,13 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 func plannedRecipe(plan ai.RecipePlan) *ai.Recipe {
 	return &ai.Recipe{
 		Title:       strings.TrimSpace(plan.Cuisine + " " + plan.DishFormat),
-		Description: plan.AnchorIngredient + " and " + plan.SideVegetable,
+		Description: "using " + plan.AnchorIngredient + " and " + plan.SideVegetable,
 	}
 }
 
 func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
-	recipe := plannedRecipe(plan)
-	recipe.Description = "using " + recipe.Description
 	return shoppingRecipeView{
-		Recipe:           *recipe,
+		Recipe:           *plannedRecipe(plan),
 		Badges:           categoryBadges(plan.Category),
 		ShoppingListHash: listHash,
 		Pending:          true,
