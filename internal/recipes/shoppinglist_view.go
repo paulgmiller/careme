@@ -170,9 +170,7 @@ func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
 // During generation the list contains only carried-forward saved recipes;
 // completed lists contain every recipe and have no slots.
 func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, error) {
-	progress, recipes := input.progress, input.list.Recipes
-	views := make([]shoppingRecipeView, 0, len(progress.Slots)+len(recipes))
-	appendRecipe := func(recipe ai.Recipe, ready bool, planHash string) error {
+	viewForRecipe := func(recipe ai.Recipe, ready bool, planHash string) (shoppingRecipeView, error) {
 		hash := recipe.ComputeHash()
 		view, err := newShoppingRecipeView(recipe, shoppingRecipeInput{
 			ShoppingListHash:   input.hash,
@@ -183,30 +181,38 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 			WineRecommendation: input.wineRecommendations[hash],
 		})
 		if err != nil {
-			return fmt.Errorf("render recipe %s: %w", hash, err)
+			return shoppingRecipeView{}, fmt.Errorf("render recipe %s: %w", hash, err)
 		}
 		if !ready || input.selection.isDismissed(planHash) {
 			view.Pending = true
 			view.Hash = planHash
 			view.Dismissed = input.selection.isDismissed(planHash)
 		}
-		views = append(views, view)
-		return nil
+		return view, nil
 	}
+
+	progress, recipes := input.progress, input.list.Recipes
+	views := make([]shoppingRecipeView, 0, len(progress.Slots)+len(recipes))
 	for _, slot := range progress.Slots {
 		if slot.RecipeHash == "" {
 			view := pendingRecipeView(slot.Plan, input.hash)
 			view.ServerSignedIn = input.currentUser != nil
 			view.Dismissed = input.selection.isDismissed(view.Hash)
 			views = append(views, view)
-		} else if err := appendRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed, slot.Plan.ComputeHash()); err != nil {
+			continue
+		}
+		view, err := viewForRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed, slot.Plan.ComputeHash())
+		if err != nil {
 			return nil, err
 		}
+		views = append(views, view)
 	}
 	for _, recipe := range recipes {
-		if err := appendRecipe(recipe, true, recipe.PlanHash); err != nil {
+		view, err := viewForRecipe(recipe, true, recipe.PlanHash)
+		if err != nil {
 			return nil, err
 		}
+		views = append(views, view)
 	}
 	return views, nil
 }
