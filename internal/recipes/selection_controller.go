@@ -99,15 +99,6 @@ func (s *server) saveRecipeForUser(ctx context.Context, currentUser *utypes.User
 }
 
 func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
-	s.updateRecipeDismissal(w, r, false)
-}
-
-// Undo a plan dismissal without adding the recipe, even if it has since finished.
-func (s *server) handleRestorePlannedRecipe(w http.ResponseWriter, r *http.Request) {
-	s.updateRecipeDismissal(w, r, true)
-}
-
-func (s *server) updateRecipeDismissal(w http.ResponseWriter, r *http.Request, restore bool) {
 	ctx := r.Context()
 	if !httpx.IsHTMX(r) {
 		http.Error(w, "htmx request required", http.StatusBadRequest)
@@ -145,23 +136,17 @@ func (s *server) updateRecipeDismissal(w http.ResponseWriter, r *http.Request, r
 	}
 	selection, err := s.loadRecipeSelection(ctx, currentUser.ID, selectionHash)
 	if err != nil {
-		httpx.InternalError(ctx, w, err, "failed to load recipe selection", "step", "load selection", "selection_hash", selectionHash)
+		httpx.InternalError(ctx, w, err, "failed to dismiss recipe", "step", "load selection", "selection_hash", selectionHash)
 		return
 	}
-	if restore {
-		selection.DismissedHashes = slices.DeleteFunc(selection.DismissedHashes, func(h string) bool { return h == recipeHash })
-	} else {
-		selection.markDismissed(recipeHash)
-	}
+	selection.markDismissed(recipeHash)
 	if err := s.saveRecipeSelection(ctx, currentUser.ID, selectionHash, selection); err != nil {
-		httpx.InternalError(ctx, w, err, "failed to save recipe selection", "step", "save selection", "selection_hash", selectionHash)
+		httpx.InternalError(ctx, w, err, "failed to dismiss recipe", "step", "save selection", "selection_hash", selectionHash)
 		return
 	}
 
-	if restore || r.URL.Query().Has("pending") {
-		// Refresh the menu without changing the user's saved recipes.
-		r.URL = &url.URL{Path: "/recipes", RawQuery: url.Values{queryArgHash: {selectionHash}}.Encode()}
-		s.handleRecipes(w, r)
+	if r.URL.Query().Has("pending") {
+		s.refreshShoppingList(w, r, selectionHash)
 		return
 	}
 	recipe, recipeErr := s.SingleFromCache(ctx, recipeHash)
@@ -181,6 +166,46 @@ func (s *server) updateRecipeDismissal(w http.ResponseWriter, r *http.Request, r
 	if err := s.writeRecipeSelectionResponse(ctx, w, r, currentUser, recipeHash, *recipe, selectionHash, false); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to write response", "step", "render dismiss response", "hash", recipeHash)
 	}
+}
+
+// Undo a plan dismissal without adding the recipe, even if it has since finished.
+func (s *server) handleRestorePlannedRecipe(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if !httpx.IsHTMX(r) {
+		http.Error(w, "htmx request required", http.StatusBadRequest)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	planHash := strings.TrimSpace(r.PathValue("hash"))
+	listHash := strings.TrimSpace(r.FormValue(queryArgHash))
+	if planHash == "" || listHash == "" {
+		http.Error(w, "missing plan or shopping list hash", http.StatusBadRequest)
+		return
+	}
+	userID, ok := s.clerk.GetUserIDFromRequest(r)
+	if !ok {
+		redirectHTMXToSignIn(w, r, shoppingListArgs(map[string]string{queryArgHash: listHash}))
+		return
+	}
+	selection, err := s.loadRecipeSelection(ctx, userID, listHash)
+	if err != nil {
+		httpx.InternalError(ctx, w, err, "failed to load recipe selection")
+		return
+	}
+	selection.DismissedHashes = slices.DeleteFunc(selection.DismissedHashes, func(hash string) bool { return hash == planHash })
+	if err := s.saveRecipeSelection(ctx, userID, listHash, selection); err != nil {
+		httpx.InternalError(ctx, w, err, "failed to restore planned recipe")
+		return
+	}
+	s.refreshShoppingList(w, r, listHash)
+}
+
+func (s *server) refreshShoppingList(w http.ResponseWriter, r *http.Request, listHash string) {
+	r.URL = &url.URL{Path: "/recipes", RawQuery: url.Values{queryArgHash: {listHash}}.Encode()}
+	s.handleRecipes(w, r)
 }
 
 func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.ResponseWriter, r *http.Request, currentUser *utypes.User, recipeHash string, recipe ai.Recipe, shoppingListHash string, saved bool) error {

@@ -335,6 +335,18 @@ func TestPlanDismissalSurvivesCompletion(t *testing.T) {
 	assert.Equal(t, "Thai soup", next.Dismissed[0].Title)
 }
 
+func TestRestorePlannedRecipeRequiresSession(t *testing.T) {
+	s := newTestServer(t, withTestClerk(noSessionAuth{}))
+	mux := http.NewServeMux()
+	s.registerSelectionRoutes(mux)
+	req := httptest.NewRequest(http.MethodPost, "/recipe/plan/restore?h=list", nil)
+	req.Header.Set("HX-Request", "true")
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusUnauthorized, rr.Code)
+	require.Equal(t, signInPath("/recipes?h=list"), rr.Header().Get("HX-Redirect"))
+}
+
 func TestHidePlannedMeal(t *testing.T) {
 	s := newTestServer(t)
 	ctx := t.Context()
