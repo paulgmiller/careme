@@ -15,6 +15,7 @@ import (
 	"careme/internal/locations"
 	"careme/internal/recipes/status"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -179,7 +180,7 @@ func (c *captureRegenerateAIClient) CreateMenuPlan(ctx context.Context, location
 		if c.menuPlan.ResponseID == "" {
 			c.menuPlan.ResponseID = "resp-menu-next"
 		}
-		return c.menuPlan, nil
+		return testMenuPlan(c.menuPlan), nil
 	}
 	return &ai.MenuPlan{ResponseID: "resp-menu-next"}, nil
 }
@@ -195,7 +196,7 @@ func (c *captureRegenerateAIClient) RegenerateMenuPlan(ctx context.Context, inst
 		if c.menuPlan.ResponseID == "" {
 			c.menuPlan.ResponseID = "resp-menu-next"
 		}
-		return c.menuPlan, nil
+		return testMenuPlan(c.menuPlan), nil
 	}
 	return &ai.MenuPlan{ResponseID: "resp-menu-next"}, nil
 }
@@ -250,7 +251,7 @@ func (c *captureGenerateAIClient) CreateMenuPlan(ctx context.Context, location *
 	c.instructions = append(c.instructions, append([]string(nil), instructions...))
 	c.lastRecipes = append([]string(nil), lastRecipes...)
 	if c.menuPlan != nil {
-		return c.menuPlan, nil
+		return testMenuPlan(c.menuPlan), nil
 	}
 	if c.shoppingList != nil {
 		return menuPlanForRecipes(c.shoppingList.Recipes), nil
@@ -326,7 +327,7 @@ func (c *sequenceAIClient) RegenerateMenuPlan(ctx context.Context, instructions 
 	if len(c.menuPlanResponses) > 0 {
 		resp := c.menuPlanResponses[0]
 		c.menuPlanResponses = c.menuPlanResponses[1:]
-		return resp, nil
+		return testMenuPlan(resp), nil
 	}
 	if len(c.generateResponses) == 0 {
 		c.plannedRecipes = nil
@@ -396,6 +397,13 @@ func regenerateResponseMatches(recipe ai.Recipe, previousResponseID string) bool
 	return false
 }
 
+func testMenuPlan(plan *ai.MenuPlan) *ai.MenuPlan {
+	for i := range plan.Plans {
+		plan.Plans[i].GenerationID = uuid.NewString()
+	}
+	return plan
+}
+
 func menuPlanForRecipes(recipes []ai.Recipe) *ai.MenuPlan {
 	plans := make([]ai.RecipePlan, 0, len(recipes))
 	for _, recipe := range recipes {
@@ -405,7 +413,7 @@ func menuPlanForRecipes(recipes []ai.Recipe) *ai.MenuPlan {
 			DishFormat:       "test",
 		})
 	}
-	return &ai.MenuPlan{Plans: plans, ResponseID: "resp-menu-plan"}
+	return testMenuPlan(&ai.MenuPlan{Plans: plans, ResponseID: "resp-menu-plan"})
 }
 
 func (c *sequenceAIClient) AskQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error) {
@@ -1316,6 +1324,7 @@ func TestGenerateRecipes_RegenerateRetriesLowScoringRecipesOnce(t *testing.T) {
 		t.Fatalf("unexpected recipe order after critique retry: %+v", got.Recipes)
 	}
 	assert.Equal(t, ai.MealCategoryFancy, got.Recipes[0].PlanCategory)
+	require.NoError(t, uuid.Validate(got.Plan.Plans[0].GenerationID))
 	assert.Equal(t, got.Plan.Plans[0].GenerationID, got.Recipes[0].PlanHash)
 	if got.Recipes[0].ParentHash != initial.ComputeHash() {
 		t.Fatalf("expected retried recipe to point to the first-pass recipe, got %+v", got.Recipes[0])

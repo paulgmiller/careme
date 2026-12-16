@@ -137,10 +137,6 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		}
 	}
 
-	for i := range menuPlan.Plans {
-		plan := &menuPlan.Plans[i]
-		plan.GenerationID = status.ID(hash, fmt.Sprintf("meal/%d", i))
-	}
 	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
 		return nil, fmt.Errorf("initialize meal progress: %w", err)
 	}

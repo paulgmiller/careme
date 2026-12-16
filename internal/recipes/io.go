@@ -10,7 +10,6 @@ import (
 	"careme/internal/ai"
 	"careme/internal/cache"
 	"careme/internal/recipes/feedback"
-	"careme/internal/recipes/status"
 
 	"github.com/samber/lo"
 )
@@ -51,16 +50,6 @@ func (rio recipeio) saveMenuPlan(ctx context.Context, hash string, plan *ai.Menu
 	return plan, nil
 }
 
-// Older dismissals and Recipe.PlanHash refer to the hash of the original plan JSON.
-func restoreLegacyPlanIDs(menu *ai.MenuPlan) {
-	for i := range menu.Plans {
-		plan := &menu.Plans[i]
-		if plan.GenerationID == "" {
-			plan.GenerationID = status.ID("", string(lo.Must(json.Marshal(plan))))
-		}
-	}
-}
-
 func (rio recipeio) menuPlanFromCache(ctx context.Context, hash string) (*ai.MenuPlan, error) {
 	reader, err := rio.Cache.Get(ctx, menuPlanCachePrefix+hash)
 	if err != nil {
@@ -71,7 +60,6 @@ func (rio recipeio) menuPlanFromCache(ctx context.Context, hash string) (*ai.Men
 	if err := json.NewDecoder(reader).Decode(&menu); err != nil {
 		return nil, fmt.Errorf("decode menu plan for %s: %w", hash, err)
 	}
-	restoreLegacyPlanIDs(&menu)
 	return &menu, nil
 }
 
@@ -113,9 +101,6 @@ func (rio recipeio) FromCache(ctx context.Context, hash string) (*ai.ShoppingLis
 		return nil, err
 	}
 
-	if list.Plan != nil {
-		restoreLegacyPlanIDs(list.Plan)
-	}
 	slog.InfoContext(ctx, "serving shared shoppingList by hash", "hash", hash)
 	return &list, nil
 }

@@ -13,6 +13,7 @@ import (
 	"careme/internal/config"
 	locationtypes "careme/internal/locations/types"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -164,6 +165,7 @@ func TestCreateMenuPlanPreservesModelIngredientChoices(t *testing.T) {
 			got, err := client.CreateMenuPlan(t.Context(), &locationtypes.Location{State: "WA"}, []InputIngredient{{Description: "Chicken"}, {Description: "Carrots"}, {Description: "Spinach"}}, []string{tc.instruction}, time.Date(2026, time.May, 11, 0, 0, 0, 0, time.UTC), nil, 1)
 			require.NoError(t, err)
 			assert.Equal(t, 1, requests)
+			require.NoError(t, uuid.Validate(got.Plans[0].GenerationID))
 			assert.Equal(t, tc.anchor, got.Plans[0].AnchorIngredient)
 			assert.Equal(t, tc.side, got.Plans[0].SideVegetable)
 			assert.Contains(t, got.Plans[0].Instructions(), "User direction for this recipe: "+tc.direction)
@@ -334,13 +336,14 @@ func TestRegenerateMenuPlanRecordsPrompt(t *testing.T) {
 	recorder := &capturePromptRecorder{}
 	client := NewClient(testAIConfig(config.DefaultRecipeModel), menuPlanResponseClient(t, "resp-menu-after"), recorder)
 
-	_, err := client.RegenerateMenuPlan(t.Context(), []string{"less spicy"}, ResponseRef{ID: "resp-menu-before"}, 1)
+	plan, err := client.RegenerateMenuPlan(t.Context(), []string{"less spicy"}, ResponseRef{ID: "resp-menu-before"}, 1)
 	if err != nil {
 		t.Fatalf("RegenerateMenuPlan returned error: %v", err)
 	}
 	if recorder.record == nil {
 		t.Fatal("expected prompt record")
 	}
+	require.NoError(t, uuid.Validate(plan.Plans[0].GenerationID))
 	if recorder.record.ResponseID != "resp-menu-after" || recorder.record.PreviousResponseID != "resp-menu-before" {
 		t.Fatalf("unexpected prompt record: %#v", recorder.record)
 	}

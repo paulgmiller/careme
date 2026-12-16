@@ -12,6 +12,7 @@ import (
 
 	locationtypes "careme/internal/locations/types"
 
+	"github.com/google/uuid"
 	"github.com/invopop/jsonschema"
 	openai "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/responses"
@@ -298,6 +299,9 @@ func responseToMenuPlan(ctx context.Context, category, model string, resp *respo
 	slog.InfoContext(ctx, "API usage", "ai_category", category, "model", model, "plan", lo.Must(json.Marshal(plan)), responseUsageLogAttr(model, resp.Usage, string(resp.ServiceTier)))
 	if len(plan.Plans) == 0 {
 		return nil, fmt.Errorf("menu planner returned no recipe plans (response %s)", resp.ID)
+	}
+	for i := range plan.Plans {
+		plan.Plans[i].GenerationID = uuid.NewString()
 	}
 	return &plan, nil
 }
