@@ -2,10 +2,8 @@ package ai
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
 	"log/slog"
 	"math/rand/v2"
 	"slices"
@@ -14,6 +12,7 @@ import (
 
 	locationtypes "careme/internal/locations/types"
 
+	"github.com/google/uuid"
 	"github.com/invopop/jsonschema"
 	openai "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/responses"
@@ -75,6 +74,7 @@ func (c MealCategory) instruction() string {
 const categoryDistributionMessage = "Spread meals across healthy, fancy, local, and different categories. For up to four meals, choose distinct categories that fit the ingredients and user requests; for larger menus, cover all four before repeating. Explicit user requests take priority over category variety."
 
 type RecipePlan struct {
+	GenerationID     string       `json:"generation_id,omitempty" yaml:"-" jsonschema:"-"`
 	Cuisine          string       `json:"cuisine" yaml:"cuisine"`
 	AnchorIngredient string       `json:"anchor_ingredient" yaml:"anchor_ingredient"`
 	DishFormat       string       `json:"dish_format" yaml:"dish_format"`
@@ -82,13 +82,6 @@ type RecipePlan struct {
 	Category         MealCategory `json:"category" yaml:"category"`
 	// so generic this is directive, user instructions, servings, time? Split it up?
 	RecipeInstructions []string `json:"recipe_instructions" yaml:"recipe_instructions,omitempty"`
-}
-
-// ComputeHash identifies a planned meal before its recipe is ready.
-func (p RecipePlan) ComputeHash() string {
-	h := fnv.New128a()
-	lo.Must(h.Write(lo.Must(json.Marshal(p))))
-	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
 }
 
 func (p RecipePlan) Instructions() []string {
@@ -306,6 +299,9 @@ func responseToMenuPlan(ctx context.Context, category, model string, resp *respo
 	slog.InfoContext(ctx, "API usage", "ai_category", category, "model", model, "plan", lo.Must(json.Marshal(plan)), responseUsageLogAttr(model, resp.Usage, string(resp.ServiceTier)))
 	if len(plan.Plans) == 0 {
 		return nil, fmt.Errorf("menu planner returned no recipe plans (response %s)", resp.ID)
+	}
+	for i := range plan.Plans {
+		plan.Plans[i].GenerationID = uuid.NewString()
 	}
 	return &plan, nil
 }

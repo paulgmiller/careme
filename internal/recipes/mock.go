@@ -424,7 +424,10 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 		if seen[recipe.ComputeHash()] {
 			continue
 		}
-		plan.Plans = append(plan.Plans, ai.RecipePlan{Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
+		plan.Plans = append(plan.Plans, ai.RecipePlan{GenerationID: uuid.NewString(), Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
+	}
+	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
+		return nil, err
 	}
 	plan, err := m.saver.saveMenuPlan(ctx, originHash, plan)
 	if err != nil {
@@ -439,15 +442,13 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 		recipe := mockRecipes[idx]
 		recipe.OriginHash = originHash
 		recipe.ResponseID = uuid.NewString()
-		recipe.PlanHash = meal.ComputeHash()
+		recipe.PlanHash = meal.GenerationID
 		recipe.PlanCategory = meal.Category
 		slog.InfoContext(ctx, "adding", "title", recipe.Title)
 		selectedRecipes = append(selectedRecipes, recipe)
 	}
 	selectedRecipes = append(selectedRecipes, p.Saved...)
-	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
-		return nil, err
-	}
+
 	for i, recipe := range selectedRecipes {
 		if err := m.saver.saveRecipe(ctx, recipe); err != nil {
 			return nil, err
@@ -462,7 +463,7 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 				return nil, err
 			}
 			time.Sleep(100 * time.Millisecond)
-			if err := m.statuses.RecipeReady(ctx, originHash, i, recipe.ComputeHash()); err != nil {
+			if err := m.statuses.RecipeReady(ctx, recipe.PlanHash, recipe.ComputeHash()); err != nil {
 				return nil, err
 			}
 		}

@@ -15,6 +15,7 @@ import (
 	"careme/internal/locations"
 	"careme/internal/recipes/status"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -179,7 +180,7 @@ func (c *captureRegenerateAIClient) CreateMenuPlan(ctx context.Context, location
 		if c.menuPlan.ResponseID == "" {
 			c.menuPlan.ResponseID = "resp-menu-next"
 		}
-		return c.menuPlan, nil
+		return testMenuPlan(c.menuPlan), nil
 	}
 	return &ai.MenuPlan{ResponseID: "resp-menu-next"}, nil
 }
@@ -195,7 +196,7 @@ func (c *captureRegenerateAIClient) RegenerateMenuPlan(ctx context.Context, inst
 		if c.menuPlan.ResponseID == "" {
 			c.menuPlan.ResponseID = "resp-menu-next"
 		}
-		return c.menuPlan, nil
+		return testMenuPlan(c.menuPlan), nil
 	}
 	return &ai.MenuPlan{ResponseID: "resp-menu-next"}, nil
 }
@@ -250,7 +251,7 @@ func (c *captureGenerateAIClient) CreateMenuPlan(ctx context.Context, location *
 	c.instructions = append(c.instructions, append([]string(nil), instructions...))
 	c.lastRecipes = append([]string(nil), lastRecipes...)
 	if c.menuPlan != nil {
-		return c.menuPlan, nil
+		return testMenuPlan(c.menuPlan), nil
 	}
 	if c.shoppingList != nil {
 		return menuPlanForRecipes(c.shoppingList.Recipes), nil
@@ -326,7 +327,7 @@ func (c *sequenceAIClient) RegenerateMenuPlan(ctx context.Context, instructions 
 	if len(c.menuPlanResponses) > 0 {
 		resp := c.menuPlanResponses[0]
 		c.menuPlanResponses = c.menuPlanResponses[1:]
-		return resp, nil
+		return testMenuPlan(resp), nil
 	}
 	if len(c.generateResponses) == 0 {
 		c.plannedRecipes = nil
@@ -396,6 +397,13 @@ func regenerateResponseMatches(recipe ai.Recipe, previousResponseID string) bool
 	return false
 }
 
+func testMenuPlan(plan *ai.MenuPlan) *ai.MenuPlan {
+	for i := range plan.Plans {
+		plan.Plans[i].GenerationID = uuid.NewString()
+	}
+	return plan
+}
+
 func menuPlanForRecipes(recipes []ai.Recipe) *ai.MenuPlan {
 	plans := make([]ai.RecipePlan, 0, len(recipes))
 	for _, recipe := range recipes {
@@ -405,7 +413,7 @@ func menuPlanForRecipes(recipes []ai.Recipe) *ai.MenuPlan {
 			DishFormat:       "test",
 		})
 	}
-	return &ai.MenuPlan{Plans: plans, ResponseID: "resp-menu-plan"}
+	return testMenuPlan(&ai.MenuPlan{Plans: plans, ResponseID: "resp-menu-plan"})
 }
 
 func (c *sequenceAIClient) AskQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error) {
@@ -994,9 +1002,7 @@ func TestGenerateRecipes_EnrichesGeneratedIngredientsFromCatalogProductID(t *tes
 	assert.Equal(t, "7", critiquer.recipes[0].Ingredients[0].AisleNumber)
 }
 
-type noopstatuswriter struct{}
-
-func (noopstatuswriter) Update(_ context.Context, _, _ string) error { return nil }
+type noopstatuswriter = NoProgress
 
 func seededStaples(t *testing.T, params *generatorParams) staplesService {
 	t.Helper()
@@ -1103,11 +1109,11 @@ func TestGenerateRecipes_RetriesLowScoringGeneratedRecipesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateRecipes returned error: %v", err)
 	}
-	published, progressErr := progress.Load(t.Context(), params.Hash())
+	published, progressErr := progress.Meals(t.Context(), got.Plan.Plans)
 	require.NoError(t, progressErr)
-	require.Len(t, published.Slots, 1)
-	assert.Equal(t, retried.ComputeHash(), published.Slots[0].RecipeHash)
-	assert.NotEqual(t, initial.ComputeHash(), published.Slots[0].RecipeHash)
+	require.Len(t, published, 1)
+	assert.Equal(t, retried.ComputeHash(), published[0].RecipeHash)
+	assert.NotEqual(t, initial.ComputeHash(), published[0].RecipeHash)
 
 	if got == nil || len(got.Recipes) != 1 || got.Recipes[0].Title != "Better Dinner" {
 		t.Fatalf("expected retried shopping list, got %+v", got)
@@ -1318,7 +1324,8 @@ func TestGenerateRecipes_RegenerateRetriesLowScoringRecipesOnce(t *testing.T) {
 		t.Fatalf("unexpected recipe order after critique retry: %+v", got.Recipes)
 	}
 	assert.Equal(t, ai.MealCategoryFancy, got.Recipes[0].PlanCategory)
-	assert.Equal(t, got.Plan.Plans[0].ComputeHash(), got.Recipes[0].PlanHash)
+	require.NoError(t, uuid.Validate(got.Plan.Plans[0].GenerationID))
+	assert.Equal(t, got.Plan.Plans[0].GenerationID, got.Recipes[0].PlanHash)
 	if got.Recipes[0].ParentHash != initial.ComputeHash() {
 		t.Fatalf("expected retried recipe to point to the first-pass recipe, got %+v", got.Recipes[0])
 	}
@@ -1518,11 +1525,7 @@ func TestNewlySaved(t *testing.T) {
 	}
 }
 
-func (noopstatuswriter) Plan(context.Context, string, []ai.RecipePlan) error    { return nil }
-func (noopstatuswriter) RecipeReady(context.Context, string, int, string) error { return nil }
-func (noopstatuswriter) RecipeDraft(context.Context, string, int, string) error { return nil }
-
-func TestGenerateRecipesPublishesSlotBeforeCritique(t *testing.T) {
+func TestGenerateRecipesPublishesDraftBeforeCritique(t *testing.T) {
 	t.Parallel()
 	for _, replacement := range []bool{false, true} {
 		t.Run(map[bool]string{false: "initial", true: "replacement"}[replacement], func(t *testing.T) {
@@ -1538,11 +1541,15 @@ func TestGenerateRecipesPublishesSlotBeforeCritique(t *testing.T) {
 			require.NoError(t, progress.Start(t.Context(), params.Hash(), ""))
 			critiquer := &captureCritiqueService{fn: func(recipe ai.Recipe) (*ai.RecipeCritique, error) {
 				if recipe.Title == initial.Title {
-					published, err := progress.Load(t.Context(), params.Hash())
+					menu, err := saver.menuPlanFromCache(t.Context(), params.Hash())
+					if err != nil {
+						return nil, err
+					}
+					published, err := progress.Meals(t.Context(), menu.Plans)
 					assert.NoError(t, err)
-					if assert.Len(t, published.Slots, 1) {
-						assert.Equal(t, recipe.ComputeHash(), published.Slots[0].RecipeHash)
-						assert.False(t, published.Slots[0].Reviewed)
+					if assert.Len(t, published, 1) {
+						assert.Equal(t, recipe.ComputeHash(), published[0].RecipeHash)
+						assert.False(t, published[0].Reviewed)
 					}
 					persisted, err := saver.SingleFromCache(t.Context(), recipe.ComputeHash())
 					assert.NoError(t, err)
@@ -1553,13 +1560,13 @@ func TestGenerateRecipesPublishesSlotBeforeCritique(t *testing.T) {
 			}}
 			client := &sequenceAIClient{generateResponses: []*ai.ShoppingList{{Recipes: []ai.Recipe{initial}}}, regenerateResponses: []*ai.Recipe{&revised}}
 			g := newTestGenerator(t, client, critiquer, seededStaples(t, params), progress, saver)
-			_, err := g.GenerateRecipes(t.Context(), params)
+			list, err := g.GenerateRecipes(t.Context(), params)
 			require.NoError(t, err)
-			published, err := progress.Load(t.Context(), params.Hash())
+			published, err := progress.Meals(t.Context(), list.Plan.Plans)
 			require.NoError(t, err)
-			require.Len(t, published.Slots, 1)
-			assert.Equal(t, revised.ComputeHash(), published.Slots[0].RecipeHash)
-			assert.True(t, published.Slots[0].Reviewed)
+			require.Len(t, published, 1)
+			assert.Equal(t, revised.ComputeHash(), published[0].RecipeHash)
+			assert.True(t, published[0].Reviewed)
 		})
 	}
 }
@@ -1632,12 +1639,12 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			list, err := g.GenerateRecipes(ctx, p)
 			require.ErrorContains(t, err, "plan storage unavailable")
 			assert.Nil(t, list)
-			published, err := progress.Load(ctx, p.Hash())
-			require.NoError(t, err)
-			assert.Empty(t, published.Slots)
+			_, err = rio.menuPlanFromCache(ctx, p.Hash())
+			require.ErrorIs(t, err, cache.ErrNotFound)
 			assert.Empty(t, client.generateInstructions)
 
-			winner := &ai.MenuPlan{ResponseID: "winner", Plans: []ai.RecipePlan{{AnchorIngredient: "Pasta"}, {AnchorIngredient: "Soup"}}}
+			winner := &ai.MenuPlan{ResponseID: "winner", Plans: []ai.RecipePlan{{GenerationID: "pasta", AnchorIngredient: "Pasta"}, {GenerationID: "soup", AnchorIngredient: "Soup"}}}
+			require.NoError(t, progress.Plan(ctx, p.Hash(), winner.Plans))
 			_, err = rio.saveMenuPlan(ctx, p.Hash(), winner)
 			require.NoError(t, err)
 			client.generateResponses = []*ai.ShoppingList{{Recipes: []ai.Recipe{
@@ -1650,7 +1657,7 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			assert.Equal(t, winner, list.Plan)
 			require.Len(t, list.Recipes, 2)
 			for i, plan := range winner.Plans {
-				assert.Equal(t, plan.ComputeHash(), list.Recipes[i].PlanHash)
+				assert.Equal(t, plan.GenerationID, list.Recipes[i].PlanHash)
 			}
 			assert.Equal(t, "Pasta", list.Recipes[0].Title)
 			assert.Equal(t, "Soup", list.Recipes[1].Title)

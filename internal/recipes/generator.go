@@ -45,9 +45,10 @@ type recipeCritiquer interface {
 }
 
 type statusWriter interface {
+	RecipeFailed(ctx context.Context, id string, err error) error
 	Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error
-	RecipeReady(ctx context.Context, hash string, index int, recipeHash string) error
-	RecipeDraft(ctx context.Context, hash string, index int, recipeHash string) error
+	RecipeReady(ctx context.Context, id, recipeHash string) error
+	RecipeDraft(ctx context.Context, id, recipeHash string) error
 	Update(ctx context.Context, hash string, message string) error
 }
 
@@ -55,10 +56,11 @@ type statusWriter interface {
 // is controlled by their job context rather than the interactive status timeout.
 type NoProgress struct{}
 
-func (NoProgress) Plan(context.Context, string, []ai.RecipePlan) error    { return nil }
-func (NoProgress) RecipeReady(context.Context, string, int, string) error { return nil }
-func (NoProgress) RecipeDraft(context.Context, string, int, string) error { return nil }
-func (NoProgress) Update(context.Context, string, string) error           { return nil }
+func (NoProgress) RecipeFailed(context.Context, string, error) error   { return nil }
+func (NoProgress) Plan(context.Context, string, []ai.RecipePlan) error { return nil }
+func (NoProgress) RecipeReady(context.Context, string, string) error   { return nil }
+func (NoProgress) RecipeDraft(context.Context, string, string) error   { return nil }
+func (NoProgress) Update(context.Context, string, string) error        { return nil }
 
 type postRecipe interface {
 	RecipeReady(context.Context, ai.Recipe, string, time.Time) error
@@ -135,6 +137,9 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		}
 	}
 
+	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
+		return nil, fmt.Errorf("initialize meal progress: %w", err)
+	}
 	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, menuPlan)
 	if err != nil {
 		return nil, fmt.Errorf("save menu plan: %w", err)
@@ -142,12 +147,16 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	menuResponse := menuPlan.ResponseRef()
 
 	g.writeStatus(ctx, hash, menuPlan.String())
-	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
-		return nil, fmt.Errorf("publish meal plan: %w", err)
-	}
 
 	ingMap := inputIngredientMap(ingredients)
-	results, err := parallelism.MapWithErrorsI(menuPlan.Plans, func(plan ai.RecipePlan, index int) (*ai.Recipe, error) {
+	results, err := parallelism.MapWithErrors(menuPlan.Plans, func(plan ai.RecipePlan) (_ *ai.Recipe, workerErr error) {
+		defer func() {
+			if workerErr != nil {
+				if err := g.statusWriter.RecipeFailed(context.WithoutCancel(ctx), plan.GenerationID, workerErr); err != nil {
+					workerErr = fmt.Errorf("%w (publish failure: %w)", workerErr, err)
+				}
+			}
+		}()
 		ctx, span := tracer.Start(ctx, "recipes.generate.single")
 		defer span.End()
 		// TODO(ingredient-neighbors): Look up the nearest 20 neighbors for each of
@@ -161,15 +170,15 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		}
 		// would prefer to do this deeper down in client like response id but have to pass in the hash
 		recipe.OriginHash = hash
-		recipe.PlanHash = plan.ComputeHash()
+		recipe.PlanHash = plan.GenerationID
 		recipe.PlanCategory = plan.Category
 
 		enrichIngredientsMetadata(recipe.Ingredients, ingMap)
 		if err := g.saver.saveRecipe(ctx, *recipe); err != nil {
 			return nil, err
 		}
-		if err := g.statusWriter.RecipeDraft(ctx, hash, index, recipe.ComputeHash()); err != nil {
-			slog.ErrorContext(ctx, "failed to publish recipe before critique", "hash", hash, "index", index, "error", err)
+		if err := g.statusWriter.RecipeDraft(ctx, plan.GenerationID, recipe.ComputeHash()); err != nil {
+			slog.ErrorContext(ctx, "failed to publish recipe before critique", "hash", hash, "meal", plan.GenerationID, "error", err)
 		}
 		final, err := g.critiqueAndMaybeRetryRecipe(ctx, hash, recipe, ingMap)
 		if err != nil {
@@ -178,8 +187,8 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		if err := g.postJobs.RecipeReady(ctx, *final, p.Location.ID, p.Date); err != nil {
 			return nil, fmt.Errorf("complete recipe %q: %w", final.Title, err)
 		}
-		if err := g.statusWriter.RecipeReady(ctx, hash, index, final.ComputeHash()); err != nil {
-			slog.ErrorContext(ctx, "failed to publish reviewed recipe", "hash", hash, "index", index, "error", err)
+		if err := g.statusWriter.RecipeReady(ctx, plan.GenerationID, final.ComputeHash()); err != nil {
+			return nil, fmt.Errorf("publish reviewed recipe %s: %w", plan.GenerationID, err)
 		}
 		return final, nil
 	})
