@@ -2575,34 +2575,20 @@ func TestHandleRegenerate_PreparationFailureReturnsInternalServerError(t *testin
 	require.Equal(t, "failed to prepare regeneration\n", rr.Body.String())
 }
 
-func TestHandleRegenerateSkipsEmptyOrCachedRequests(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		clerk  auth.AuthClient
-		note   string
-		status int
-	}{
-		{"empty", auth.DefaultMock(), "", http.StatusBadRequest},
-		{"guest whitespace", noSessionAuth{}, "  ", http.StatusBadRequest},
-		{"same note", auth.DefaultMock(), "vegetarian", http.StatusSeeOther},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			generator := &captureKickgenerationGenerator{}
-			s := newTestServer(t, withTestClerk(tc.clerk), withTestGenerator(generator))
-			p := DefaultParams(&locations.Location{ID: "70001001"}, time.Now())
-			p.Instructions = "vegetarian"
-			require.NoError(t, s.SaveParams(t.Context(), p))
-			require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Plan: &ai.MenuPlan{ResponseID: "menu"}}, p.Hash()))
-			req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate?instructions="+url.QueryEscape(tc.note), nil)
-			req.SetPathValue("hash", p.Hash())
-			rr := httptest.NewRecorder()
-			s.handleRegenerate(rr, req)
-			s.Wait()
-			require.Equal(t, tc.status, rr.Code)
-			require.Empty(t, rr.Result().Cookies())
-			require.Nil(t, generator.LastParams())
-		})
-	}
+func TestHandleRegenerateSkipsCachedRequest(t *testing.T) {
+	generator := &captureKickgenerationGenerator{}
+	s := newTestServer(t, withTestGenerator(generator))
+	p := DefaultParams(&locations.Location{ID: "70001001"}, time.Now())
+	p.Instructions = "vegetarian"
+	require.NoError(t, s.SaveParams(t.Context(), p))
+	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Plan: &ai.MenuPlan{ResponseID: "menu"}}, p.Hash()))
+	req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate?instructions=vegetarian", nil)
+	req.SetPathValue("hash", p.Hash())
+	rr := httptest.NewRecorder()
+	s.handleRegenerate(rr, req)
+	s.Wait()
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	require.Nil(t, generator.LastParams())
 }
 
 func TestHandleRegenerate_GuestStartsAllowanceWhenCookieMissing(t *testing.T) {
@@ -2621,7 +2607,7 @@ func TestHandleRegenerate_GuestStartsAllowanceWhenCookieMissing(t *testing.T) {
 		Recipes: []ai.Recipe{{Title: "Original dinner"}}, Plan: &ai.MenuPlan{ResponseID: "menu"},
 	}, p.Hash()))
 
-	req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate?instructions=vegetarian", nil)
+	req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate?instructions=++", nil)
 	req.SetPathValue("hash", p.Hash())
 	rr := httptest.NewRecorder()
 

@@ -54,10 +54,6 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if err != nil {
 		if errors.Is(err, auth.ErrNoSession) {
-			if instructions == "" {
-				http.Error(w, "add a chef note to try again", http.StatusBadRequest)
-				return
-			}
 			if !guest.UseShoppingList(w, r) {
 				redirectToAccountRequired(
 					w,
@@ -85,10 +81,6 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	p, err := s.paramsForAction(ctx, hash, currentUser.ID, instructions, currentList)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
-		return
-	}
-	if instructions == "" && len(p.Dismissed) == 0 {
-		http.Error(w, "hide a meal or add a chef note to try again", http.StatusBadRequest)
 		return
 	}
 	p.Kept, err = s.keptPlans(ctx, currentList, p)

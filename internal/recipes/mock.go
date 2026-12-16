@@ -410,7 +410,7 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 	// Create a new random generator with current time as seed
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 	toGenerate := 3 - len(p.Saved)
-	if len(p.Kept) > 0 || len(p.Dismissed) > 0 {
+	if len(p.Kept) > 0 || p.isRegeneration() {
 		toGenerate = max(1, len(p.Dismissed))
 	}
 	plan := &ai.MenuPlan{}

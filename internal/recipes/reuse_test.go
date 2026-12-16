@@ -140,9 +140,17 @@ func TestSharedFailureWaitsForExplicitRetry(t *testing.T) {
 	require.EqualValues(t, 1, salads.Load())
 }
 
-func TestNoteOnlyKeepsAllGenerationIDs(t *testing.T) {
-	for name, count := range map[string]int{"pending": 0, "partial": 1, "completed": 3} {
-		t.Run(name, func(t *testing.T) {
+func TestRegenerateWithoutDismissalsKeepsAllGenerationIDs(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		count int
+		query string
+	}{
+		{"pending", 0, ""},
+		{"partial with note", 1, "?instructions=make+it+vegetarian"},
+		{"completed", 3, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			generator := &captureKickgenerationGenerator{}
 			s := newTestServer(t, withTestGenerator(generator))
@@ -156,16 +164,16 @@ func TestNoteOnlyKeepsAllGenerationIDs(t *testing.T) {
 			require.NoError(t, progress.Start(ctx, hash, ""))
 			require.NoError(t, progress.Plan(ctx, hash, plans))
 			list := &ai.ShoppingList{Plan: menu}
-			for _, plan := range plans[:count] {
+			for _, plan := range plans[:tc.count] {
 				r := ai.Recipe{PlanHash: plan.GenerationID, Title: plan.DishFormat}
 				saveRecipesForOrigin(t, s, hash, r)
 				require.NoError(t, progress.RecipeReady(ctx, plan.GenerationID, r.ComputeHash()))
 				list.Recipes = append(list.Recipes, r)
 			}
-			if count == len(plans) {
+			if tc.count == len(plans) {
 				require.NoError(t, s.SaveShoppingList(ctx, list, hash))
 			}
-			req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/regenerate?instructions=make+it+vegetarian", nil)
+			req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/regenerate"+tc.query, nil)
 			req.SetPathValue("hash", hash)
 			rr := httptest.NewRecorder()
 			s.handleRegenerate(rr, req)
