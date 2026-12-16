@@ -92,6 +92,7 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "hide a meal or add a chef note to try again", http.StatusBadRequest)
 		return
 	}
+	p.ParentHash = hash
 	AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
 	newHash := p.Hash()
 
@@ -148,7 +149,6 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "prepare parameters for finalize", "hash", hash)
 		return
 	}
-	p.ParentHash = ""
 	if len(p.Saved) == 0 {
 		// ui does not allow this
 		slog.ErrorContext(ctx, "Got zero saved recipes finalize", "hash", hash)
@@ -246,7 +246,7 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	}
 
 	params := *baseParams
-	params.ParentHash = hash
+	params.ParentHash = ""
 	params.Instructions = instructions
 	params.PriorSavedHashes = lo.Map(baseParams.Saved, func(r ai.Recipe, _ int) string { return r.ComputeHash() })
 	params.PreviousMenuPlanResponseID = currentList.Plan.ResponseID

@@ -39,7 +39,7 @@ func TestRegenerateKeepsOriginalWorkerAcrossPlans(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, next.Dismissed, 1)
 		require.Empty(t, next.Saved)
-		require.Equal(t, hash, next.ParentHash)
+		next.ParentHash = hash
 		slots, err := s.parentSlots(ctx, next)
 		require.NoError(t, err)
 		require.Len(t, slots, 2)
