@@ -63,8 +63,8 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.NotContains(t, body, "<!doctype html>")
 	assert.Contains(t, body, `id="shopping-recipe-pending-0"`)
 	assert.Contains(t, body, `id="shopping-recipe-pending-1"`)
-	assert.NotContains(t, body, `hx-post="/recipe/`)
-	assert.Contains(t, body, "/meal/"+plans[0].ComputeHash()+"/dismiss?h="+hash)
+	assert.NotContains(t, body, `/save"`)
+	assert.Contains(t, body, "/recipe/"+plans[0].ComputeHash()+"/dismiss?pending")
 	assert.NotContains(t, body, `href="/recipe/`)
 
 	ready := ai.Recipe{Title: "Thai tofu", PlanCategory: plans[1].Category, Properties: ai.RecipeProperties{TotalMinutes: 35}, Ingredients: []ai.Ingredient{{Name: "Tofu"}}, Instructions: []string{"Cook."}, OriginHash: hash}
@@ -347,18 +347,20 @@ func TestHidePlannedMeal(t *testing.T) {
 	statuses := s.generationStatuses.(*status.Store)
 	require.NoError(t, statuses.Start(ctx, hash, ""))
 	require.NoError(t, statuses.Plan(ctx, hash, plan.Plans))
+	mux := http.NewServeMux()
+	s.registerSelectionRoutes(mux)
 	post := func(id, action string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/meal/"+id+"/dismiss?h="+hash+action, nil)
-		req.SetPathValue("hash", id)
+		req := httptest.NewRequest(http.MethodPost, "/recipe/"+id+"/dismiss?pending"+action, strings.NewReader(url.Values{"h": {hash}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("HX-Request", "true")
 		req.Header.Set("HX-Target", "shopping-content")
 		rr := httptest.NewRecorder()
-		s.handleMealSelection(rr, req)
+		mux.ServeHTTP(rr, req)
 		return rr
 	}
 	require.Equal(t, http.StatusNotFound, post("unknown", "").Code)
 	rr := post(meal.ComputeHash(), "")
-	assert.Contains(t, rr.Body.String(), "&amp;restore")
+	assert.Contains(t, rr.Body.String(), "/recipe/"+meal.ComputeHash()+"/dismiss?pending&amp;restore")
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.NotContains(t, rr.Body.String(), "/save")
 	selection, err := s.loadRecipeSelection(ctx, "mock-clerk-user-id", hash)

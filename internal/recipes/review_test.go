@@ -59,7 +59,7 @@ func TestDraftCardHasDetailsButNoLinksOrAdd(t *testing.T) {
 	assert.Contains(t, body, "Cook the beans.")
 	assert.Contains(t, body, "Details")
 	assert.NotContains(t, body, "Reviewing recipe…")
-	assert.Contains(t, body, `hx-post="/meal/`+(ai.RecipePlan{Cuisine: "Italian"}).ComputeHash()+`/dismiss?h=`+p.Hash())
+	assert.Contains(t, body, `hx-post="/recipe/`+(ai.RecipePlan{Cuisine: "Italian"}).ComputeHash()+`/dismiss?pending"`)
 	assert.NotContains(t, body, `href="/recipe/`+recipe.ComputeHash())
 	assert.NotContains(t, body, `hx-post="/recipe/`+recipe.ComputeHash()+`/save"`)
 	require.NoError(t, progress.RecipeReady(t.Context(), p.Hash(), 0, recipe.ComputeHash()))

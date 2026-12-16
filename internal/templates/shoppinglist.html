@@ -221,7 +221,7 @@ hx-sync="this:drop"
   {{if .Dismissed}}
   {{if .ServerSignedIn}}
   <button type="button"
-          {{if .PlanHash}}hx-post="/meal/{{.PlanHash}}/dismiss?h={{.ShoppingListHash}}&amp;restore" hx-target="#shopping-content"
+          {{if .PlanHash}}hx-post="/recipe/{{.PlanHash}}/dismiss?pending&amp;restore" hx-target="#shopping-content"
           {{else}}hx-post="/recipe/{{.Hash}}/save" hx-target="closest .shopping-recipe-card"{{end}}
           hx-swap="outerHTML"
           hx-disabled-elt="this"
@@ -249,7 +249,7 @@ hx-sync="this:drop"
   {{end}}
   {{if .ServerSignedIn}}
   <button type="button"
-          {{if .PlanHash}}hx-post="/meal/{{.PlanHash}}/dismiss?h={{.ShoppingListHash}}" hx-target="#shopping-content"
+          {{if .PlanHash}}hx-post="/recipe/{{.PlanHash}}/dismiss?pending" hx-target="#shopping-content"
           {{else}}hx-post="/recipe/{{.Hash}}/dismiss" hx-target="closest .shopping-recipe-card"{{end}}
           hx-swap="outerHTML"
           hx-disabled-elt="this"
