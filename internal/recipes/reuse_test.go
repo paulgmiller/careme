@@ -99,6 +99,26 @@ func TestRegenerateSharesPendingMealAcrossMenus(t *testing.T) {
 	})
 }
 
+func TestMissingKeptMealDoesNotStartNewProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		c := cache.NewInMemoryCache()
+		progress := status.NewStore(c)
+		p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+		p.PreviousMenuPlanResponseID = "first"
+		p.Kept = []ai.RecipePlan{{GenerationID: "missing", DishFormat: "soup"}}
+		client := &captureRegenerateAIClient{
+			menuPlan: &ai.MenuPlan{ResponseID: "next", Plans: []ai.RecipePlan{{DishFormat: "salad"}}},
+			recipe:   &ai.Recipe{Title: "salad"},
+		}
+		g := newTestGenerator(t, client, nil, fixedStaplesService{}, progress, IO(c))
+		require.NoError(t, progress.Start(ctx, p.Hash(), ""))
+		_, err := g.GenerateRecipes(ctx, p)
+		require.ErrorIs(t, err, cache.ErrNotFound)
+		require.ErrorContains(t, err, "missing")
+	})
+}
+
 func TestRegenerateCompletedListWithoutProgress(t *testing.T) {
 	ctx := t.Context()
 	c := cache.NewInMemoryCache()

@@ -208,7 +208,7 @@ func (ss *Store) ReuseRecipe(ctx context.Context, id string, inherited, retry bo
 	}
 }
 
-// Plan initializes progress before the menu becomes visible.
+// Plan initializes only newly generated meals before the menu becomes visible.
 func (ss *Store) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error {
 	stored, err := ss.load(ctx, hash)
 	if err != nil {

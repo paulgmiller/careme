@@ -223,10 +223,10 @@ func getOrCreateMenuPlan(ctx context.Context, p *generatorParams, store recipeSt
 	if err != nil {
 		return nil, err
 	}
-	plan.Plans = append(plan.Plans, p.Kept...)
 	if err := progress.Plan(ctx, hash, plan.Plans); err != nil {
 		return nil, fmt.Errorf("initialize meal progress: %w", err)
 	}
+	plan.Plans = append(plan.Plans, p.Kept...)
 	return store.saveMenuPlan(ctx, hash, plan)
 }
 
