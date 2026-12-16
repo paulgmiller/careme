@@ -162,7 +162,7 @@ func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
 		Badges:           categoryBadges(plan.Category),
 		ShoppingListHash: listHash,
 		Pending:          true,
-		Hash:             plan.ComputeHash(),
+		Hash:             plan.GenerationID,
 	}
 }
 
@@ -201,7 +201,7 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 			views = append(views, view)
 			continue
 		}
-		view, err := viewForRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed, slot.Plan.ComputeHash())
+		view, err := viewForRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed, slot.Plan.GenerationID)
 		if err != nil {
 			return nil, err
 		}

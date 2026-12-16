@@ -263,7 +263,7 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	// A meal hidden before review stays keyed by its plan even after it finishes.
 	if currentList.Plan != nil {
 		for _, plan := range currentList.Plan.Plans {
-			localRecipes[plan.ComputeHash()] = plannedRecipe(plan)
+			localRecipes[plan.GenerationID] = plannedRecipe(plan)
 		}
 	}
 	params.Dismissed = make([]ai.Recipe, 0, len(selection.DismissedHashes))

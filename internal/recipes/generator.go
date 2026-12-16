@@ -139,7 +139,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 
 	for i := range menuPlan.Plans {
 		plan := &menuPlan.Plans[i]
-		plan.GenerationID = status.ID(hash, fmt.Sprintf("%d/%s", i, plan.ComputeHash()))
+		plan.GenerationID = status.ID(hash, fmt.Sprintf("meal/%d", i))
 	}
 	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, menuPlan)
 	if err != nil {
@@ -174,7 +174,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		}
 		// would prefer to do this deeper down in client like response id but have to pass in the hash
 		recipe.OriginHash = hash
-		recipe.PlanHash = plan.ComputeHash()
+		recipe.PlanHash = plan.GenerationID
 		recipe.PlanCategory = plan.Category
 
 		enrichIngredientsMetadata(recipe.Ingredients, ingMap)

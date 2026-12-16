@@ -357,3 +357,19 @@ func TestSaveShoppingListConcurrentPublishers(t *testing.T) {
 		})
 	}
 }
+
+func TestCachedMenuKeepsLegacyDismissalID(t *testing.T) {
+	ctx := t.Context()
+	rio := IO(cache.NewInMemoryCache())
+	menu := &ai.MenuPlan{Plans: []ai.RecipePlan{{Cuisine: "Italian"}, {GenerationID: "existing"}}}
+	_, err := rio.saveMenuPlan(ctx, "list", menu)
+	require.NoError(t, err)
+	require.NoError(t, rio.SaveShoppingList(ctx, &ai.ShoppingList{Plan: menu}, "list"))
+	plan, err := rio.menuPlanFromCache(ctx, "list")
+	require.NoError(t, err)
+	list, err := rio.FromCache(ctx, "list")
+	require.NoError(t, err)
+	require.Equal(t, "c9R5t7VmRv74o_H-r3JP8A", plan.Plans[0].GenerationID)
+	require.Equal(t, "existing", plan.Plans[1].GenerationID)
+	require.Equal(t, plan, list.Plan)
+}

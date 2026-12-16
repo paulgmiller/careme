@@ -537,14 +537,3 @@ func TestBuildMenuPlanMessagesAvoidsRecentDecisionsWithoutInferringTastes(t *tes
 	assert.Contains(t, body, "Dismissed curry")
 	assert.NotContains(t, body, "previously cooked")
 }
-
-func TestRecipePlanComputeHash(t *testing.T) {
-	plan := RecipePlan{DishFormat: "soup", RecipeInstructions: []string{"vegetarian"}}
-	var cached RecipePlan
-	data, err := json.Marshal(plan)
-	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(data, &cached))
-	assert.Equal(t, plan.ComputeHash(), cached.ComputeHash())
-	cached.RecipeInstructions[0] = "vegan"
-	assert.NotEqual(t, plan.ComputeHash(), cached.ComputeHash())
-}
