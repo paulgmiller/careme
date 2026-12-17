@@ -2498,11 +2498,11 @@ func TestHandleRegenerate_GuestUsesRemainingGenerationAndRedirects(t *testing.T)
 	if err := s.SaveParams(t.Context(), p); err != nil {
 		t.Fatalf("failed to save params: %v", err)
 	}
-	recipe := ai.Recipe{PlanHash: "guest", Title: "Guest Recipe", Description: "Guest", ResponseID: "resp-guest"}
+	recipe := ai.Recipe{GenerationID: "guest", Title: "Guest Recipe", Description: "Guest", ResponseID: "resp-guest"}
 	if err := s.SaveShoppingList(t.Context(), &ai.ShoppingList{
 		Recipes: []ai.Recipe{recipe},
 		Plan: &ai.MenuPlan{
-			Plans:          []ai.RecipePlan{{GenerationID: recipe.PlanHash, DishFormat: recipe.Title}},
+			Plans:          []ai.RecipePlan{{GenerationID: recipe.GenerationID, DishFormat: recipe.Title}},
 			ResponseID:     "resp-menu-original",
 			PromptCacheKey: "careme:store-day:v1:test",
 		},
@@ -2605,7 +2605,7 @@ func TestHandleRegenerate_GuestStartsAllowanceWhenCookieMissing(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70001001", Name: "Test Store"}, time.Now())
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{
-		Recipes: []ai.Recipe{{PlanHash: "dinner", Title: "Original dinner"}},
+		Recipes: []ai.Recipe{{GenerationID: "dinner", Title: "Original dinner"}},
 		Plan:    &ai.MenuPlan{ResponseID: "menu", Plans: []ai.RecipePlan{{GenerationID: "dinner"}}},
 	}, p.Hash()))
 
@@ -2736,8 +2736,8 @@ func TestHandleRegenerate_PassesPriorSavedHashesAndKeepsUnsavedRecipes(t *testin
 	t.Cleanup(s.Wait)
 
 	alreadySaved := ai.Recipe{Title: "Already Saved", Description: "Saved earlier", ResponseID: "resp-already"}
-	newlySaved := ai.Recipe{PlanHash: "new", Title: "Newly Saved", Description: "Saved now", ResponseID: "resp-newly"}
-	available := ai.Recipe{PlanHash: "available", Title: "Still Available", Description: "Fresh", ResponseID: "resp-available"}
+	newlySaved := ai.Recipe{GenerationID: "new", Title: "Newly Saved", Description: "Saved now", ResponseID: "resp-newly"}
+	available := ai.Recipe{GenerationID: "available", Title: "Still Available", Description: "Fresh", ResponseID: "resp-available"}
 
 	p := DefaultParams(&locations.Location{ID: "70004001", Name: "Store"}, time.Now())
 	p.Saved = []ai.Recipe{alreadySaved}
@@ -2750,8 +2750,8 @@ func TestHandleRegenerate_PassesPriorSavedHashesAndKeepsUnsavedRecipes(t *testin
 	if err := s.SaveShoppingList(t.Context(), &ai.ShoppingList{
 		Recipes: []ai.Recipe{alreadySaved, newlySaved, available},
 		Plan: &ai.MenuPlan{ResponseID: "resp-menu-old", Plans: []ai.RecipePlan{
-			{GenerationID: newlySaved.PlanHash},
-			{GenerationID: available.PlanHash, DishFormat: available.Title},
+			{GenerationID: newlySaved.GenerationID},
+			{GenerationID: available.GenerationID, DishFormat: available.Title},
 		}},
 	}, originHash); err != nil {
 		t.Fatalf("failed to save shopping list: %v", err)
@@ -2796,7 +2796,7 @@ func TestHandleRegenerate_PassesPriorSavedHashesAndKeepsUnsavedRecipes(t *testin
 	require.Empty(t, captured.Dismissed)
 	require.Len(t, captured.Kept, 1)
 	require.Equal(t, available.Title, captured.Kept[0].DishFormat)
-	require.Equal(t, available.PlanHash, captured.Kept[0].GenerationID)
+	require.Equal(t, available.GenerationID, captured.Kept[0].GenerationID)
 }
 
 func TestHandleRegenerate_AllRecipesSavedDoesNotCarryBaseDismissed(t *testing.T) {

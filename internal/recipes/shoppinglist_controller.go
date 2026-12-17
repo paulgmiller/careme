@@ -87,12 +87,12 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 	// Mail and campaign menus have no interactive progress until someone tries again.
 	progress := status.NewStore(s.Cache)
 	for _, recipe := range currentList.Recipes {
-		if !p.keeps(recipe.PlanHash) {
+		if !p.keeps(recipe.GenerationID) {
 			continue
 		}
 		meal := status.RecipeProgress{Reviewed: true, RecipeHash: recipe.ComputeHash()}
-		if err := progress.InitRecipe(ctx, recipe.PlanHash, meal); err != nil {
-			httpx.InternalError(ctx, w, err, "failed to initialize kept meal", "hash", hash, "meal", recipe.PlanHash)
+		if err := progress.InitRecipe(ctx, recipe.GenerationID, meal); err != nil {
+			httpx.InternalError(ctx, w, err, "failed to initialize kept meal", "hash", hash, "meal", recipe.GenerationID)
 			return
 		}
 	}
@@ -219,7 +219,6 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 			if err != nil {
 				return nil, err
 			}
-			recipe.PlanHash = meal.Plan.GenerationID
 			list.Recipes = append(list.Recipes, *recipe)
 		}
 	}
@@ -230,7 +229,7 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 func keptPlans(plans []ai.RecipePlan, p *generatorParams) []ai.RecipePlan {
 	excluded := make(map[string]bool)
 	for _, r := range slices.Concat(p.Saved, p.Dismissed) {
-		excluded[r.PlanHash] = true
+		excluded[r.GenerationID] = true
 	}
 	return lo.Filter(plans, func(plan ai.RecipePlan, _ int) bool {
 		return !excluded[plan.GenerationID]

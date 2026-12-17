@@ -354,7 +354,7 @@ func TestPlanDismissalSurvivesCompletion(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 	require.NoError(t, s.SaveParams(ctx, p))
 	meal := ai.RecipePlan{GenerationID: "soup", Cuisine: "Thai", DishFormat: "soup", AnchorIngredient: "tofu", SideVegetable: "broccoli"}
-	recipe := ai.Recipe{Title: "Final soup", PlanHash: meal.GenerationID}
+	recipe := ai.Recipe{Title: "Final soup", GenerationID: meal.GenerationID}
 	list := ai.ShoppingList{Recipes: []ai.Recipe{recipe}, Plan: &ai.MenuPlan{Plans: []ai.RecipePlan{meal}}}
 	selection := recipeSelection{DismissedHashes: []string{meal.GenerationID}}
 	require.NoError(t, s.saveRecipeSelection(ctx, "user", p.Hash(), selection))
@@ -441,7 +441,7 @@ func TestHidePlannedMeal(t *testing.T) {
 	assert.Contains(t, preview, "/recipe/"+meal.GenerationID+"/dismiss?pending")
 	assert.NotContains(t, preview, "/save")
 	require.Equal(t, http.StatusOK, post(meal.GenerationID, "dismiss?pending").Code)
-	soup := ai.Recipe{Title: "Soup", PlanHash: meal.GenerationID}
+	soup := ai.Recipe{Title: "Soup", GenerationID: meal.GenerationID}
 	require.NoError(t, s.SaveShoppingList(ctx, &ai.ShoppingList{Recipes: []ai.Recipe{soup}, Plan: plan}, hash))
 	assert.Equal(t, preview, restore())
 

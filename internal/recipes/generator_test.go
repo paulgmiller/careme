@@ -1323,7 +1323,7 @@ func TestGenerateRecipes_RegenerateRetriesLowScoringRecipesOnce(t *testing.T) {
 	}
 	assert.Equal(t, ai.MealCategoryFancy, got.Recipes[0].PlanCategory)
 	require.NoError(t, uuid.Validate(got.Plan.Plans[0].GenerationID))
-	assert.Equal(t, got.Plan.Plans[0].GenerationID, got.Recipes[0].PlanHash)
+	assert.Equal(t, got.Plan.Plans[0].GenerationID, got.Recipes[0].GenerationID)
 	if got.Recipes[0].ParentHash != initial.ComputeHash() {
 		t.Fatalf("expected retried recipe to point to the first-pass recipe, got %+v", got.Recipes[0])
 	}
@@ -1655,7 +1655,7 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 			assert.Equal(t, winner, list.Plan)
 			require.Len(t, list.Recipes, 2)
 			for i, plan := range winner.Plans {
-				assert.Equal(t, plan.GenerationID, list.Recipes[i].PlanHash)
+				assert.Equal(t, plan.GenerationID, list.Recipes[i].GenerationID)
 			}
 			assert.Equal(t, "Pasta", list.Recipes[0].Title)
 			assert.Equal(t, "Soup", list.Recipes[1].Title)

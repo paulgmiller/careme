@@ -179,7 +179,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		}
 		// would prefer to do this deeper down in client like response id but have to pass in the hash
 		recipe.OriginHash = hash
-		recipe.PlanHash = plan.GenerationID
+		recipe.GenerationID = plan.GenerationID
 		recipe.PlanCategory = plan.Category
 
 		enrichIngredientsMetadata(recipe.Ingredients, ingMap)
@@ -340,7 +340,7 @@ func (g *generatorService) critiqueAndMaybeRetryRecipe(ctx context.Context, hash
 	}
 	enrichIngredientsMetadata(retry.Ingredients, ingMap)
 	retry.OriginHash = hash
-	retry.PlanHash = recipe.PlanHash
+	retry.GenerationID = recipe.GenerationID
 	retry.PlanCategory = recipe.PlanCategory
 	retry.ParentHash = recipe.ComputeHash()
 	if err := g.saver.saveRecipe(ctx, *retry); err != nil {

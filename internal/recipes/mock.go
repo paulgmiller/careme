@@ -446,7 +446,7 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 		recipe := mockRecipes[idx]
 		recipe.OriginHash = originHash
 		recipe.ResponseID = uuid.NewString()
-		recipe.PlanHash = meal.GenerationID
+		recipe.GenerationID = meal.GenerationID
 		recipe.PlanCategory = meal.Category
 		slog.InfoContext(ctx, "adding", "title", recipe.Title)
 		selectedRecipes = append(selectedRecipes, recipe)
@@ -454,8 +454,8 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 	selectedRecipes = append(selectedRecipes, p.Saved...)
 
 	for i, recipe := range selectedRecipes {
-		if i < len(plan.Plans) && p.keeps(recipe.PlanHash) {
-			reused, err := m.statuses.recipeForGeneration(ctx, recipe.PlanHash)
+		if i < len(plan.Plans) && p.keeps(recipe.GenerationID) {
+			reused, err := m.statuses.recipeForGeneration(ctx, recipe.GenerationID)
 			if err != nil {
 				return nil, err
 			}
@@ -475,7 +475,7 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 				return nil, err
 			}
 			time.Sleep(100 * time.Millisecond)
-			if err := m.statuses.RecipeReady(ctx, recipe.PlanHash, recipe.ComputeHash()); err != nil {
+			if err := m.statuses.RecipeReady(ctx, recipe.GenerationID, recipe.ComputeHash()); err != nil {
 				return nil, err
 			}
 		}

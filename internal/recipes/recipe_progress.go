@@ -31,7 +31,5 @@ func (p *recipeProgress) recipeForGeneration(ctx context.Context, id string) (*a
 	if err != nil {
 		return nil, fmt.Errorf("load reviewed meal %s: %w", id, err)
 	}
-	// Identical recipes share the first cached copy, even across generations.
-	recipe.PlanHash = id
 	return recipe, nil
 }

@@ -151,9 +151,9 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 
 func plannedRecipe(plan ai.RecipePlan) *ai.Recipe {
 	return &ai.Recipe{
-		PlanHash:    plan.GenerationID,
-		Title:       strings.TrimSpace(plan.Cuisine + " " + plan.DishFormat),
-		Description: "using " + plan.AnchorIngredient + " and " + plan.SideVegetable,
+		GenerationID: plan.GenerationID,
+		Title:        strings.TrimSpace(plan.Cuisine + " " + plan.DishFormat),
+		Description:  "using " + plan.AnchorIngredient + " and " + plan.SideVegetable,
 	}
 }
 
@@ -170,7 +170,7 @@ func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
 // During generation, show meals in menu order followed by saved recipes.
 // Completed lists supply all their recipes directly.
 func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, error) {
-	viewForRecipe := func(recipe ai.Recipe, ready bool, planHash string) (shoppingRecipeView, error) {
+	viewForRecipe := func(recipe ai.Recipe, ready bool, generationID string) (shoppingRecipeView, error) {
 		hash := recipe.ComputeHash()
 		view, err := newShoppingRecipeView(recipe, shoppingRecipeInput{
 			ShoppingListHash:   input.hash,
@@ -183,10 +183,10 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 		if err != nil {
 			return shoppingRecipeView{}, fmt.Errorf("render recipe %s: %w", hash, err)
 		}
-		if !ready || input.selection.isDismissed(planHash) {
+		if !ready || input.selection.isDismissed(generationID) {
 			view.Pending = true
-			view.Hash = planHash
-			view.Dismissed = input.selection.isDismissed(planHash)
+			view.Hash = generationID
+			view.Dismissed = input.selection.isDismissed(generationID)
 		}
 		return view, nil
 	}
@@ -208,7 +208,7 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 		views = append(views, view)
 	}
 	for _, recipe := range recipes {
-		view, err := viewForRecipe(recipe, true, recipe.PlanHash)
+		view, err := viewForRecipe(recipe, true, recipe.GenerationID)
 		if err != nil {
 			return nil, err
 		}

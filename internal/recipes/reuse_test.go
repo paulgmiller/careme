@@ -94,7 +94,7 @@ func TestRegenerateSharesPendingMealAcrossMenus(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, list.Recipes, 2)
 			require.Equal(t, soup.RecipeHash, list.Recipes[1].ComputeHash())
-			require.Equal(t, soup.Plan.GenerationID, list.Recipes[1].PlanHash)
+			require.Equal(t, soup.Plan.GenerationID, list.Recipes[1].GenerationID)
 		}
 	})
 }
@@ -131,10 +131,10 @@ func TestRegenerateCompletedListWithoutProgress(t *testing.T) {
 	s := newTestServer(t, withTestCache(c), withTestGenerator(g))
 	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 	require.NoError(t, s.SaveParams(ctx, p))
-	soup := ai.Recipe{Title: "soup", PlanHash: "original"}
+	soup := ai.Recipe{Title: "soup", GenerationID: "original"}
 	saveRecipesForOrigin(t, s, p.Hash(), soup)
 	require.NoError(t, s.SaveShoppingList(ctx, &ai.ShoppingList{
-		Plan:    &ai.MenuPlan{ResponseID: "mail", Plans: []ai.RecipePlan{{GenerationID: soup.PlanHash, DishFormat: "soup"}}},
+		Plan:    &ai.MenuPlan{ResponseID: "mail", Plans: []ai.RecipePlan{{GenerationID: soup.GenerationID, DishFormat: "soup"}}},
 		Recipes: []ai.Recipe{soup},
 	}, p.Hash()))
 
@@ -157,21 +157,6 @@ func TestRegenerateCompletedListWithoutProgress(t *testing.T) {
 	require.Len(t, meals, 2)
 	require.True(t, meals[1].Reviewed)
 	require.Equal(t, soup.ComputeHash(), meals[1].RecipeHash)
-}
-
-func TestSharedRecipeUsesCurrentGenerationID(t *testing.T) {
-	ctx := t.Context()
-	c := cache.NewInMemoryCache()
-	progress := NewRecipeProgress(c)
-	soup := ai.Recipe{Title: "Soup", PlanHash: "first"}
-	require.NoError(t, IO(c).saveRecipe(ctx, soup))
-	require.NoError(t, progress.InitRecipe(ctx, "second", status.RecipeProgress{Reviewed: true, RecipeHash: soup.ComputeHash()}))
-	got, err := progress.recipeForGeneration(ctx, "second")
-	require.NoError(t, err)
-	require.Equal(t, "second", got.PlanHash)
-	cached, err := IO(c).SingleFromCache(ctx, soup.ComputeHash())
-	require.NoError(t, err)
-	require.Equal(t, "first", cached.PlanHash)
 }
 
 func TestKeptMealFailureStopsRegeneration(t *testing.T) {
@@ -208,7 +193,7 @@ func TestRegenerateWithoutDismissalsKeepsAllGenerationIDs(t *testing.T) {
 			require.NoError(t, progress.Plan(ctx, hash, plans))
 			list := &ai.ShoppingList{Plan: menu}
 			for _, plan := range plans[:tc.count] {
-				r := ai.Recipe{PlanHash: plan.GenerationID, Title: plan.DishFormat}
+				r := ai.Recipe{GenerationID: plan.GenerationID, Title: plan.DishFormat}
 				saveRecipesForOrigin(t, s, hash, r)
 				require.NoError(t, progress.RecipeReady(ctx, plan.GenerationID, r.ComputeHash()))
 				list.Recipes = append(list.Recipes, r)
