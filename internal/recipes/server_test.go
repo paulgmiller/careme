@@ -1370,7 +1370,7 @@ func TestKickgeneration_AvoidsRecentlyCookedAndSavedRecipes(t *testing.T) {
 
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Store"}, now)
 	AugmentParamsFromUser(t.Context(), utypes.User{LastRecipes: []utypes.Recipe{cookedRecent, notCookedRecent, tooOldCooked}}, s.FeedbackIO, params)
-	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser.ID))
+	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser))
 
 	select {
 	case <-generator.called:
@@ -1391,7 +1391,7 @@ func TestKickgeneration_WritesGeneratorErrorsToStatus(t *testing.T) {
 	s := newTestServer(t, withTestGenerator(generator))
 
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Store"}, time.Now())
-	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser.ID))
+	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser))
 	s.Wait()
 
 	progress, err := s.generationStatuses.Load(t.Context(), params.Hash())
@@ -1404,11 +1404,7 @@ func TestKickgeneration_RecordsCompletedShoppingListForUser(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	storage := users.NewStorage(cacheStore)
-	require.NoError(t, storage.Update(&utypes.User{
-		ID:          "shopping-list-user",
-		Email:       []string{"chef@example.com"},
-		ShoppingDay: time.Saturday.String(),
-	}))
+
 	s := newTestServer(t,
 		withTestCache(cacheStore),
 		withTestStorage(storage),
@@ -1416,7 +1412,11 @@ func TestKickgeneration_RecordsCompletedShoppingListForUser(t *testing.T) {
 	)
 
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Neighborhood Market", Address: "1 Main St"}, time.Now())
-	require.NoError(t, s.kickgeneration(t.Context(), params, "shopping-list-user"))
+	require.NoError(t, s.kickgeneration(t.Context(), params, &utypes.User{
+		ID:          "shopping-list-user",
+		Email:       []string{"chef@example.com"},
+		ShoppingDay: time.Saturday.String(),
+	}))
 	s.Wait()
 
 	user, err := storage.GetByID("shopping-list-user")
@@ -1424,20 +1424,6 @@ func TestKickgeneration_RecordsCompletedShoppingListForUser(t *testing.T) {
 	require.Len(t, user.ShoppingLists, 1)
 	assert.Equal(t, params.Hash(), user.ShoppingLists[0].Hash)
 	assert.Equal(t, "Neighborhood Market", user.ShoppingLists[0].Name)
-}
-
-func TestKickgeneration_FailsWhenCompletedShoppingListCannotBeRecordedForUser(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t, withTestGenerator(&captureKickgenerationGenerator{}))
-	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Neighborhood Market"}, time.Now())
-
-	require.NoError(t, s.kickgeneration(t.Context(), params, "missing-user"))
-	s.Wait()
-
-	progress, err := s.generationStatuses.Load(t.Context(), params.Hash())
-	require.NoError(t, err)
-	assert.Contains(t, progress.Failed, "remember shopping list")
-	assert.Contains(t, progress.Failed, "user not found")
 }
 
 func TestKickgeneration_WritesShoppingListSaveErrorsToStatus(t *testing.T) {
@@ -1449,7 +1435,7 @@ func TestKickgeneration_WritesShoppingListSaveErrorsToStatus(t *testing.T) {
 	)
 
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Store"}, time.Now())
-	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser.ID))
+	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser))
 	s.Wait()
 
 	progress, err := s.generationStatuses.Load(t.Context(), params.Hash())
@@ -1750,7 +1736,7 @@ func TestHandleSaveRecipe_NoSessionReturnsToRecipe(t *testing.T) {
 	req.SetPathValue("hash", "hash")
 	rr := httptest.NewRecorder()
 
-	s.handleSaveRecipe(rr, req)
+	s.setProfileRecipe(true)(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code)
 	if got, want := rr.Header().Get("HX-Redirect"), auth.AccountRequiredPath(auth.AccountRequiredAddRecipe, "/recipe/hash"); got != want {
@@ -1829,7 +1815,7 @@ func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	req.SetPathValue("hash", recipeHash)
 	rr := httptest.NewRecorder()
 
-	s.handleSaveRecipe(rr, req)
+	s.setProfileRecipe(true)(rr, req)
 	s.Wait()
 
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
@@ -1882,7 +1868,7 @@ func TestHandleSaveRecipeDoesNotStartExtras(t *testing.T) {
 	req.SetPathValue("hash", recipeHash)
 	rr := httptest.NewRecorder()
 
-	s.handleSaveRecipe(rr, req)
+	s.setProfileRecipe(true)(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	require.Contains(t, rr.Body.String(), `class="recipe-save-action"`)
@@ -1942,7 +1928,7 @@ func TestHandleDismissRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	req.SetPathValue("hash", recipeHash)
 	rr := httptest.NewRecorder()
 
-	s.handleDismissRecipe(rr, req)
+	s.setProfileRecipe(false)(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	require.Contains(t, rr.Body.String(), `class="recipe-save-action"`)
@@ -1974,7 +1960,7 @@ func TestHandleDismissRecipe_NoSession(t *testing.T) {
 		req.SetPathValue("hash", "hash")
 		rr := httptest.NewRecorder()
 
-		s.handleDismissRecipe(rr, req)
+		s.setProfileRecipe(false)(rr, req)
 
 		require.Equal(t, tc.status, rr.Code)
 		require.Equal(t, tc.redirect, rr.Header().Get("HX-Redirect"))

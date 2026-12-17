@@ -85,9 +85,9 @@ func TestRecipeActionsRecordDecisions(t *testing.T) {
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 				rr := httptest.NewRecorder()
 				if action == "save" {
-					s.handleSaveRecipe(rr, req)
+					s.setProfileRecipe(true)(rr, req)
 				} else {
-					s.handleDismissRecipe(rr, req)
+					s.setProfileRecipe(false)(rr, req)
 				}
 				if fail {
 					assert.Equal(t, http.StatusInternalServerError, rr.Code)
