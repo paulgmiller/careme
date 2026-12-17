@@ -57,10 +57,10 @@ hx-sync="this:drop"
   {{else if .Finalized}}
   <p class="text-sm text-ink-600">Shopping list ready.</p>
   {{else}}
-  <span class="inline-flex" {{if not .HasSavedRecipes}}title="Add at least one recipe to assemble your shopping list."{{end}}>
+  <span class="inline-flex" {{if not .HasVisibleRecipes}}title="Restore at least one recipe to build your shopping list."{{end}}>
     <button type="button"
             id="finalizeButton"
-            {{if .HasSavedRecipes}}hx-post="/recipes/{{.Hash}}/finalize"
+            {{if .HasVisibleRecipes}}hx-post="/recipes/{{.Hash}}/finalize"
             hx-swap="none"
             hx-disabled-elt="this"
             hx-indicator="#shopping-finalize-status"
@@ -68,36 +68,30 @@ hx-sync="this:drop"
             hx-on::error="document.getElementById('shopping-finalize-error').hidden = false"{{else}}disabled
             aria-disabled="true"
             aria-describedby="finalize-help"{{end}}
-            class="inline-flex items-center justify-center rounded-lg px-4 py-2.5 text-sm font-semibold shadow-md transition focus:outline-none focus:ring-2 focus:ring-offset-2 {{if .HasSavedRecipes}}bg-action-green-500 text-white hover:bg-action-green-600 focus:ring-action-green-300 disabled:cursor-not-allowed disabled:opacity-70{{else}}cursor-not-allowed bg-gray-200 text-gray-500 shadow-none focus:ring-gray-300{{end}}">
+            class="inline-flex items-center justify-center rounded-lg px-4 py-2.5 text-sm font-semibold shadow-md transition focus:outline-none focus:ring-2 focus:ring-offset-2 {{if .HasVisibleRecipes}}bg-action-green-500 text-white hover:bg-action-green-600 focus:ring-action-green-300 disabled:cursor-not-allowed disabled:opacity-70{{else}}cursor-not-allowed bg-gray-200 text-gray-500 shadow-none focus:ring-gray-300{{end}}">
       Build Shopping List
     </button>
   </span>
-  {{if .HasSavedRecipes}}
+  {{if .HasVisibleRecipes}}
   <span id="shopping-finalize-status" class="htmx-indicator inline-flex items-center gap-2 text-sm text-ink-600" role="status">
     <span class="h-4 w-4 animate-spin rounded-full border-2 border-brand-100 border-t-brand-600" aria-hidden="true"></span>
     <span class="sr-only">Building shopping list</span>
   </span>
   <p id="shopping-finalize-error" hidden role="alert" class="text-sm text-action-red-700">
-    Could not build your shopping list. Try again, chef.
+    Could not build your shopping list. Please try again.
   </p>
   {{end}}
   {{end}}
   {{template "shopping_list_share_button" .}}
-  {{if and (not .HasSavedRecipes) (not .Finalized)}}
+  {{if and (not .HasVisibleRecipes) (not .Finalized)}}
   <p id="finalize-help" class="text-sm text-ink-600">
-    Add at least one recipe to assemble your shopping list.
+    Restore at least one recipe to build your shopping list.
   </p>
   {{end}}
 </div>
 {{if .Finalized}}
 {{template "shopping_purchase_section" .}}
 {{end}}
-{{end}}
-
-{{define "shopping_finalize_controls_response"}}
-<div id="shopping-finalize-controls" hx-swap-oob="outerHTML" {{template "shopping_finalize_refresh" .}} class="mt-10 space-y-8">
-  {{template "shopping_finalize_controls_content" .}}
-</div>
 {{end}}
 
 {{define "shopping_recipe_card"}}
@@ -215,48 +209,21 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_recipe_actions"}}
-{{if or (not .Pending) .ServerSignedIn}}
+{{if .ServerSignedIn}}
 <div class="shopping-recipe-actions flex flex-wrap items-center gap-3"
-     hx-vals='{"h":"{{.ShoppingListHash}}"}'>
+     hx-target="#shopping-content" hx-swap="outerHTML" hx-disabled-elt=".shopping-recipe-actions button, #shopping-finalize-controls button, #regenerateForm button">
   {{if .Dismissed}}
-  {{if .ServerSignedIn}}
   <button type="button"
-          hx-post="/recipe/{{.Hash}}/save{{if .Pending}}?pending{{end}}"
-          hx-target="closest .shopping-recipe-card"
-          hx-swap="outerHTML"
-          hx-disabled-elt="this"
+          hx-post="/recipes/{{.MealID}}/restore?h={{.ShoppingListHash}}"
           class="inline-flex items-center justify-center rounded-lg border-2 border-action-green-500 bg-action-green-50 px-4 py-2 text-sm font-medium text-action-green-700 transition hover:bg-action-green-100 focus:outline-none focus:ring-2 focus:ring-action-green-300 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70">
     Restore
   </button>
-  {{end}}
   {{else}}
-  {{if not .Pending}}
-  {{if not .Saved}}
   <button type="button"
-          hx-post="/recipe/{{.Hash}}/save"
-          hx-target="closest .shopping-recipe-card"
-          hx-swap="outerHTML"
-          hx-disabled-elt="this"
-          class="inline-flex items-center justify-center rounded-lg border-2 border-action-green-500 bg-action-green-50 px-4 py-2 text-sm font-medium text-action-green-700 transition hover:bg-action-green-100 focus:outline-none focus:ring-2 focus:ring-action-green-300 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70">
-    Add
-  </button>
-  {{else}}
-  <span aria-label="Recipe added"
-        class="inline-flex items-center text-sm font-semibold text-action-green-700">
-    ✓ Added
-  </span>
-  {{end}}
-  {{end}}
-  {{if .ServerSignedIn}}
-  <button type="button"
-          hx-post="/recipe/{{.Hash}}/dismiss{{if .Pending}}?pending{{end}}"
-          hx-target="closest .shopping-recipe-card"
-          hx-swap="outerHTML"
-          hx-disabled-elt="this"
+          hx-post="/recipes/{{.MealID}}/hide?h={{.ShoppingListHash}}"
           class="inline-flex items-center justify-center rounded-lg border-2 border-action-red-500 bg-action-red-50 px-4 py-2 text-sm font-medium text-action-red-700 transition hover:bg-action-red-100 focus:outline-none focus:ring-2 focus:ring-action-red-300 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70">
     Hide
   </button>
-  {{end}}
   {{end}}
 </div>
 {{end}}
@@ -296,8 +263,7 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_ready"}}
-        <div id="shopping-content" class="p-8"
-             hx-get="" hx-trigger="careme:plan-restored from:body" hx-swap="outerHTML">
+        <div id="shopping-content" class="p-8">
           {{if .HelpMessage}}
           <input id="shopping-list-help-dismiss" type="checkbox" class="peer/help sr-only" />
           <aside id="shopping-list-help"

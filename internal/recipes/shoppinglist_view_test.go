@@ -71,7 +71,7 @@ func TestFormatShoppingListHTML_ValidHTML(t *testing.T) {
 		t.Error("shopping list share button should share the stable shopping list URL")
 	}
 	if strings.Contains(html, "Shopping list") {
-		t.Error("shopping list HTML should not render the shopping list section before a recipe is added")
+		t.Error("shopping list HTML should not render the shopping list section before Build")
 	}
 	if !strings.Contains(html, `sm:grid-cols-[minmax(0,1fr)_10rem_5rem]`) {
 		t.Error("shopping list HTML should render ingredient rows with responsive aligned columns")
@@ -81,12 +81,8 @@ func TestFormatShoppingListHTML_ValidHTML(t *testing.T) {
 	}
 	assert.Contains(t, html, `href="/temperature-guide"`)
 	assert.Contains(t, html, `>See the temperature guide</a>`)
-	if !strings.Contains(html, `id="finalize-help"`) {
-		t.Error("shopping list HTML should include helper text for disabled finalize state")
-	}
-	if !strings.Contains(html, `disabled`) {
-		t.Error("shopping list HTML should disable finalize button when nothing is saved")
-	}
+	assert.NotContains(t, html, `id="finalize-help"`)
+	assert.Contains(t, html, `/finalize"`)
 	if !strings.Contains(html, "chef@example.com") {
 		t.Error("shopping list HTML should render signed-in account widget")
 	}
@@ -295,7 +291,7 @@ func TestFormatShoppingListHTML_HidesShoppingListBeforeBuild(t *testing.T) {
 	}
 	shoppingList := ai.ShoppingList{Recipes: []ai.Recipe{addedRecipe, unaddedRecipe}}
 	p := DefaultParams(&loc, time.Date(2026, time.January, 25, 0, 0, 0, 0, time.UTC))
-	selection := recipeSelection{SavedHashes: []string{addedRecipe.ComputeHash()}}
+	selection := recipeSelection{}
 
 	w := httptest.NewRecorder()
 	formatShoppingListHTMLForTest(t.Context(), p, shoppingList, true, selection, w)
@@ -447,21 +443,21 @@ func TestShoppingCardDetailsIndependentOfReadiness(t *testing.T) {
 				if content == "instructions" {
 					recipe.Instructions = []string{"Cook the beans."}
 				}
-				view := shoppingRecipeView{Recipe: recipe, Hash: recipe.ComputeHash(), Pending: !ready, ServerSignedIn: true}
+				view := shoppingRecipeView{Recipe: recipe, Hash: recipe.ComputeHash(), Pending: !ready, MealID: "dinner", ServerSignedIn: true}
 				var body bytes.Buffer
 				if err := templates.ShoppingList.ExecuteTemplate(&body, "shopping_recipe_card", view); err != nil {
 					t.Fatal(err)
 				}
 				assert.Equal(t, content != "none", strings.Contains(body.String(), "<details"))
-				assert.Equal(t, ready, strings.Contains(body.String(), `hx-post="/recipe/`+view.Hash+`/save"`))
-				assert.Equal(t, ready, strings.Contains(body.String(), `hx-post="/recipe/`+view.Hash+`/dismiss"`))
+				assert.Contains(t, body.String(), `hx-post="/recipes/dinner/hide?h=`)
+				assert.NotContains(t, body.String(), `/save"`)
 				assert.Equal(t, ready, strings.Contains(body.String(), `href="/recipe/`+view.Hash+`"`))
 			})
 		}
 	}
 }
 
-func TestFormatShoppingListHTML_ShowsSaveButHidesOtherMutationsWhenSignedOut(t *testing.T) {
+func TestFormatShoppingListHTML_ShowsBuildButHidesSelectionWhenSignedOut(t *testing.T) {
 	t.Parallel()
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
 	p := DefaultParams(&loc, time.Now())
@@ -488,15 +484,9 @@ func TestFormatShoppingListHTML_ShowsSaveButHidesOtherMutationsWhenSignedOut(t *
 	if !strings.Contains(html, `/recipes/`) || !strings.Contains(html, `/regenerate"`) {
 		t.Error("shopping list HTML should expose regenerate endpoint when signed out")
 	}
-	if !strings.Contains(html, `/recipe/`) || !strings.Contains(html, `/save"`) {
-		t.Error("shopping list HTML should expose save endpoint when signed out")
-	}
-	if strings.Contains(html, `/recipe/`) && strings.Contains(html, `/dismiss"`) {
-		t.Error("shopping list HTML should not expose dismiss endpoint when signed out")
-	}
-	if strings.Contains(html, `/recipes/`) && strings.Contains(html, `/finalize"`) {
-		t.Error("shopping list HTML should not expose finalize endpoint when signed out")
-	}
+	assert.NotContains(t, html, `/save"`)
+	assert.NotContains(t, html, `/hide?h=`)
+	assert.Contains(t, html, `/finalize"`)
 	if strings.Contains(html, `/recipe/`) && strings.Contains(html, `/wine?view=shopping`) {
 		t.Error("shopping list HTML should not expose shopping wine endpoint when signed out")
 	}
@@ -603,7 +593,7 @@ func TestFormatShoppingListHTMLForHash_RendersWineOnlyInDetails(t *testing.T) {
 		},
 	}
 	wineHash := multi.Recipes[0].ComputeHash()
-	selection := recipeSelection{SavedHashes: []string{wineHash}}
+	selection := recipeSelection{}
 	w := httptest.NewRecorder()
 	writeShoppingListPage(t.Context(), w, shoppingListViewInput{
 		params: p,
@@ -656,17 +646,12 @@ func TestShoppingPageAndSelectionRenderSameCard(t *testing.T) {
 		list:        ai.ShoppingList{Recipes: []ai.Recipe{recipe}},
 		hash:        "list-hash",
 		currentUser: renderTestUser(true),
-		selection:   selectionFromSaved([]ai.Recipe{recipe}),
 	})
 	if !assert.NoError(t, err) {
 		return
 	}
 	var card, full, fragment bytes.Buffer
-	assert.NoError(t, writeShoppingRecipeCard(&card, recipe, shoppingRecipeInput{
-		ShoppingListHash: "list-hash",
-		ServerSignedIn:   true,
-		Saved:            true,
-	}))
+	assert.NoError(t, templates.ShoppingList.ExecuteTemplate(&card, "shopping_recipe_card", page.Recipes[0]))
 	assert.NoError(t, templates.ShoppingList.ExecuteTemplate(&full, "shoppinglist.html", page))
 	assert.NoError(t, templates.ShoppingList.ExecuteTemplate(&fragment, "shopping_content", page))
 	assert.Contains(t, full.String(), card.String())
@@ -677,33 +662,24 @@ func TestShoppingPageAndSelectionRenderSameCard(t *testing.T) {
 func TestShoppingImagesPollIndependently(t *testing.T) {
 	for _, ready := range []bool{false, true} {
 		t.Run(strconv.FormatBool(ready), func(t *testing.T) {
-			for _, saved := range []bool{false, true} {
-				t.Run("saved="+strconv.FormatBool(saved), func(t *testing.T) {
-					recipe := list.Recipes[0]
-					hash := recipe.ComputeHash()
-					selection := recipeSelection{}
-					if saved {
-						selection.markSaved(hash)
-					}
-					w := httptest.NewRecorder()
-					writeShoppingListPage(t.Context(), w, shoppingListViewInput{
-						params:       DefaultParams(&locations.Location{ID: "store"}, time.Now()),
-						list:         ai.ShoppingList{Recipes: []ai.Recipe{recipe}},
-						hash:         "list-hash",
-						recipeImages: map[string]bool{hash: ready},
-						selection:    selection,
-					})
-					body := assertHTTPSuccess(t, w)
-					if ready {
-						assert.Contains(t, body, `src="/recipe/`+hash+`/image"`)
-						assert.Contains(t, body, `loading="lazy"`)
-						assert.NotContains(t, body, `hx-trigger="every 5s"`)
-					} else {
-						assert.Contains(t, body, `hx-trigger="every 5s"`)
-						assert.Contains(t, body, `hx-get="/recipe/`+hash+`/image-panel?view=shopping"`)
-						assert.NotContains(t, body, `src="/recipe/`+hash+`/image"`)
-					}
-				})
+			recipe := list.Recipes[0]
+			hash := recipe.ComputeHash()
+			w := httptest.NewRecorder()
+			writeShoppingListPage(t.Context(), w, shoppingListViewInput{
+				params:       DefaultParams(&locations.Location{ID: "store"}, time.Now()),
+				list:         ai.ShoppingList{Recipes: []ai.Recipe{recipe}},
+				hash:         "list-hash",
+				recipeImages: map[string]bool{hash: ready},
+			})
+			body := assertHTTPSuccess(t, w)
+			if ready {
+				assert.Contains(t, body, `src="/recipe/`+hash+`/image"`)
+				assert.Contains(t, body, `loading="lazy"`)
+				assert.NotContains(t, body, `hx-trigger="every 5s"`)
+			} else {
+				assert.Contains(t, body, `hx-trigger="every 5s"`)
+				assert.Contains(t, body, `hx-get="/recipe/`+hash+`/image-panel?view=shopping"`)
+				assert.NotContains(t, body, `src="/recipe/`+hash+`/image"`)
 			}
 		})
 	}
@@ -726,7 +702,9 @@ func TestShoppingDetailsPreservationFollowsRecipeContent(t *testing.T) {
 			recipe := original
 			tc.change(&recipe)
 			var body bytes.Buffer
-			assert.NoError(t, writeShoppingRecipeCard(&body, recipe, shoppingRecipeInput{}))
+			view, err := newShoppingRecipeView(recipe, shoppingRecipeInput{})
+			require.NoError(t, err)
+			assert.NoError(t, templates.ShoppingList.ExecuteTemplate(&body, "shopping_recipe_card", view))
 			id := "shopping-recipe-" + strings.TrimRight(recipe.ComputeHash(), "=") + "-details"
 			assert.Contains(t, body.String(), `<details id="`+id+`" hx-preserve`)
 			assert.Equal(t, tc.sameID, id == originalID)

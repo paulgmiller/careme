@@ -78,7 +78,7 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 	})
 	_, recipesBody := followUntilRecipes(t, client, initialRecipesURL, true /*expectProgress*/)
 
-	// Step 3: select one recipe to save and two to dismiss.
+	// Step 3: choose one recipe to keep.
 	recipesHash := extractRecipesHash(t, recipesBody)
 	recipeHashes := extractRecipeHashes(t, recipesBody)
 	if len(recipeHashes) < 3 {
@@ -90,12 +90,13 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 	_ = mustGetBody(t, client, srv.URL+"/recipe/"+url.PathEscape(savedHash))
 	dismissedHashes := recipeHashes[1:3]
 
-	// Step 4: persist selection immediately via HTMX.
-	saveURL := srv.URL + "/recipe/" + url.PathEscape(savedHash) + "/save"
-	_ = mustPostFormBodyHTMX(t, client, saveURL, url.Values{"h": {recipesHash}})
-	for _, dismissed := range dismissedHashes {
-		dismissURL := srv.URL + "/recipe/" + url.PathEscape(dismissed) + "/dismiss"
-		_ = mustPostFormBodyHTMX(t, client, dismissURL, url.Values{"h": {recipesHash}})
+	// Step 4: use the menu's Hide actions. Profile Save is independent.
+	hide := regexp.MustCompile(`hx-post="(/recipes/[^/"]+/hide[?]h=[^"]+)"`).FindAllStringSubmatch(recipesBody, -1)
+	if len(hide) != len(recipeHashes) {
+		t.Fatalf("expected one Hide action per recipe, got %d", len(hide))
+	}
+	for _, action := range hide[1:] {
+		_ = mustPostFormBodyHTMX(t, client, srv.URL+action[1], url.Values{})
 	}
 
 	// Step 5: finalize using server-side selection.

@@ -103,7 +103,7 @@ func TestShoppingListCartReplacesBuildAction(t *testing.T) {
 		{name: "built without ordering", finalized: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			view := shoppingListPageView{Hash: "list", HasSavedRecipes: true, Finalized: scenario.finalized}
+			view := shoppingListPageView{Hash: "list", HasVisibleRecipes: true, Finalized: scenario.finalized}
 			if scenario.ordering {
 				view.Order = &ordertypes.OrderView{TransferURL: "/destination/order", TransferLabel: "Add to cart"}
 			}
@@ -155,7 +155,6 @@ func TestDismissOnPreparedShoppingList(t *testing.T) {
 	soup := ai.Recipe{Title: "Cabbage soup", Ingredients: []ai.Ingredient{{ProductID: "cabbage", Name: "Green cabbage", Quantity: "1 head"}}}
 	fish := ai.Recipe{Title: "Lemon rockfish", Ingredients: []ai.Ingredient{{ProductID: "fish", Name: "Rockfish", Quantity: "1 lb"}}}
 	original := prepareShoppingFinalize(t, s, p, soup, fish)
-	require.NoError(t, s.saveRecipeSelection(t.Context(), "mock-clerk-user-id", original, selectionFromSaved([]ai.Recipe{soup, fish})))
 	s.shoppingMerger = shoppingMergerFunc(func(ctx context.Context, ingredients []ai.Ingredient, catalog []ai.InputIngredient) ([]ai.ShoppingItem, error) {
 		items, err := (SimpleShoppingQuantityMerger{}).MergeShoppingQuantities(ctx, ingredients, catalog)
 		for i := range items {
@@ -182,60 +181,58 @@ func TestDismissOnPreparedShoppingList(t *testing.T) {
 	}
 	url := build(original)
 	hash := httptest.NewRequest(http.MethodGet, url, nil).URL.Query().Get("h")
-	selectRecipe := func(recipe ai.Recipe, action string, handler http.HandlerFunc) string {
+	selectRecipe := func(recipe ai.Recipe, action string) string {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipe.ComputeHash()+"/"+action+"?h="+hash, nil)
-		req.SetPathValue("hash", recipe.ComputeHash())
-		req.Header.Set("HX-Request", "true")
-		w := httptest.NewRecorder()
-		handler(w, req)
-		body := assertHTTPSuccess(t, w)
-		require.Contains(t, body, `id="shopping-finalize-controls" hx-swap-oob="outerHTML"`)
-		return body
+		return menuAction(t, s, hash, mealID(recipe), action)
 	}
 	require.Contains(t, page(url), "Shop on Instacart")
 	require.Len(t, orderItems, 2)
-	hidden := selectRecipe(soup, "dismiss", s.handleDismissRecipe)
+	hidden := selectRecipe(soup, "hide")
 	for _, body := range []string{hidden, page(url)} {
 		assert.Contains(t, body, "Restore")
 		assert.Contains(t, body, `hx-post="/recipes/`+hash+`/finalize"`)
 		assert.NotContains(t, body, "Shop on Instacart")
 		assert.NotContains(t, body, `id="shopping-list-section"`)
 	}
-	empty := selectRecipe(fish, "dismiss", s.handleDismissRecipe)
+	empty := selectRecipe(fish, "hide")
 	assert.Contains(t, empty, `aria-describedby="finalize-help"`)
 	assert.NotContains(t, empty, hash+"/finalize")
-	selectRecipe(fish, "save", s.handleSaveRecipe)
-	restored := selectRecipe(soup, "save", s.handleSaveRecipe)
+	require.Equal(t, http.StatusBadRequest, finalizeShoppingRequest(s, hash).Code)
+	selectRecipe(fish, "restore")
+	restored := selectRecipe(soup, "restore")
 	assert.Contains(t, restored, "Shop on Instacart")
 	assert.Contains(t, restored, `id="shopping-list-section"`)
 
-	selectRecipe(soup, "dismiss", s.handleDismissRecipe)
+	selectRecipe(soup, "hide")
 	rebuilt := page(build(hash))
 	assert.Contains(t, rebuilt, "Shop on Instacart")
 	assert.NotContains(t, rebuilt, "Green cabbage")
 	require.Len(t, orderItems, 1)
 	assert.Equal(t, "fish", orderItems[0].ProductID)
+	user, err := s.storage.GetByID("mock-clerk-user-id")
+	require.NoError(t, err)
+	require.Len(t, user.LastRecipes, 2, "hiding soup must leave it saved")
+	require.Len(t, user.DismissedRecipes, 1)
+	assert.Equal(t, soup.ComputeHash(), user.DismissedRecipes[0].Hash)
+	originalList, err := s.FromCache(t.Context(), hash)
+	require.NoError(t, err)
+	assert.Len(t, originalList.Recipes, 2)
 }
 
 func TestShoppingControlsRefreshOnReturn(t *testing.T) {
 	_ = newTestServer(t)
-	for _, name := range []string{"shopping_finalize_controls", "shopping_finalize_controls_response"} {
-		t.Run(name, func(t *testing.T) {
-			var controls bytes.Buffer
-			require.NoError(t, templates.ShoppingList.ExecuteTemplate(&controls, name, shoppingListPageView{Hash: "saved-list", HasSavedRecipes: true}))
-			for _, attribute := range []string{
-				`hx-get="/recipes?h=saved-list"`,
-				`focus from:window`,
-				`visibilitychange[document.visibilityState === 'visible'] from:document`,
-				`pageshow[event.persisted] from:window`,
-				`hx-select="#shopping-finalize-controls"`,
-				`hx-swap="outerHTML"`,
-				`hx-sync="this:drop"`,
-			} {
-				assert.Contains(t, controls.String(), attribute)
-			}
-		})
+	var controls bytes.Buffer
+	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&controls, "shopping_finalize_controls", shoppingListPageView{Hash: "saved-list", HasVisibleRecipes: true}))
+	for _, attribute := range []string{
+		`hx-get="/recipes?h=saved-list"`,
+		`focus from:window`,
+		`visibilitychange[document.visibilityState === 'visible'] from:document`,
+		`pageshow[event.persisted] from:window`,
+		`hx-select="#shopping-finalize-controls"`,
+		`hx-swap="outerHTML"`,
+		`hx-sync="this:drop"`,
+	} {
+		assert.Contains(t, controls.String(), attribute)
 	}
 }
 

@@ -78,7 +78,6 @@ func prepareShoppingFinalize(t *testing.T, s *server, p *generatorParams, recipe
 		require.NoError(t, s.saveWine(t.Context(), recipe.ComputeHash(), &ai.WineSelection{Wines: []ai.Ingredient{}}))
 	}
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: recipes}, hash))
-	require.NoError(t, s.saveRecipeSelection(t.Context(), "mock-clerk-user-id", hash, recipeSelection{SavedHashes: []string{recipes[0].ComputeHash()}}))
 	return hash
 }
 
@@ -106,6 +105,9 @@ func TestFinalizeRetriesMergeFailure(t *testing.T) {
 	assert.Empty(t, rr.Header().Get("HX-Redirect"))
 	_, err := s.FromCache(t.Context(), p.Hash())
 	require.ErrorIs(t, err, cache.ErrNotFound, "do not finalize a list without its merge")
+	user, err := s.storage.GetByID("mock-clerk-user-id")
+	require.NoError(t, err)
+	assert.Empty(t, user.LastRecipes, "failed builds must not save recipes")
 	merger := &countingShoppingMerger{}
 	s.shoppingMerger = merger
 	rr = finalizeShoppingRequest(s, hash)
