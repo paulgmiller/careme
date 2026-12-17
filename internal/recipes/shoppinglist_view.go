@@ -59,8 +59,7 @@ type shoppingProgress struct {
 	StatusMessage string
 	Meals         []status.RecipeProgress // meal-plan order, with hashes once drafts are cached
 	Finished      map[string]ai.Recipe    // drafts and reviewed recipes referenced by meals
-	// Generating stays true until the final shopping list is cached; the meals
-	// are also empty before planning finishes.
+	// Carried meals can appear before the new menu plan is published.
 	Generating bool
 	// Fragment renders only shopping_content for an HTMX outerHTML swap of
 	// #shopping-content, including the final poll that removes polling controls.
@@ -121,7 +120,7 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 		Page:                 templates.NewPage(ctx),
 		StatusMessage:        input.progress.StatusMessage,
 		Generating:           input.progress.Generating,
-		HasMenuPlan:          len(input.progress.Meals) > 0,
+		HasMenuPlan:          input.list.Plan != nil,
 		Location:             *input.params.Location,
 		Date:                 input.params.Date.Format("2006-01-02"),
 		DateDisplay:          input.params.Date.Format("January 2, 2006"),
