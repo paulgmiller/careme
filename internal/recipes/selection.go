@@ -5,110 +5,47 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
-	"time"
 
-	"careme/internal/ai"
 	"careme/internal/cache"
-
-	"github.com/samber/lo"
 )
 
-const recipeSelectionCachePrefix = "recipe_selection/"
+const hiddenMealsCachePrefix = "hidden_meals/"
 
-// recipeSelection tracks which recipes have been saved and dismisse by a user between regeneration/finalization.
-// After that they are merged back into params.
-type recipeSelection struct {
-	SavedHashes     []string  `json:"saved_hashes,omitempty"`
-	DismissedHashes []string  `json:"dismissed_hashes,omitempty"`
-	UpdatedAt       time.Time `json:"updated_at"`
+// Only hidden meals are stored. All other meals are included by default.
+type hiddenMeals map[string]bool
+
+func hiddenMealsKey(userID, originHash string) string {
+	return fmt.Sprintf("%s%s/%s", hiddenMealsCachePrefix, strings.TrimSpace(userID), strings.TrimSpace(originHash))
 }
 
-func (s *recipeSelection) markSaved(recipeHash string) {
-	hash := strings.TrimSpace(recipeHash)
-	if hash == "" {
-		return
-	}
-	s.SavedHashes = lo.Uniq(append(s.SavedHashes, hash))
-	s.clearDismissal(hash)
-}
-
-func (s *recipeSelection) clearDismissal(hash string) {
-	s.DismissedHashes = lo.Filter(s.DismissedHashes, func(v string, _ int) bool { return v != hash })
-}
-
-func (s *recipeSelection) empty() bool {
-	return len(s.SavedHashes) == 0 && len(s.DismissedHashes) == 0
-}
-
-func (s *recipeSelection) markDismissed(recipeHash string) {
-	hash := strings.TrimSpace(recipeHash)
-	if hash == "" {
-		return
-	}
-	s.DismissedHashes = lo.Uniq(append(s.DismissedHashes, hash))
-	s.SavedHashes = lo.Filter(s.SavedHashes, func(v string, _ int) bool { return v != hash })
-}
-
-func recipeSelectionKey(userID, originHash string) string {
-	return fmt.Sprintf("%s%s/%s", recipeSelectionCachePrefix, strings.TrimSpace(userID), strings.TrimSpace(originHash))
-}
-
-func (rio recipeio) loadRecipeSelection(ctx context.Context, userID, originHash string) (recipeSelection, error) {
-	reader, err := rio.Cache.Get(ctx, recipeSelectionKey(userID, originHash))
+func (rio recipeio) loadHiddenMeals(ctx context.Context, userID, originHash string) (hiddenMeals, error) {
+	reader, err := rio.Cache.Get(ctx, hiddenMealsKey(userID, originHash))
 	if err != nil {
 		if errors.Is(err, cache.ErrNotFound) {
-			return recipeSelection{}, nil
+			return hiddenMeals{}, nil
 		}
-		return recipeSelection{}, err
+		return hiddenMeals{}, err
 	}
 	defer func() {
 		_ = reader.Close()
 	}()
 
-	var selection recipeSelection
-	if err := json.NewDecoder(reader).Decode(&selection); err != nil {
-		return recipeSelection{}, fmt.Errorf("failed to decode recipe selection: %w", err)
+	var hiddenIDs hiddenMeals
+	if err := json.NewDecoder(reader).Decode(&hiddenIDs); err != nil {
+		return hiddenMeals{}, fmt.Errorf("failed to decode hidden meals: %w", err)
 	}
-	return selection, nil
+	return hiddenIDs, nil
 }
 
-func (rio recipeio) saveRecipeSelection(ctx context.Context, userID, originHash string, selection recipeSelection) error {
-	selection.UpdatedAt = time.Now()
-	body, err := json.Marshal(selection)
+func (rio recipeio) saveHiddenMeals(ctx context.Context, userID, originHash string, hiddenIDs hiddenMeals) error {
+	body, err := json.Marshal(hiddenIDs)
 	if err != nil {
-		return fmt.Errorf("failed to marshal recipe selection: %w", err)
+		return fmt.Errorf("failed to marshal hidden meals: %w", err)
 	}
 	// good place for etags :)
-	if err := rio.Cache.Put(ctx, recipeSelectionKey(userID, originHash), string(body), cache.Unconditional()); err != nil {
-		return fmt.Errorf("failed to save recipe selection: %w", err)
+	if err := rio.Cache.Put(ctx, hiddenMealsKey(userID, originHash), string(body), cache.Unconditional()); err != nil {
+		return fmt.Errorf("failed to save hidden meals: %w", err)
 	}
 	return nil
-}
-
-func selectionFromSaved(saved []ai.Recipe) recipeSelection {
-	var selection recipeSelection
-	for _, s := range saved {
-		selection.markSaved(s.ComputeHash())
-	}
-	return selection
-}
-
-func (selection recipeSelection) override(new recipeSelection) recipeSelection {
-	for _, hash := range new.SavedHashes {
-		selection.markSaved(hash)
-	}
-	for _, hash := range new.DismissedHashes {
-		selection.markDismissed(hash)
-	}
-	return selection
-}
-
-func (selection recipeSelection) isSaved(hash string) bool {
-	return slices.Contains(selection.SavedHashes, hash)
-}
-
-func (selection recipeSelection) isDismissed(hash string) bool {
-	return slices.Contains(selection.DismissedHashes, hash)
 }

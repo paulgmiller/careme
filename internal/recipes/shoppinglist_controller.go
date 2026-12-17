@@ -83,8 +83,12 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
 	}
-	if len(p.Dismissed) == 0 {
-		p.Dismissed = recipesNotSaved(currentList.Recipes, p.Saved)
+	if currentUser.ID != guestUser.ID && (len(p.Saved) > 0 || len(p.Dismissed) > 0) {
+		recordMenuHistory(currentUser, p)
+		if err := s.storage.Update(currentUser); err != nil {
+			httpx.InternalError(ctx, w, err, "failed to record menu history", "hash", hash)
+			return
+		}
 	}
 	AugmentParamsFromUser(ctx, *currentUser, s.FeedbackIO, p)
 	newHash := p.Hash()
@@ -110,15 +114,13 @@ func shoppingListArgs(args map[string]string) string {
 	return "/recipes?" + values.Encode()
 }
 
-func recipesNotSaved(recipes []ai.Recipe, saved []ai.Recipe) []ai.Recipe {
-	savedByHash := make(map[string]struct{}, len(saved))
-	for _, recipe := range saved {
-		savedByHash[recipe.ComputeHash()] = struct{}{}
+func recordMenuHistory(user *utypes.User, p *generatorParams) {
+	for _, recipe := range p.Saved {
+		user.RecordRecipe(userRecipe(recipe), true)
 	}
-	return lo.Filter(recipes, func(recipe ai.Recipe, _ int) bool {
-		_, ok := savedByHash[recipe.ComputeHash()]
-		return !ok
-	})
+	for _, recipe := range p.Dismissed {
+		user.RecordRecipe(userRecipe(recipe), false)
+	}
 }
 
 func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
@@ -133,7 +135,7 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userid, ok := s.clerk.GetUserIDFromRequest(r)
+	userID, ok := s.clerk.GetUserIDFromRequest(r)
 	if !ok {
 		redirectHTMXToSignIn(w, r, shoppingListArgs(map[string]string{queryArgHash: hash})+"#shopping-finalize-controls")
 		return
@@ -144,18 +146,18 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "load shopping list for finalize", "hash", hash)
 		return
 	}
-	p, err := s.paramsForAction(ctx, hash, userid, "", currentList)
+	p, err := s.paramsForAction(ctx, hash, userID, "", currentList)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "prepare parameters for finalize", "hash", hash)
 		return
 	}
 	if len(p.Saved) == 0 {
-		// ui does not allow this
-		slog.ErrorContext(ctx, "Got zero saved recipes finalize", "hash", hash)
-		http.Error(w, "no recipes selected to save", http.StatusBadRequest)
+		// The UI disables Build when all recipes are hidden.
+		slog.ErrorContext(ctx, "finalize requested with no visible recipes", "hash", hash)
+		http.Error(w, "no visible recipes", http.StatusBadRequest)
 		return
 	}
-
+	// TODO: Give Build and Try again distinct cache keys when the selection is identical and the chef note is empty.
 	newHash := p.Hash()
 	if err := s.SaveParams(ctx, p); err != nil && !errors.Is(err, ErrAlreadyExists) {
 		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "save params for finalize", "hash", newHash)
@@ -176,8 +178,14 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "save finalized shopping list", "hash", newHash)
 		return
 	}
-	if err := s.recordShoppingListForUser(userid, newHash, p.Location); err != nil {
-		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "remember finalized shopping list", "user_id", userid, "hash", newHash)
+	user, err := s.storage.FromRequest(ctx, r, s.clerk)
+	if err != nil {
+		httpx.InternalError(ctx, w, err, "failed to load account for finalized shopping list", "hash", newHash)
+		return
+	}
+	recordMenuHistory(user, p)
+	if err := s.rememberShoppingList(user, newHash, p.Location); err != nil {
+		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "remember finalized shopping list", "user_id", user.ID, "hash", newHash)
 		return
 	}
 
@@ -209,7 +217,11 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	if err != nil {
 		return nil, err
 	}
-	list = &ai.ShoppingList{Plan: plan}
+	base, err := s.ParamsFromCache(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	list = &ai.ShoppingList{Plan: plan, Recipes: base.Saved}
 	for _, meal := range meals {
 		if meal.Reviewed {
 			recipe, err := s.SingleFromCache(ctx, meal.RecipeHash)
@@ -222,16 +234,16 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	return list, nil
 }
 
-// paramsForAction merges old params saved recipes with current saved/dismissed selection into new params.
+// Resolve the current menu in display order, including any unfinished dismissals.
 func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructions string, currentList *ai.ShoppingList) (*generatorParams, error) {
 	baseParams, err := io.ParamsFromCache(ctx, hash)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load recipe parameters: %w", err)
 	}
 
-	selection, err := io.loadRecipeSelection(ctx, userID, hash)
+	unresolvedDismissals, err := io.loadHiddenMeals(ctx, userID, hash)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load recipe selection: %w", err)
+		return nil, fmt.Errorf("failed to load hidden meals: %w", err)
 	}
 
 	params := *baseParams
@@ -241,41 +253,35 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 		params.PreviousMenuPlanResponseID = currentList.Plan.ResponseID
 		params.PreviousMenuPlanPromptCacheKey = currentList.Plan.PromptCacheKey
 	}
-	originalSelection := selectionFromSaved(baseParams.Saved)
-	selection = originalSelection.override(selection)
-	all := append(params.Saved, params.Dismissed...)
-	all = append(all, currentList.Recipes...)
-	localRecipes := lo.SliceToMap(all,
-		func(r ai.Recipe) (string, *ai.Recipe) {
-			return r.ComputeHash(), &r
-		})
+	params.Saved = nil
+	params.Dismissed = nil
 
-	params.Saved = make([]ai.Recipe, 0, len(selection.SavedHashes))
-	for _, hash := range selection.SavedHashes {
-		r, found := localRecipes[hash]
-		if !found {
-			slog.ErrorContext(ctx, "missing hash while creating new params", "hash", hash)
-			return nil, fmt.Errorf("missing hash while creating new params %s", hash)
+	// Prefer the finished recipe, even if the user hid it while it was still
+	// cooking. This way the chef gets the final recipe title.
+	for _, recipe := range currentList.Recipes {
+		if unresolvedDismissals[recipe.GenerationID] {
+			params.Dismissed = append(params.Dismissed, recipe)
+			// The plan uses the same generation ID. Skip its preview below.
+			delete(unresolvedDismissals, recipe.GenerationID)
+		} else {
+			params.Saved = append(params.Saved, recipe)
 		}
-		params.Saved = append(params.Saved, *r)
-
 	}
-	// A meal hidden before review stays keyed by its plan even after it finishes.
-	if currentList.Plan != nil {
+
+	// For hidden meals that aren't ready yet, use the menu plan's preview
+	// so the chef knows what to replace.
+	if len(unresolvedDismissals) > 0 && currentList.Plan != nil {
 		for _, plan := range currentList.Plan.Plans {
-			localRecipes[plan.GenerationID] = plannedRecipe(plan)
+			if unresolvedDismissals[plan.GenerationID] {
+				params.Dismissed = append(params.Dismissed, *plannedRecipe(plan))
+				delete(unresolvedDismissals, plan.GenerationID)
+			}
 		}
 	}
-	params.Dismissed = make([]ai.Recipe, 0, len(selection.DismissedHashes))
-	for _, dismissedHash := range selection.DismissedHashes {
-		recipe, found := localRecipes[dismissedHash]
-		if !found {
-			slog.ErrorContext(ctx, "unknown dismissal while creating new params", "dismissed_hash", dismissedHash, "shopping_list_hash", hash)
-			return nil, fmt.Errorf("cannot resolve dismissed hash %q for shopping list %q", dismissedHash, hash)
-		}
-		params.Dismissed = append(params.Dismissed, *recipe)
+	if len(unresolvedDismissals) > 0 {
+		ids := slices.Sorted(maps.Keys(unresolvedDismissals))
+		return nil, fmt.Errorf("cannot resolve hidden meals for shopping list %q: %s", hash, strings.Join(ids, ", "))
 	}
-
 	return &params, nil
 }
 
@@ -316,7 +322,7 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 	}
 	if progress.Failed != "" {
 		if isShoppingPoll(r) {
-			w.Header().Set("HX-Redirect", r.URL.RequestURI())
+			w.Header().Set("HX-Redirect", "/recipes?"+r.URL.RawQuery)
 			w.WriteHeader(http.StatusOK)
 			return
 		}
@@ -366,7 +372,7 @@ func isShoppingPoll(r *http.Request) bool {
 var guestUser = &utypes.User{ID: "00000000", Email: []string{"guest@careme.cooking"}}
 
 func (s *server) handleRecipes(w http.ResponseWriter, r *http.Request) {
-	// The shopping list page is mutated in-place via HTMX (save/dismiss/wine picks).
+	// The shopping list page is mutated in-place via HTMX (Hide/Restore).
 	// We disable browser/intermediary caching so Back/Forward revalidation fetches the
 	// latest server-rendered state instead of restoring a stale DOM snapshot.
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
@@ -392,6 +398,11 @@ func (s *server) handleRecipes(w http.ResponseWriter, r *http.Request) {
 		redirectToHash(w, r, normalizedHash, QueryArgHelp)
 		return
 	}
+	s.showRecipes(w, r, hashParam, currentUser)
+}
+
+func (s *server) showRecipes(w http.ResponseWriter, r *http.Request, hashParam string, currentUser *utypes.User) {
+	ctx := r.Context()
 	slist, err := s.FromCache(ctx, hashParam) // ideally should memory cache this so lots of reloads don't constantly go out to azure
 	if err != nil {
 		if errors.Is(err, cache.ErrNotFound) {
@@ -481,16 +492,14 @@ func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *g
 // selection can diverge while the original snapshot is still valid for others.
 func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListViewInput) (shoppingListPageView, error) {
 	ctx := r.Context()
-	base := selectionFromSaved(input.params.Saved)
-	input.selection = base
 	if input.currentUser != nil {
-		overrides, err := s.loadRecipeSelection(ctx, input.currentUser.ID, input.hash)
+		hiddenIDs, err := s.loadHiddenMeals(ctx, input.currentUser.ID, input.hash)
 		if err != nil {
-			return shoppingListPageView{}, fmt.Errorf("load recipe selection: %w", err)
+			return shoppingListPageView{}, fmt.Errorf("load hidden meals: %w", err)
 		}
-		input.selection = base.override(overrides)
+		input.hiddenIDs = hiddenIDs
 	}
-	if slices.Equal(base.SavedHashes, input.selection.SavedHashes) {
+	if len(input.hiddenIDs) == 0 {
 		purchases, err := s.cachedShoppingPurchases(ctx, input.hash)
 		if err != nil && !errors.Is(err, cache.ErrNotFound) {
 			return shoppingListPageView{}, fmt.Errorf("load shopping purchases: %w", err)
@@ -715,6 +724,10 @@ func (s *server) recordShoppingListForUser(userID, hash string, location *locati
 	if err != nil {
 		return fmt.Errorf("remember shopping list: %w", err)
 	}
+	return s.rememberShoppingList(currentUser, hash, location)
+}
+
+func (s *server) rememberShoppingList(currentUser *utypes.User, hash string, location *locations.Location) error {
 	currentUser.ShoppingLists = append(currentUser.ShoppingLists, utypes.ShoppingList{
 		Hash:        hash,
 		Name:        location.Name,

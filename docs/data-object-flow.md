@@ -29,23 +29,16 @@ Async generation path:
 
 At this point, `/recipes?h=<params_hash>` can render the generated list.
 
-## 3) Optional `selection` state is created to hold user choices
+## 3) Hidden meals are stored per user and list
 
-After the list exists, a signed-in user can save/dismiss recipes:
-- `POST /recipe/{hash}/save`
-- `POST /recipe/{hash}/dismiss`
+Once the plan exists, signed-in users can hide and restore meals. The menu defaults to all meals visible.
+The two actions update only the set of hidden meal IDs at `hidden_meals/<user_id>/<list_hash>`.
 
-Both handlers (`handleSaveRecipe`, `handleDismissRecipe`) update `recipeSelection` (`internal/recipes/selection.go`):
-- `SavedHashes []string`
-- `DismissedHashes []string`
-- `UpdatedAt time.Time`
+- Build saves visible recipes to the profile and creates a finalized snapshot containing only those recipes.
+- Build and Try again, chef save visible finished recipes to favorites and move hidden recipes into dismissal history.
+- Save and Dismiss on an individual recipe update only the profile.
 
-Storage key:
-- `recipe_selection/<user_id>/<origin_hash>`
-
-This object is optional and exists only when the user starts interacting with save/dismiss actions.
-
-## 4) Regeneration creates a new `params` from old `params` + `selection`
+## 4) Regeneration creates a new `params` from the previous params and hidden meals
 
 Regeneration entry:
 - `POST /recipes/{hash}/regenerate`
@@ -54,8 +47,8 @@ Regeneration entry:
 `handleRegenerate` calls `paramsForAction(...)`, which:
 1. Loads old `params` from `params/<hash>`.
 2. Loads current `shoppingList` from `shoppinglist/<hash>`.
-3. Loads `recipeSelection` for `(user_id, hash)`.
-4. Merges selection state into params (`mergeParamsWithSelection`), applies new instructions, and carries the latest response id when needed.
+3. Loads `hiddenMeals` for `(user_id, hash)`.
+4. Partitions the current recipes into visible and hidden meals, applies new instructions, and carries the latest response id when needed.
 5. Computes a new hash from the updated params.
 
 Then:
@@ -63,6 +56,6 @@ Then:
 2. `kickgeneration(...)` runs again with that new params.
 
 Result:
-- `selection` holds transient decision state for a given origin hash.
+- `hiddenMeals` holds the hidden meal IDs for that user and list.
 - A new generation cycle begins when a new `params` object is created and saved.
 - Recipe follow-up questions are chained by the latest `response_id` stored on the recipe thread; each answer updates that thread-level response id for the next turn.
