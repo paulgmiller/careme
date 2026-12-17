@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -258,11 +259,10 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	// Prefer the finished recipe, even if the user hid it while it was still
 	// cooking. This way the chef gets the final recipe title.
 	for _, recipe := range currentList.Recipes {
-		id := generationIDOrRecipeHash(recipe)
-		if unresolvedDismissals[id] {
+		if unresolvedDismissals[recipe.GenerationID] {
 			params.Dismissed = append(params.Dismissed, recipe)
 			// The plan uses the same generation ID. Skip its preview below.
-			delete(unresolvedDismissals, id)
+			delete(unresolvedDismissals, recipe.GenerationID)
 		} else {
 			params.Saved = append(params.Saved, recipe)
 		}
@@ -278,8 +278,9 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 			}
 		}
 	}
-	for id := range unresolvedDismissals {
-		return nil, fmt.Errorf("cannot resolve dismissed hash %q for shopping list %q", id, hash)
+	if len(unresolvedDismissals) > 0 {
+		ids := slices.Sorted(maps.Keys(unresolvedDismissals))
+		return nil, fmt.Errorf("cannot resolve hidden meals for shopping list %q: %s", hash, strings.Join(ids, ", "))
 	}
 	return &params, nil
 }

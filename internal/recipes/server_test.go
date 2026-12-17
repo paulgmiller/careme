@@ -327,14 +327,14 @@ func TestHandleRecipes_ShowsHiddenAndVisibleMeals(t *testing.T) {
 	require.NoError(t, s.SaveParams(t.Context(), p))
 
 	savedRecipe := ai.Recipe{Title: "Saved Recipe", Description: "Saved"}
-	dismissedRecipe := ai.Recipe{Title: "Dismissed Recipe", Description: "Dismissed"}
+	dismissedRecipe := ai.Recipe{GenerationID: "hidden", Title: "Dismissed Recipe", Description: "Dismissed"}
 	saveRecipesForOrigin(t, s, originHash, savedRecipe, dismissedRecipe)
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{
 		Recipes: []ai.Recipe{savedRecipe, dismissedRecipe},
 	}, originHash))
 
 	require.NoError(t, s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenMeals{
-		dismissedRecipe.ComputeHash(): true,
+		dismissedRecipe.GenerationID: true,
 	}))
 
 	req := httptest.NewRequest(http.MethodGet, "/recipes?h="+url.QueryEscape(originHash), nil)
@@ -1776,13 +1776,13 @@ func TestHandleRecipes_ReturnAfterSignInDoesNotSaveRecipe(t *testing.T) {
 	)
 
 	recipe := ai.Recipe{
-		Title:       "Save After Login",
-		Description: "Recipe to save after login",
-		ResponseID:  "resp-save-after-login",
+		GenerationID: "dinner",
+		Title:        "Save After Login",
+		Description:  "Recipe to save after login",
+		ResponseID:   "resp-save-after-login",
 	}
 	params := DefaultParams(&locations.Location{ID: "70004001", Name: "Store"}, time.Now())
 	hash := params.Hash()
-	recipeHash := recipe.ComputeHash()
 	require.NoError(t, s.SaveParams(t.Context(), params))
 	saveRecipesForOrigin(t, s, hash, recipe)
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, hash))
@@ -1800,7 +1800,7 @@ func TestHandleRecipes_ReturnAfterSignInDoesNotSaveRecipe(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, user.LastRecipes)
 	body := rr.Body.String()
-	require.Contains(t, body, `hx-post="/recipes/`+recipeHash+`/hide?h=`)
+	require.Contains(t, body, `hx-post="/recipes/`+recipe.GenerationID+`/hide?h=`)
 	require.Contains(t, body, `.get("conversion")`)
 }
 
@@ -1814,6 +1814,7 @@ func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	)
 
 	recipe := ai.Recipe{
+		GenerationID: "dinner",
 		Title:        "Single Recipe",
 		Description:  "Recipe to save from detail page",
 		Ingredients:  []ai.Ingredient{{Name: "ingredient1", Quantity: "1 cup", Price: "2.00"}},
@@ -1828,7 +1829,7 @@ func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	saveRecipesForOrigin(t, s, originHash, recipe)
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, originHash))
 
-	require.NoError(t, s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenMeals{recipeHash: true}))
+	require.NoError(t, s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenMeals{recipe.GenerationID: true}))
 	form := url.Values{"h": {originHash}}
 	req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/save", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1845,7 +1846,7 @@ func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	require.JSONEq(t, `{"careme:saved-recipes-changed":{},"careme:recipe-saved":{}}`, rr.Header().Get("HX-Trigger"))
 	hidden, err := s.loadHiddenMeals(t.Context(), "mock-clerk-user-id", originHash)
 	require.NoError(t, err)
-	assert.True(t, hidden[recipeHash], "standalone Save must not restore the menu card")
+	assert.True(t, hidden[recipe.GenerationID], "standalone Save must not restore the menu card")
 	require.NotContains(t, rr.Body.String(), `id="recipe-image-panel"`)
 	require.NotContains(t, rr.Body.String(), `hx-swap-oob="innerHTML:#recipe-image-panel"`)
 	require.NotContains(t, rr.Body.String(), `/recipe/`+recipeHash+`/image`)
@@ -2051,7 +2052,7 @@ func TestHandleRegenerate_UsesServerSideSelectionAndRedirects(t *testing.T) {
 	}
 
 	savedRecipe := ai.Recipe{Title: "Saved Recipe", Description: "Saved", ResponseID: "resp-saved"}
-	dismissedRecipe := ai.Recipe{Title: "Dismissed Recipe", Description: "Dismissed", ResponseID: "resp-dismissed"}
+	dismissedRecipe := ai.Recipe{GenerationID: "hidden", Title: "Dismissed Recipe", Description: "Dismissed", ResponseID: "resp-dismissed"}
 	require.NoError(t, storage.SetRecipeSaved(currentUser, userRecipe(dismissedRecipe), true))
 	saveRecipesForOrigin(t, s, originHash, savedRecipe, dismissedRecipe)
 	shoppingList := &ai.ShoppingList{
@@ -2063,7 +2064,7 @@ func TestHandleRegenerate_UsesServerSideSelectionAndRedirects(t *testing.T) {
 	}
 
 	hiddenIDs := hiddenMeals{
-		dismissedRecipe.ComputeHash(): true,
+		dismissedRecipe.GenerationID: true,
 	}
 	if err := s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenIDs); err != nil {
 		t.Fatalf("failed to save hidden meals: %v", err)
@@ -2494,7 +2495,7 @@ func TestHandleFinalize_UsesServerSideSelection(t *testing.T) {
 	}
 
 	savedRecipe := ai.Recipe{Title: "Saved Recipe", Description: "Saved", ResponseID: "resp-saved"}
-	dismissedRecipe := ai.Recipe{Title: "Dismissed Recipe", Description: "Dismissed", ResponseID: "resp-dismissed"}
+	dismissedRecipe := ai.Recipe{GenerationID: "hidden", Title: "Dismissed Recipe", Description: "Dismissed", ResponseID: "resp-dismissed"}
 	saveRecipesForOrigin(t, s, originHash, savedRecipe, dismissedRecipe)
 	require.NoError(t, s.saveWine(t.Context(), savedRecipe.ComputeHash(), &ai.WineSelection{Wines: []ai.Ingredient{}}))
 	shoppingList := &ai.ShoppingList{
@@ -2506,7 +2507,7 @@ func TestHandleFinalize_UsesServerSideSelection(t *testing.T) {
 	}
 
 	hiddenIDs := hiddenMeals{
-		dismissedRecipe.ComputeHash(): true,
+		dismissedRecipe.GenerationID: true,
 	}
 	if err := s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenIDs); err != nil {
 		t.Fatalf("failed to save hidden meals: %v", err)
@@ -2598,7 +2599,7 @@ func TestParamsForAction_UsesCurrentMenuSelection(t *testing.T) {
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t, withTestCache(cacheStore))
 
-	savedRecipe := ai.Recipe{Title: "Saved Recipe", Description: "Saved"}
+	savedRecipe := ai.Recipe{GenerationID: "hidden", Title: "Saved Recipe", Description: "Saved"}
 	dismissedRecipe := ai.Recipe{Title: "Dismissed Recipe", Description: "Dismissed"}
 	p := DefaultParams(&locations.Location{ID: "70004001", Name: "Store"}, time.Now())
 	p.Saved = []ai.Recipe{savedRecipe}
@@ -2614,7 +2615,7 @@ func TestParamsForAction_UsesCurrentMenuSelection(t *testing.T) {
 	}
 
 	if err := s.saveHiddenMeals(t.Context(), "user-1", originHash, hiddenMeals{
-		savedRecipe.ComputeHash(): true,
+		savedRecipe.GenerationID: true,
 	}); err != nil {
 		t.Fatalf("failed to save hidden meals: %v", err)
 	}

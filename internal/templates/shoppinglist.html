@@ -209,7 +209,7 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_recipe_actions"}}
-{{if .ServerSignedIn}}
+{{if and .ServerSignedIn .GenerationID}}
 <div class="shopping-recipe-actions flex flex-wrap items-center gap-3"
      hx-target="#shopping-content" hx-swap="outerHTML" hx-disabled-elt=".shopping-recipe-actions button, #shopping-finalize-controls button, #regenerateForm button">
   {{if .Dismissed}}

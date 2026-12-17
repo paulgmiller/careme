@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 
-	"careme/internal/ai"
 	"careme/internal/cache"
 )
 
@@ -15,15 +14,6 @@ const hiddenMealsCachePrefix = "hidden_meals/"
 
 // Only hidden meals are stored. All other meals are included by default.
 type hiddenMeals map[string]bool
-
-// Recipe.PlanHash stores the generation ID from the original recipe plan.
-func generationIDOrRecipeHash(recipe ai.Recipe) string {
-	if recipe.PlanHash != "" {
-		return recipe.PlanHash
-	}
-	// Lists created before generation IDs still support Hide.
-	return recipe.ComputeHash()
-}
 
 func hiddenMealsKey(userID, originHash string) string {
 	return fmt.Sprintf("%s%s/%s", hiddenMealsCachePrefix, strings.TrimSpace(userID), strings.TrimSpace(originHash))

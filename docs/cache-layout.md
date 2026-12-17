@@ -187,7 +187,7 @@ Recipe hashes are used by or stored in:
 - `recipes/<hash>` in the dedicated `recipe-images` backend.
 - `wine_recommendations/<hash>`, `recipe_thread/<hash>`, `recipe_feedback/<hash>`, and `recipe_critiques/<hash>`.
 - recipe-regeneration job identity.
-- `hidden_meals/<user_id>/<list_hash>` uses generation IDs through review and completion. Recipes without a generation ID use their content hash.
+- `hidden_meals/<user_id>/<list_hash>` uses generation IDs through review and completion. Recipes without a generation ID cannot be hidden.
 - `users/<user_id>` entries in `last_recipes[].hash` and `dismissed_recipes[].hash`.
 
 Compatibility implications:

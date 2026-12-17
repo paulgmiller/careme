@@ -436,14 +436,14 @@ func TestShoppingCardDetailsIndependentOfReadiness(t *testing.T) {
 	for _, ready := range []bool{false, true} {
 		for _, content := range []string{"none", "ingredients", "instructions"} {
 			t.Run(content+map[bool]string{false: " draft", true: " ready"}[ready], func(t *testing.T) {
-				recipe := ai.Recipe{Title: "Dinner"}
+				recipe := ai.Recipe{Title: "Dinner", GenerationID: "dinner"}
 				if content == "ingredients" {
 					recipe.Ingredients = []ai.Ingredient{{Name: "Beans"}}
 				}
 				if content == "instructions" {
 					recipe.Instructions = []string{"Cook the beans."}
 				}
-				view := shoppingRecipeView{Recipe: recipe, Hash: recipe.ComputeHash(), Pending: !ready, GenerationID: "dinner", ServerSignedIn: true}
+				view := shoppingRecipeView{Recipe: recipe, Hash: recipe.ComputeHash(), Pending: !ready, ServerSignedIn: true}
 				var body bytes.Buffer
 				if err := templates.ShoppingList.ExecuteTemplate(&body, "shopping_recipe_card", view); err != nil {
 					t.Fatal(err)

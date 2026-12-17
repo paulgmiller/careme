@@ -16,7 +16,7 @@ func TestFormatShoppingListHTML_ContainsHideAndDetailsButtons(t *testing.T) {
 	multiRecipeList := ai.ShoppingList{
 		Recipes: []ai.Recipe{
 			{
-				Title:       "Recipe One",
+				Title: "Recipe One", GenerationID: "one",
 				Description: "First recipe",
 				Ingredients: []ai.Ingredient{
 					{Name: "ingredient1", Quantity: "1 cup", Price: "2.00"},
@@ -26,7 +26,7 @@ func TestFormatShoppingListHTML_ContainsHideAndDetailsButtons(t *testing.T) {
 				DrinkPairing: "Water",
 			},
 			{
-				Title:       "Recipe Two",
+				Title: "Recipe Two", GenerationID: "two",
 				Description: "Second recipe",
 				Ingredients: []ai.Ingredient{
 					{Name: "ingredient2", Quantity: "2 cups", Price: "3.00"},
@@ -120,7 +120,7 @@ func TestFormatShoppingListHTML_ShowsRestoreOnlyWhenRecipeHidden(t *testing.T) {
 	listWithDismissedRecipe := ai.ShoppingList{
 		Recipes: []ai.Recipe{
 			{
-				Title:        "Weeknight Noodles",
+				Title: "Weeknight Noodles", GenerationID: "noodles",
 				Description:  "Fast noodles",
 				Ingredients:  []ai.Ingredient{{Name: "noodles", Quantity: "1 pound", Price: "2.00"}},
 				Instructions: []string{"Step 1"},
@@ -132,7 +132,7 @@ func TestFormatShoppingListHTML_ShowsRestoreOnlyWhenRecipeHidden(t *testing.T) {
 
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
 	p := DefaultParams(&loc, time.Now())
-	hiddenIDs := hiddenMeals{listWithDismissedRecipe.Recipes[0].ComputeHash(): true}
+	hiddenIDs := hiddenMeals{listWithDismissedRecipe.Recipes[0].GenerationID: true}
 	w := httptest.NewRecorder()
 	formatShoppingListHTMLForTest(t.Context(), p, listWithDismissedRecipe, true, hiddenIDs, w)
 	html := assertHTTPSuccess(t, w)

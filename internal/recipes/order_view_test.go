@@ -152,8 +152,8 @@ func TestPopulateOrderViewSearchZIP(t *testing.T) {
 func TestDismissOnPreparedShoppingList(t *testing.T) {
 	s := newTestServer(t)
 	p := DefaultParams(&locations.Location{ID: "walmart_123"}, time.Now())
-	soup := ai.Recipe{Title: "Cabbage soup", Ingredients: []ai.Ingredient{{ProductID: "cabbage", Name: "Green cabbage", Quantity: "1 head"}}}
-	fish := ai.Recipe{Title: "Lemon rockfish", Ingredients: []ai.Ingredient{{ProductID: "fish", Name: "Rockfish", Quantity: "1 lb"}}}
+	soup := ai.Recipe{GenerationID: "soup", Title: "Cabbage soup", Ingredients: []ai.Ingredient{{ProductID: "cabbage", Name: "Green cabbage", Quantity: "1 head"}}}
+	fish := ai.Recipe{GenerationID: "fish", Title: "Lemon rockfish", Ingredients: []ai.Ingredient{{ProductID: "fish", Name: "Rockfish", Quantity: "1 lb"}}}
 	original := prepareShoppingFinalize(t, s, p, soup, fish)
 	s.shoppingMerger = shoppingMergerFunc(func(ctx context.Context, ingredients []ai.Ingredient, catalog []ai.InputIngredient) ([]ai.ShoppingItem, error) {
 		items, err := (SimpleShoppingQuantityMerger{}).MergeShoppingQuantities(ctx, ingredients, catalog)
@@ -183,7 +183,7 @@ func TestDismissOnPreparedShoppingList(t *testing.T) {
 	hash := httptest.NewRequest(http.MethodGet, url, nil).URL.Query().Get("h")
 	selectRecipe := func(recipe ai.Recipe, action string) string {
 		t.Helper()
-		return menuAction(t, s, hash, generationIDOrRecipeHash(recipe), action)
+		return menuAction(t, s, hash, recipe.GenerationID, action)
 	}
 	require.Contains(t, page(url), "Shop on Instacart")
 	require.Len(t, orderItems, 2)

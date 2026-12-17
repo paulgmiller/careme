@@ -25,10 +25,7 @@ import (
 // should not own.
 type shoppingRecipeView struct {
 	ai.Recipe
-	// GenerationID stays stable through review so hidden meals stay hidden.
-	// Older recipes without a generation ID use their content hash.
-	GenerationID string
-	// Hash starts as GenerationID and switches to the content hash for recipe links and images after review.
+	// Hash identifies recipe content for links and images. Hide and Restore use Recipe.GenerationID.
 	Hash    string
 	Pending bool
 	// ShoppingListHash identifies the surrounding /recipes?h=... page and is
@@ -47,6 +44,9 @@ type shoppingRecipeView struct {
 //
 //unexport:ignore called by html/template
 func (v shoppingRecipeView) DOMID() string {
+	if v.Pending {
+		return "shopping-recipe-" + v.GenerationID
+	}
 	return "shopping-recipe-" + strings.TrimRight(v.Hash, "=")
 }
 
@@ -154,8 +154,9 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 
 func plannedRecipe(plan ai.RecipePlan) *ai.Recipe {
 	return &ai.Recipe{
-		Title:       strings.TrimSpace(plan.Cuisine + " " + plan.DishFormat),
-		Description: "using " + plan.AnchorIngredient + " and " + plan.SideVegetable,
+		GenerationID: plan.GenerationID,
+		Title:        strings.TrimSpace(plan.Cuisine + " " + plan.DishFormat),
+		Description:  "using " + plan.AnchorIngredient + " and " + plan.SideVegetable,
 	}
 }
 
@@ -165,31 +166,25 @@ func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
 		Badges:           categoryBadges(plan.Category),
 		ShoppingListHash: listHash,
 		Pending:          true,
-		Hash:             plan.GenerationID,
-		GenerationID:     plan.GenerationID,
 	}
 }
 
 // During generation, show meals in menu order followed by saved recipes.
 // Completed lists supply all their recipes directly.
 func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, error) {
-	viewForRecipe := func(recipe ai.Recipe, ready bool, id string) (shoppingRecipeView, error) {
+	viewForRecipe := func(recipe ai.Recipe, ready bool) (shoppingRecipeView, error) {
 		hash := recipe.ComputeHash()
 		view, err := newShoppingRecipeView(recipe, shoppingRecipeInput{
 			ShoppingListHash:   input.hash,
 			ServerSignedIn:     input.currentUser != nil,
-			Dismissed:          input.hiddenIDs[id],
+			Dismissed:          input.hiddenIDs[recipe.GenerationID],
 			HasImage:           input.recipeImages[hash],
 			WineRecommendation: input.wineRecommendations[hash],
 		})
 		if err != nil {
 			return shoppingRecipeView{}, fmt.Errorf("render recipe %s: %w", hash, err)
 		}
-		view.GenerationID = id
-		if !ready {
-			view.Pending = true
-			view.Hash = id
-		}
+		view.Pending = !ready
 		return view, nil
 	}
 
@@ -199,18 +194,18 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 		if meal.RecipeHash == "" {
 			view := pendingRecipeView(meal.Plan, input.hash)
 			view.ServerSignedIn = input.currentUser != nil
-			view.Dismissed = input.hiddenIDs[view.Hash]
+			view.Dismissed = input.hiddenIDs[view.GenerationID]
 			views = append(views, view)
 			continue
 		}
-		view, err := viewForRecipe(progress.Finished[meal.RecipeHash], meal.Reviewed, meal.Plan.GenerationID)
+		view, err := viewForRecipe(progress.Finished[meal.RecipeHash], meal.Reviewed)
 		if err != nil {
 			return nil, err
 		}
 		views = append(views, view)
 	}
 	for _, recipe := range recipes {
-		view, err := viewForRecipe(recipe, true, generationIDOrRecipeHash(recipe))
+		view, err := viewForRecipe(recipe, true)
 		if err != nil {
 			return nil, err
 		}

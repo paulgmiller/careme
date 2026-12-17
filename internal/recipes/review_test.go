@@ -46,7 +46,7 @@ func TestDraftCardHasDetailsButNoLinksOrAdd(t *testing.T) {
 	menu, err := s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{Plans: []ai.RecipePlan{{GenerationID: "italian", Cuisine: "Italian"}}})
 	require.NoError(t, err)
 	require.NoError(t, progress.Plan(t.Context(), p.Hash(), menu.Plans))
-	recipe := ai.Recipe{Title: "Dinner", Instructions: []string{"Cook the beans."}, OriginHash: p.Hash()}
+	recipe := ai.Recipe{GenerationID: "italian", Title: "Dinner", Instructions: []string{"Cook the beans."}, OriginHash: p.Hash()}
 	require.NoError(t, s.saveRecipe(t.Context(), recipe))
 	require.NoError(t, progress.RecipeDraft(t.Context(), "italian", recipe.ComputeHash()))
 	poll := func() string {

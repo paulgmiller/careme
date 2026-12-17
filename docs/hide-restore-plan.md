@@ -12,7 +12,7 @@ Start a fresh branch from updated origin/master (#1178 is merged). Leave #1179, 
 
 ## Implementation boundaries
 
-Persist only dismissals per user and list. Prefer the same generation ID for Hide and Restore before and after review. Master stores RecipePlan.GenerationID on Recipe.PlanHash. Keep content hashes for profile saves and recipe lookups. Resolve finished recipes before planned previews. Return a contextual error for unresolved dismissals. Never infer that an unresolved selection means replace everything.
+Persist only dismissals per user and list. Use the same generation ID for Hide and Restore before and after review. Older recipes without an ID have no Hide action. Keep content hashes for profile saves and recipe lookups. Resolve finished recipes before planned previews. Return a contextual error for unresolved dismissals. Never infer that an unresolved selection means replace everything.
 
 Target generator params, once PR 3 lands:
 
