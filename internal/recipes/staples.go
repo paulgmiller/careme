@@ -28,10 +28,8 @@ type StaplesBackend interface {
 	FetchWines(context.Context, string, []string) ([]ai.InputIngredient, error)
 }
 
-type backendStaplesProvider = StaplesBackend
-
 type routingStaplesProvider struct {
-	backends []backendStaplesProvider
+	backends []StaplesBackend
 }
 
 type dedupingStaplesProvider struct {
@@ -295,7 +293,7 @@ func StaplesWatchdogLocationIDs() []string {
 	}
 }
 
-func (p routingStaplesProvider) providerForLocation(locationID string) (backendStaplesProvider, error) {
+func (p routingStaplesProvider) providerForLocation(locationID string) (StaplesBackend, error) {
 	for _, backend := range p.backends {
 		if backend.IsID(locationID) {
 			return backend, nil
