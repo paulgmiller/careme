@@ -205,6 +205,8 @@ func (s *server) mealsInProgress(ctx context.Context, hash string, pending []ai.
 	if err != nil {
 		return nil, nil, fmt.Errorf("load menu plan: %w", err)
 	}
+	// TODO: Consider including pending meals when saving the new menu plan
+	// so polling reads one plan. Only start workers for newly planned meals.
 	meals, err := s.generationStatuses.Meals(ctx, slices.Concat(plan.Plans, pending))
 	return plan, meals, err
 }

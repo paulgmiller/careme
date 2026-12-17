@@ -24,7 +24,7 @@ const (
 	recipeGenerationTimeout     = 10 * time.Minute
 )
 
-type Status struct {
+type generationStatus struct {
 	Message  string
 	Failed   string
 	Redirect string
@@ -243,12 +243,12 @@ func (ss *Store) publishRecipe(ctx context.Context, id, recipeHash string, revie
 	return ss.saveRecipe(ctx, id, progress, cache.Unconditional())
 }
 
-func (ss *Store) Load(ctx context.Context, hash string) (Status, error) {
+func (ss *Store) Load(ctx context.Context, hash string) (generationStatus, error) {
 	stored, err := ss.load(ctx, hash)
 	if err != nil {
-		return Status{}, err
+		return generationStatus{}, err
 	}
-	return Status{
+	return generationStatus{
 		Message:  stored.Message,
 		Failed:   stored.failed(),
 		Redirect: stored.Redirect,

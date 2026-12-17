@@ -25,7 +25,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Test Store"}, time.Now())
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	hash := p.Hash()
-	statuses := s.generationStatuses.(*status.Store)
+	statuses := s.generationStatuses
 	require.NoError(t, statuses.Start(t.Context(), hash, status.InitialMessage))
 	poll := func(fragment bool) string {
 		req := httptest.NewRequest(http.MethodGet, "/recipes?h="+hash+"&help=Welcome", nil)
@@ -151,7 +151,7 @@ func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
 	require.NoError(t, s.generationStatuses.Start(t.Context(), p.Hash(), ""))
 	menu, err := s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{Plans: []ai.RecipePlan{{GenerationID: "beans", Cuisine: "French", AnchorIngredient: "beans"}}})
 	require.NoError(t, err)
-	require.NoError(t, s.generationStatuses.(*status.Store).Plan(t.Context(), p.Hash(), menu.Plans))
+	require.NoError(t, s.generationStatuses.Plan(t.Context(), p.Hash(), menu.Plans))
 	rr := httptest.NewRecorder()
 	s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil))
 	require.Equal(t, http.StatusOK, rr.Code)
@@ -393,7 +393,7 @@ func TestHidePlannedMeal(t *testing.T) {
 	meal := ai.RecipePlan{GenerationID: "soup", Cuisine: "Thai", DishFormat: "soup"}
 	plan, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{Plans: []ai.RecipePlan{meal, {GenerationID: "salad", DishFormat: "salad"}}})
 	require.NoError(t, err)
-	statuses := s.generationStatuses.(*status.Store)
+	statuses := s.generationStatuses
 	require.NoError(t, statuses.Start(ctx, hash, ""))
 	require.NoError(t, statuses.Plan(ctx, hash, plan.Plans))
 	hidden := menuAction(t, s, hash, "soup", "hide")
@@ -430,9 +430,9 @@ func TestRegenerateFromSavedPlan(t *testing.T) {
 	plans := []ai.RecipePlan{meal, {GenerationID: "pasta", DishFormat: "pasta"}}
 	_, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{ResponseID: "menu", PromptCacheKey: "key", Plans: plans})
 	require.NoError(t, err)
-	require.NoError(t, s.generationStatuses.Start(ctx, hash, ""))
-	require.NoError(t, s.generationStatuses.(*status.Store).Plan(ctx, hash, plans))
-	progress := s.generationStatuses.(*status.Store)
+	progress := s.generationStatuses
+	require.NoError(t, progress.Start(ctx, hash, ""))
+	require.NoError(t, progress.Plan(ctx, hash, plans))
 	require.NoError(t, progress.RecipeDraft(ctx, "pasta", "draft"))
 	require.NoError(t, progress.RecipeFailed(ctx, "soup", errors.New("hidden meal failed")))
 	require.NoError(t, s.saveHiddenMeals(ctx, "mock-clerk-user-id", hash, hiddenMeals{meal.GenerationID: true}))
@@ -489,7 +489,7 @@ func TestPendingFailurePreventsPartialList(t *testing.T) {
 	s := newTestServer(t, withTestGenerator(&captureKickgenerationGenerator{}))
 	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 	p.Pending = []ai.RecipePlan{{GenerationID: "soup"}}
-	require.NoError(t, s.generationStatuses.(*status.Store).RecipeFailed(ctx, "soup", errors.New("review failed")))
+	require.NoError(t, s.generationStatuses.RecipeFailed(ctx, "soup", errors.New("review failed")))
 	require.NoError(t, s.kickgeneration(ctx, p, guestUser.ID))
 	s.Wait()
 	progress, err := s.generationStatuses.Load(ctx, p.Hash())

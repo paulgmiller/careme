@@ -41,21 +41,11 @@ type ImageStore interface {
 	Save(ctx context.Context, hash string, image *ai.GeneratedImage) error
 }
 
-type statusStore interface {
-	Meals(ctx context.Context, plans []ai.RecipePlan) ([]status.RecipeProgress, error)
-	WaitOnGeneration(ctx context.Context, id string) (string, error)
-	Start(ctx context.Context, hash, message string) error
-	Update(ctx context.Context, hash, message string) error
-	Fail(ctx context.Context, hash string, err error) error
-	Load(ctx context.Context, hash string) (status.Status, error)
-	Complete(ctx context.Context, id, newHash string) error
-}
-
 type server struct {
 	recipeio
 	images             ImageStore
 	imagegen           ImageGen
-	generationStatuses statusStore
+	generationStatuses *status.Store
 	cfg                *config.Config
 	storage            *users.Storage
 	generator          generator
