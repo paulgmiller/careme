@@ -27,6 +27,7 @@ import (
 	"careme/internal/templates"
 	utypes "careme/internal/users/types"
 
+	"github.com/google/uuid"
 	"github.com/samber/lo"
 )
 
@@ -204,7 +205,7 @@ func (s *server) mealsInProgress(ctx context.Context, hash string, pending []ai.
 }
 
 // listForRegeneration uses the persisted plan while its recipes are still being written.
-func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.ShoppingList, []ai.RecipePlan, error) {
+func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.ShoppingList, []status.RecipeProgress, error) {
 	list, err := s.FromCache(ctx, hash)
 	if err == nil {
 		if list.Plan == nil {
@@ -223,12 +224,12 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	if err != nil {
 		return nil, nil, err
 	}
-	var pending []ai.RecipePlan
+	var pending []status.RecipeProgress
 	list = &ai.ShoppingList{Plan: plan, Recipes: base.Saved}
 	// TODO parallelize?
 	for _, meal := range meals {
 		if !meal.Reviewed {
-			pending = append(pending, meal.Plan)
+			pending = append(pending, meal)
 			continue
 		}
 		recipe, err := s.SingleFromCache(ctx, meal.RecipeHash)
@@ -240,8 +241,18 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	return list, pending, nil
 }
 
+func (p *generatorParams) carryMeal(meal status.RecipeProgress) {
+	if meal.Error != "" {
+		plan := meal.Plan
+		plan.GenerationID = uuid.NewString()
+		p.Restart = append(p.Restart, plan)
+		return
+	}
+	p.Pending = append(p.Pending, meal.Plan)
+}
+
 // Resolve the current menu in display order, including any unfinished dismissals.
-func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructions string, currentList *ai.ShoppingList, pending []ai.RecipePlan) (*generatorParams, error) {
+func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructions string, currentList *ai.ShoppingList, pending []status.RecipeProgress) (*generatorParams, error) {
 	baseParams, err := io.ParamsFromCache(ctx, hash)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load recipe parameters: %w", err)
@@ -262,6 +273,7 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	params.Saved = nil
 	params.Dismissed = nil
 	params.Pending = nil
+	params.Restart = nil
 
 	// Prefer the finished recipe, even if the user hid it while it was still
 	// cooking. This way the chef gets the final recipe title.
@@ -276,13 +288,14 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	}
 
 	// A draft is still pending until review finishes. Only hidden meals need
-	// a preview for the chef. The others keep their original workers.
-	for _, plan := range pending {
+	// a preview for the chef. Never restart a meal the user hid.
+	for _, meal := range pending {
+		plan := meal.Plan
 		if unresolvedDismissals[plan.GenerationID] {
 			params.Dismissed = append(params.Dismissed, *plannedRecipe(plan))
 			delete(unresolvedDismissals, plan.GenerationID)
 		} else {
-			params.Pending = append(params.Pending, plan)
+			params.carryMeal(meal)
 		}
 	}
 	if len(unresolvedDismissals) > 0 {

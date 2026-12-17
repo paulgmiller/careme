@@ -48,6 +48,7 @@ The handler loads the completed shopping list when available. During generation 
 
 - Validate each hidden ID stored for this user and list against this menu. Hidden meals go into `Dismissed` using the reviewed recipe or its planned preview.
 - Carry visible reviewed recipes in `Saved` and visible unfinished plans in `Pending`. Drafts still awaiting review count as unfinished.
+- Copy visible failed or timed-out plans into `Restart` with fresh generation IDs. Append them to the new menu before starting recipe workers. The old progress records stay untouched.
 - Save the new parameters and generate one replacement per hidden meal, or one extra meal when none are hidden.
 - Wait for the original workers to publish reviewed recipes for the pending IDs before saving the completed list. A failed pending meal fails the list. Hidden meals never block the new list.
 - Recipe follow-up questions are chained by the latest `response_id` stored on the recipe thread; each answer updates that thread-level response id for the next turn.

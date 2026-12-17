@@ -297,3 +297,22 @@ func TestMealsReportsAllMissingRecipesWithoutPartialResults(t *testing.T) {
 	require.ErrorContains(t, err, "missing-b")
 	require.Nil(t, meals)
 }
+
+func TestMealsAndWaitAgreeOnTimedOutDraft(t *testing.T) {
+	ctx := t.Context()
+	store := NewStore(cache.NewInMemoryCache())
+	now := time.Now()
+	store.now = func() time.Time { return now }
+	plans := []ai.RecipePlan{{GenerationID: "soup"}, {GenerationID: "salad"}}
+	require.NoError(t, store.Start(ctx, "menu", ""))
+	require.NoError(t, store.Plan(ctx, "menu", plans))
+	require.NoError(t, store.RecipeDraft(ctx, "soup", "draft"))
+	require.NoError(t, store.RecipeReady(ctx, "salad", "ready"))
+	now = now.Add(recipeGenerationTimeout)
+	meals, err := store.Meals(ctx, plans)
+	require.NoError(t, err)
+	assert.Equal(t, "timed out", meals[0].Error)
+	assert.Empty(t, meals[1].Error)
+	_, err = store.WaitOnGeneration(ctx, "soup")
+	require.ErrorContains(t, err, "timed out")
+}

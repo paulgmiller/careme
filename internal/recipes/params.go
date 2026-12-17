@@ -36,6 +36,8 @@ type generatorParams struct {
 
 	// Pending meals continue under their original generation IDs until review finishes.
 	Pending []ai.RecipePlan `json:"pending,omitempty"`
+	// Restart contains failed plans to run alongside new meals, each with a fresh ID.
+	Restart []ai.RecipePlan `json:"restart,omitempty"`
 
 	// regeneration-only context from the origin params; not hashed
 	PriorSavedHashes               []string `json:"-"`
@@ -75,6 +77,9 @@ func (g *generatorParams) Hash() string {
 	}
 	for _, meal := range g.Pending {
 		lo.Must(io.WriteString(fnv, "pending"+meal.GenerationID))
+	}
+	for _, meal := range g.Restart {
+		lo.Must(io.WriteString(fnv, "restart"+meal.GenerationID))
 	}
 	return base64.RawURLEncoding.EncodeToString(fnv.Sum(nil))
 }

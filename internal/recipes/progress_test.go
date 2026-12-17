@@ -498,3 +498,54 @@ func TestPendingFailurePreventsPartialList(t *testing.T) {
 	_, err = s.FromCache(ctx, p.Hash())
 	require.ErrorIs(t, err, cache.ErrNotFound)
 }
+
+func TestRegenerationAppendsFailedMealWithoutRequestingAnotherReplacement(t *testing.T) {
+	ctx := t.Context()
+	s := newTestServer(t)
+	client := &sequenceAIClient{
+		menuPlanResponses: []*ai.MenuPlan{{ResponseID: "next", Plans: []ai.RecipePlan{{AnchorIngredient: "Tofu"}}}},
+		plannedRecipes:    []ai.Recipe{{Title: "Tofu"}, {Title: "Soup"}},
+	}
+	s.generator = newTestGenerator(t, client, nil, fixedStaplesService{}, s.generationStatuses, s.recipeio)
+	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+	hash := p.Hash()
+	require.NoError(t, s.SaveParams(ctx, p))
+	soup := ai.RecipePlan{GenerationID: "old", AnchorIngredient: "Soup", DishFormat: "soup"}
+	plans := []ai.RecipePlan{soup, {GenerationID: "hidden", DishFormat: "salmon"}}
+	_, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{ResponseID: "previous", Plans: plans})
+	require.NoError(t, err)
+	require.NoError(t, s.generationStatuses.Start(ctx, hash, ""))
+	require.NoError(t, s.generationStatuses.Plan(ctx, hash, plans))
+	for _, plan := range plans {
+		require.NoError(t, s.generationStatuses.RecipeFailed(ctx, plan.GenerationID, errors.New("review failed")))
+	}
+	require.NoError(t, s.saveHiddenMeals(ctx, "mock-clerk-user-id", hash, hiddenMeals{"hidden": true}))
+
+	req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/regenerate", nil)
+	req.SetPathValue("hash", hash)
+	rr := httptest.NewRecorder()
+	s.handleRegenerate(rr, req)
+	s.Wait()
+	require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
+	target, err := rr.Result().Location()
+	require.NoError(t, err)
+	next := target.Query().Get("h")
+	list, err := s.FromCache(ctx, next)
+	require.NoError(t, err)
+	assert.Equal(t, []int{1}, client.menuPlanCounts)
+	assert.Equal(t, []string{"Passed on salmon"}, client.menuPlanInstructions[0])
+	require.Len(t, list.Recipes, 2)
+	assert.Equal(t, "Tofu", list.Recipes[0].Title)
+	assert.Equal(t, "Soup", list.Recipes[1].Title)
+	menu, err := s.menuPlanFromCache(ctx, next)
+	require.NoError(t, err)
+	require.Len(t, menu.Plans, 2)
+	restarted := menu.Plans[1]
+	require.NotEmpty(t, restarted.GenerationID)
+	require.NotEqual(t, soup.GenerationID, restarted.GenerationID)
+	assert.Equal(t, restarted.GenerationID, list.Recipes[1].GenerationID)
+	soup.GenerationID = restarted.GenerationID
+	assert.Equal(t, soup, restarted)
+	_, err = s.generationStatuses.WaitOnGeneration(ctx, "old")
+	require.ErrorContains(t, err, "review failed")
+}

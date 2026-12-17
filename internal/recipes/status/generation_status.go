@@ -165,6 +165,10 @@ func (ss *Store) recipe(ctx context.Context, id string) (RecipeProgress, error) 
 	if err := json.NewDecoder(r).Decode(&progress); err != nil {
 		return progress, fmt.Errorf("decode meal %s: %w", id, err)
 	}
+	// Expose the same terminal state to menu readers and waiting workers.
+	if !progress.Reviewed && progress.Error == "" && ss.now().Sub(progress.StartedAt) >= recipeGenerationTimeout {
+		progress.Error = "timed out"
+	}
 	return progress, nil
 }
 
@@ -180,9 +184,6 @@ func (ss *Store) WaitOnGeneration(ctx context.Context, id string) (string, error
 		}
 		if progress.Error != "" {
 			return "", fmt.Errorf("meal %s failed: %s", id, progress.Error)
-		}
-		if ss.now().Sub(progress.StartedAt) >= recipeGenerationTimeout {
-			return "", fmt.Errorf("meal %s timed out", id)
 		}
 		select {
 		case <-ctx.Done():
@@ -232,7 +233,7 @@ func (ss *Store) publishRecipe(ctx context.Context, id, recipeHash string, revie
 	if err != nil {
 		return err
 	}
-	if progress.Reviewed || progress.Error != "" || ss.now().Sub(progress.StartedAt) >= recipeGenerationTimeout {
+	if progress.Reviewed || progress.Error != "" {
 		return fmt.Errorf("meal %s is no longer running", id)
 	}
 	if recipeHash == "" {

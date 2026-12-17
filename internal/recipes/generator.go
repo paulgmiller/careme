@@ -137,6 +137,8 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		}
 	}
 
+	// A failed meal already has a plan. Run it without asking the chef for another replacement.
+	menuPlan.Plans = append(menuPlan.Plans, p.Restart...)
 	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
 		return nil, fmt.Errorf("initialize meal progress: %w", err)
 	}
