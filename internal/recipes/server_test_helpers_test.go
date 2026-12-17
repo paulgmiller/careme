@@ -9,19 +9,17 @@ import (
 
 	"careme/internal/auth"
 	"careme/internal/cache"
-	"careme/internal/config"
 	"careme/internal/recipes/critique"
 	"careme/internal/users"
 )
 
 type testServerConfig struct {
-	cfg        *config.Config
 	cache      cache.ListCache
 	imageCache cache.Cache
 	storage    *users.Storage
-	generator  generator
+	generator  Generator
 	imagegen   ImageGen
-	locServer  locServer
+	locServer  locationByID
 	clerk      auth.AuthClient
 }
 
@@ -37,9 +35,6 @@ func newTestServer(t testing.TB, opts ...testServerOption) *server {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	if cfg.cfg == nil {
-		cfg.cfg = &config.Config{}
-	}
 	if cfg.imageCache == nil {
 		cfg.imageCache = cfg.cache
 	}
@@ -54,7 +49,7 @@ func newTestServer(t testing.TB, opts ...testServerOption) *server {
 		cfg.imagegen = mock{}
 	}
 
-	s, err := NewHandler(cfg.cfg, cfg.storage, cfg.generator, cfg.locServer, cfg.cache, NewImageStore(cfg.imageCache), cfg.imagegen, cfg.clerk, SimpleShoppingQuantityMerger{}, orderViewBuilderFunc(func(ordertypes.OrderViewInput) (*ordertypes.OrderView, error) { return nil, nil }))
+	s, err := NewHandler(cfg.storage, cfg.generator, cfg.locServer, cfg.cache, NewImageStore(cfg.imageCache), cfg.imagegen, cfg.clerk, SimpleShoppingQuantityMerger{}, orderViewBuilderFunc(func(ordertypes.OrderViewInput) (*ordertypes.OrderView, error) { return nil, nil }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +68,7 @@ func withTestStorage(storage *users.Storage) testServerOption {
 	}
 }
 
-func withTestGenerator(g generator) testServerOption {
+func withTestGenerator(g Generator) testServerOption {
 	return func(cfg *testServerConfig) {
 		cfg.generator = g
 	}
@@ -85,7 +80,7 @@ func withImageGenerator(g ImageGen) testServerOption {
 	}
 }
 
-func withTestLocationServer(ls locServer) testServerOption {
+func withTestLocationServer(ls locationByID) testServerOption {
 	return func(cfg *testServerConfig) {
 		cfg.locServer = ls
 	}

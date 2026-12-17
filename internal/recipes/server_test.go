@@ -1281,13 +1281,13 @@ func (c *failShoppingListCache) Put(ctx context.Context, key, value string, opts
 
 type captureKickgenerationGenerator struct {
 	mu           sync.Mutex
-	last         *generatorParams
+	last         *GeneratorParams
 	err          error
 	called       chan struct{}
 	shoppingList *ai.ShoppingList
 }
 
-func (c *captureKickgenerationGenerator) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+func (c *captureKickgenerationGenerator) GenerateRecipes(ctx context.Context, p *GeneratorParams) (*ai.ShoppingList, error) {
 	c.mu.Lock()
 	clone := *p
 	clone.LastRecipes = append([]string(nil), p.LastRecipes...)
@@ -1311,7 +1311,7 @@ func (c *captureKickgenerationGenerator) GenerateRecipes(ctx context.Context, p 
 	return &ai.ShoppingList{}, nil
 }
 
-func (c *captureKickgenerationGenerator) RegenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
+func (c *captureKickgenerationGenerator) RegenerateRecipe(ctx context.Context, params *GeneratorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
 	panic("unexpected call to RegenerateRecipe")
 }
 
@@ -1327,7 +1327,7 @@ func (c *captureKickgenerationGenerator) Ready(ctx context.Context) error {
 	return nil
 }
 
-func (c *captureKickgenerationGenerator) LastParams() *generatorParams {
+func (c *captureKickgenerationGenerator) LastParams() *GeneratorParams {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.last == nil {
@@ -1477,11 +1477,11 @@ type captureQuestionGenerator struct {
 	regenerateCalls int
 }
 
-func (c *captureQuestionGenerator) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+func (c *captureQuestionGenerator) GenerateRecipes(ctx context.Context, p *GeneratorParams) (*ai.ShoppingList, error) {
 	return &ai.ShoppingList{}, nil
 }
 
-func (c *captureQuestionGenerator) RegenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
+func (c *captureQuestionGenerator) RegenerateRecipe(ctx context.Context, params *GeneratorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
 	c.regenerateCalls++
 	c.lastResponse = previous
 	recipe := ai.Recipe{
@@ -2882,10 +2882,10 @@ func TestRecipeImagesGenerateInBackground(t *testing.T) {
 
 type shoppingRaceGenerator struct {
 	*captureKickgenerationGenerator
-	generate func(context.Context, *generatorParams) (*ai.ShoppingList, error)
+	generate func(context.Context, *GeneratorParams) (*ai.ShoppingList, error)
 }
 
-func (f shoppingRaceGenerator) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+func (f shoppingRaceGenerator) GenerateRecipes(ctx context.Context, p *GeneratorParams) (*ai.ShoppingList, error) {
 	return f.generate(ctx, p)
 }
 
@@ -2897,7 +2897,7 @@ func TestInteractiveRequestRacesBackgroundGeneration(t *testing.T) {
 			var once sync.Once
 			unblock := func() { once.Do(func() { close(release) }) }
 			location := &locations.Location{ID: "70000123", Name: "Store", ZipCode: "94105"}
-			s := newTestServer(t, withTestLocationServer(staticLocationLookup{location: location}), withTestGenerator(shoppingRaceGenerator{&captureKickgenerationGenerator{}, func(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+			s := newTestServer(t, withTestLocationServer(staticLocationLookup{location: location}), withTestGenerator(shoppingRaceGenerator{&captureKickgenerationGenerator{}, func(ctx context.Context, p *GeneratorParams) (*ai.ShoppingList, error) {
 				close(started)
 				<-release
 				return &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Interactive dinner"}}}, nil

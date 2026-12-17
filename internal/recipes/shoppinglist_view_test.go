@@ -755,7 +755,7 @@ func TestShoppingListFreshnessUsesShoppingDays(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			withNow(t, tt.now)
-			p := &generatorParams{Location: location, Date: tt.date}
+			p := &GeneratorParams{Location: location, Date: tt.date}
 			assert.Equal(t, tt.old, shoppingListIsOlderThanFreshIngredientsWindow(t.Context(), p))
 		})
 	}

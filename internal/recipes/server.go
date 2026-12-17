@@ -9,25 +9,18 @@ import (
 	"careme/internal/ai"
 	"careme/internal/auth"
 	"careme/internal/cache"
-	"careme/internal/config"
-	"careme/internal/locations"
 	"careme/internal/recipes/critique"
 	"careme/internal/recipes/status"
 	"careme/internal/routing"
 	"careme/internal/users"
 )
 
-type locServer interface {
-	GetLocationByID(ctx context.Context, locationID string) (*locations.Location, error)
-}
-
-type generator interface {
-	GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error)
-	RegenerateRecipe(ctx context.Context, p *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error)
+// Generator handles menu generation, recipe revisions, and follow-up questions.
+type Generator interface {
+	GenerateRecipes(ctx context.Context, p *GeneratorParams) (*ai.ShoppingList, error)
+	RegenerateRecipe(ctx context.Context, p *GeneratorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error)
 	AskQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error)
 }
-
-type ExtGenerator = generator
 
 // should probably be in ai package?
 type ImageGen interface {
@@ -46,10 +39,9 @@ type server struct {
 	images             ImageStore
 	imagegen           ImageGen
 	generationStatuses *status.Store
-	cfg                *config.Config
 	storage            *users.Storage
-	generator          generator
-	locServer          locServer
+	generator          Generator
+	locServer          locationByID
 	// should generation have this?
 	wg             sync.WaitGroup
 	clerk          auth.AuthClient
@@ -64,10 +56,7 @@ type critiqueStore interface {
 
 // NewHandler returns an http.Handler serving the recipe endpoints under /recipes.
 // cache must be connected to generator or this will not work. Should we enfroce that by getting cache from generator?
-func NewHandler(cfg *config.Config, storage *users.Storage, generator generator, locServer locServer, c cache.ListCache, images ImageStore, imagegen ImageGen, clerkClient auth.AuthClient, shoppingMerger ShoppingQuantityMerger, orderView orderViewBuilder) (*server, error) {
-	if cfg == nil {
-		return nil, fmt.Errorf("recipe config is required")
-	}
+func NewHandler(storage *users.Storage, generator Generator, locServer locationByID, c cache.ListCache, images ImageStore, imagegen ImageGen, clerkClient auth.AuthClient, shoppingMerger ShoppingQuantityMerger, orderView orderViewBuilder) (*server, error) {
 	if orderView == nil {
 		return nil, fmt.Errorf("order view builder is required")
 	}
@@ -76,7 +65,6 @@ func NewHandler(cfg *config.Config, storage *users.Storage, generator generator,
 		images:             images,
 		imagegen:           imagegen,
 		generationStatuses: status.NewStore(c),
-		cfg:                cfg,
 		storage:            storage,
 		generator:          generator,
 		locServer:          locServer,

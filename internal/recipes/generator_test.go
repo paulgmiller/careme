@@ -1004,7 +1004,7 @@ func TestGenerateRecipes_EnrichesGeneratedIngredientsFromCatalogProductID(t *tes
 
 type noopstatuswriter = NoProgress
 
-func seededStaples(t *testing.T, params *generatorParams) staplesService {
+func seededStaples(t *testing.T, params *GeneratorParams) staplesService {
 	t.Helper()
 	cacheStore := cache.NewFileCache(t.TempDir())
 	io := IO(cacheStore)

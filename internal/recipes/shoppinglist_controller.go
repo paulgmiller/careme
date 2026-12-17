@@ -114,7 +114,7 @@ func shoppingListArgs(args map[string]string) string {
 	return "/recipes?" + values.Encode()
 }
 
-func recordMenuHistory(user *utypes.User, p *generatorParams) {
+func recordMenuHistory(user *utypes.User, p *GeneratorParams) {
 	for _, recipe := range p.Saved {
 		user.RecordRecipe(userRecipe(recipe), true)
 	}
@@ -241,7 +241,7 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 }
 
 // Resolve the current menu in display order, including any unfinished dismissals.
-func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructions string, currentList *ai.ShoppingList, pending []ai.RecipePlan) (*generatorParams, error) {
+func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructions string, currentList *ai.ShoppingList, pending []ai.RecipePlan) (*GeneratorParams, error) {
 	baseParams, err := io.ParamsFromCache(ctx, hash)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load recipe parameters: %w", err)
@@ -440,7 +440,7 @@ func (s *server) showRecipes(w http.ResponseWriter, r *http.Request, hashParam s
 	s.renderShoppingList(w, r, p, slist, currentUser, shoppingProgress{Fragment: isShoppingPoll(r)})
 }
 
-func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *generatorParams, slist *ai.ShoppingList, currentUser *utypes.User, progress shoppingProgress) {
+func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *GeneratorParams, slist *ai.ShoppingList, currentUser *utypes.User, progress shoppingProgress) {
 	ctx := r.Context()
 	hashParam := r.URL.Query().Get(queryArgHash)
 	finishedRecipes := make(map[string]ai.Recipe, len(slist.Recipes)+len(progress.Finished))
@@ -520,7 +520,7 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 	return view, err
 }
 
-func generationReturnTo(r *http.Request, p *generatorParams) string {
+func generationReturnTo(r *http.Request, p *GeneratorParams) string {
 	target, ok := httpx.LocalReferrer(r)
 	if !ok {
 		// Browser privacy settings can omit Referer. Without a local page to
@@ -660,11 +660,11 @@ func (s *server) setFavoriteStore(ctx context.Context, currentUser *utypes.User,
 	slog.InfoContext(ctx, "set favorite store from recipe generation", "user_id", currentUser.ID, "location_id", currentUser.FavoriteStore)
 }
 
-func AugmentParamsFromUser(ctx context.Context, user utypes.User, fio feedback.FeedbackIO, p *generatorParams) {
+func AugmentParamsFromUser(ctx context.Context, user utypes.User, fio feedback.FeedbackIO, p *GeneratorParams) {
 	augmentParamsFromUserAt(ctx, user, fio, p, time.Now())
 }
 
-func augmentParamsFromUserAt(ctx context.Context, user utypes.User, fio feedback.FeedbackIO, p *generatorParams, now time.Time) {
+func augmentParamsFromUserAt(ctx context.Context, user utypes.User, fio feedback.FeedbackIO, p *GeneratorParams, now time.Time) {
 	cookedCandidates := lo.Filter(user.LastRecipes, func(r utypes.Recipe, _ int) bool {
 		return r.CreatedAt.After(now.Add(-utypes.CookedCooldownWindow))
 	})
@@ -683,7 +683,7 @@ func augmentParamsFromUserAt(ctx context.Context, user utypes.User, fio feedback
 }
 
 // Generate only the new meals, wait on pending
-func (s *server) mergeShoppingList(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+func (s *server) mergeShoppingList(ctx context.Context, p *GeneratorParams) (*ai.ShoppingList, error) {
 	list, err := s.generator.GenerateRecipes(ctx, p)
 	if err != nil {
 		return nil, err
@@ -702,7 +702,7 @@ func (s *server) mergeShoppingList(ctx context.Context, p *generatorParams) (*ai
 	return list, nil
 }
 
-func (s *server) kickgeneration(ctx context.Context, p *generatorParams, user *utypes.User) error {
+func (s *server) kickgeneration(ctx context.Context, p *GeneratorParams, user *utypes.User) error {
 	hash := p.Hash()
 	if err := s.generationStatuses.Start(ctx, hash, status.InitialMessage); err != nil {
 		return fmt.Errorf("start generation status %w", err)
@@ -749,7 +749,7 @@ func (s *server) rememberShoppingList(currentUser *utypes.User, hash string, loc
 	return nil
 }
 
-func shoppingListIsOlderThanFreshIngredientsWindow(ctx context.Context, p *generatorParams) bool {
+func shoppingListIsOlderThanFreshIngredientsWindow(ctx context.Context, p *GeneratorParams) bool {
 	today, err := locations.StoreTime(ctx, nowFn(), p.Location)
 	if err != nil {
 		return false
