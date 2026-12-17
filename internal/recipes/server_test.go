@@ -1994,7 +1994,7 @@ func TestHandleFinalize_RejectsNativePost(t *testing.T) {
 	require.Contains(t, rr.Body.String(), "htmx request required")
 }
 
-func TestHandleFinalize_OnlyActiveGenerationReturnsConflict(t *testing.T) {
+func TestHandleFinalize_RejectsIncompleteList(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	require.NoError(t, s.generationStatuses.Start(t.Context(), "list", status.InitialMessage))
@@ -2005,13 +2005,8 @@ func TestHandleFinalize_OnlyActiveGenerationReturnsConflict(t *testing.T) {
 
 	s.handleFinalize(rr, req)
 
-	require.Equal(t, http.StatusConflict, rr.Code)
-	require.Contains(t, rr.Body.String(), "recipes are still cooking")
-
-	require.NoError(t, s.generationStatuses.Fail(t.Context(), "list", errors.New("review failed")))
-	rr = httptest.NewRecorder()
-	s.handleFinalize(rr, req)
 	require.Equal(t, http.StatusInternalServerError, rr.Code)
+	require.Equal(t, "failed to finalize recipes\n", rr.Body.String())
 }
 
 func TestHandleFinalize_MissingParamsReturnsInternalServerError(t *testing.T) {

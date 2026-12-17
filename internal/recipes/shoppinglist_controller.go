@@ -142,14 +142,6 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	currentList, err := s.FromCache(ctx, hash)
-	if errors.Is(err, cache.ErrNotFound) {
-		progress, statusErr := s.generationStatuses.Load(ctx, hash)
-		if statusErr == nil && progress.Failed == "" && progress.Redirect == "" {
-			http.Error(w, "recipes are still cooking", http.StatusConflict)
-			return
-		}
-		err = errors.Join(err, statusErr)
-	}
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "load shopping list for finalize", "hash", hash)
 		return
@@ -233,16 +225,17 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	}
 	var pending []ai.RecipePlan
 	list = &ai.ShoppingList{Plan: plan, Recipes: base.Saved}
+	// TODO parallelize?
 	for _, meal := range meals {
-		if meal.Reviewed {
-			recipe, err := s.SingleFromCache(ctx, meal.RecipeHash)
-			if err != nil {
-				return nil, nil, err
-			}
-			list.Recipes = append(list.Recipes, *recipe)
-		} else {
+		if !meal.Reviewed {
 			pending = append(pending, meal.Plan)
+			continue
 		}
+		recipe, err := s.SingleFromCache(ctx, meal.RecipeHash)
+		if err != nil {
+			return nil, nil, err
+		}
+		list.Recipes = append(list.Recipes, *recipe)
 	}
 	return list, pending, nil
 }
