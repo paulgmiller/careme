@@ -44,6 +44,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.Contains(t, body, "Hide any meals you don’t want. Choose “Try again, chef” to replace them.")
 	assert.Contains(t, body, `hx-get="" hx-trigger="every 1s"`)
 	assert.Contains(t, body, "animate-spin")
+	assert.NotContains(t, body, `id="regenerateForm"`)
 	message := "Considering 12 out of 30 ingredients\nCarrots & greens <fresh>"
 	require.NoError(t, statuses.Update(t.Context(), hash, message))
 	for _, fragment := range []bool{false, true} {
@@ -61,6 +62,10 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	require.NoError(t, statuses.Plan(t.Context(), hash, plans))
 	body = poll(true)
 	assert.NotContains(t, body, "<!doctype html>")
+	assert.Equal(t, 1, strings.Count(body, `id="instructions" hx-preserve`))
+	assert.Contains(t, body, `hx-post="/recipes/`+hash+`/regenerate"`)
+	assert.Contains(t, body, `hx-include="[name=hiddenMeal]"`)
+	assert.NotContains(t, body, `id="finalizeButton"`)
 	assert.Contains(t, body, `id="shopping-recipe-`+plans[0].GenerationID+`"`)
 	assert.Contains(t, body, `id="shopping-recipe-`+plans[1].GenerationID+`"`)
 	assert.NotContains(t, body, `/save"`)
