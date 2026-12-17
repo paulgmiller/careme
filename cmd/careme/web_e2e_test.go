@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -220,22 +221,10 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 	if newHash == "" || newHash == regenerateHash {
 		t.Fatalf("expected regeneration redirect with a new hash, got %q", regenerateRedirect)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		body := mustGetBody(t, client, srv.URL+regenerateRedirect)
-		if strings.Contains(body, "Recipe generation did not start.") {
-			t.Fatalf("regeneration redirect %q has no generation status", regenerateRedirect)
-		}
-		if strings.Contains(body, `/recipes/`+newHash+`/regenerate`) {
-			if len(extractRecipeHashes(t, body)) < 2 {
-				t.Fatal("expected regenerated recipes alongside the saved recipe")
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for regenerated recipes at %q", regenerateRedirect)
-		}
-		time.Sleep(100 * time.Millisecond)
+	// The chef form is already usable during generation. Wait for polling to end.
+	_, regenerated := followUntilRecipes(t, client, srv.URL+regenerateRedirect, true)
+	if hashes := extractRecipeHashes(t, regenerated); len(hashes) != 2 || !slices.Contains(hashes, savedHash) {
+		t.Fatalf("expected the saved recipe and one new meal, got %v", hashes)
 	}
 }
 
