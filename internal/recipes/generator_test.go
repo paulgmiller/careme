@@ -1669,3 +1669,15 @@ func TestGenerateRecipes_StoredMenuDrivesWorkers(t *testing.T) {
 		})
 	}
 }
+
+func TestMockAddsOneMealWithoutReprocessingSavedRecipes(t *testing.T) {
+	saver := &captureRecipeSaver{}
+	generator := NewMockGenerator(saver, &captureCritiqueService{}, noopstatuswriter{}, noopRecipeImages{})
+	p := DefaultParams(&locations.Location{ID: "70100023"}, time.Now())
+	p.Saved = []ai.Recipe{{Title: "Soup"}, {Title: "Salad"}, {Title: "Stew"}}
+	list, err := generator.GenerateRecipes(t.Context(), p)
+	require.NoError(t, err)
+	require.Len(t, list.Recipes, 4)
+	assert.Equal(t, p.Saved, list.Recipes[1:])
+	assert.Len(t, saver.recipes, 1)
+}
