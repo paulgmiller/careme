@@ -416,14 +416,18 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 	categories := []ai.MealCategory{ai.MealCategoryHealthy, ai.MealCategoryFancy, ai.MealCategoryLocal, ai.MealCategoryDifferent}
 	seen := map[string]bool{}
 	for _, recipe := range append(p.Saved, p.Dismissed...) {
-		seen[recipe.ComputeHash()] = true
+		seen[recipe.Title] = true
+	}
+	// Mock plans store the recipe title in Cuisine, even before review.
+	for _, meal := range p.Pending {
+		seen[meal.Cuisine] = true
 	}
 	for _, i := range rng.Perm(len(mockRecipes)) {
 		if len(plan.Plans) >= toGenerate {
 			break
 		}
 		recipe := mockRecipes[i]
-		if seen[recipe.ComputeHash()] {
+		if seen[recipe.Title] {
 			continue
 		}
 		plan.Plans = append(plan.Plans, ai.RecipePlan{GenerationID: uuid.NewString(), Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
