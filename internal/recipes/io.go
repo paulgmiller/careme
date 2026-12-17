@@ -36,11 +36,20 @@ func IO(c cache.Cache) recipeio {
 
 // Workers for the same generation hash must use the same menu order.
 func (rio recipeio) saveMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error) {
+	return rio.writeMenuPlan(ctx, hash, plan, cache.IfNoneMatch())
+}
+
+// Only an explicit retry of a failed list may replace its published plan.
+func (rio recipeio) replaceMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error) {
+	return rio.writeMenuPlan(ctx, hash, plan, cache.Unconditional())
+}
+
+func (rio recipeio) writeMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan, opts cache.PutOptions) (*ai.MenuPlan, error) {
 	body, err := json.Marshal(plan)
 	if err != nil {
 		return nil, err
 	}
-	err = rio.Cache.Put(ctx, menuPlanCachePrefix+hash, string(body), cache.IfNoneMatch())
+	err = rio.Cache.Put(ctx, menuPlanCachePrefix+hash, string(body), opts)
 	if errors.Is(err, cache.ErrAlreadyExists) {
 		return rio.menuPlanFromCache(ctx, hash)
 	}

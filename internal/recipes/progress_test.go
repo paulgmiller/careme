@@ -141,19 +141,37 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	s.Wait()
 }
 
-func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
+func TestShoppingProgressKeepsSavedAndPendingRecipesDuringReplacement(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	saved := ai.Recipe{GenerationID: "saved", Title: "Already added", CookTime: "25 min", Instructions: []string{"Cook."}}
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
 	p.Saved = []ai.Recipe{saved}
+	p.Pending = []ai.RecipePlan{{GenerationID: "soup", DishFormat: "Soup"}, {GenerationID: "fish", DishFormat: "Fish"}}
+	require.NoError(t, s.generationStatuses.Start(t.Context(), "original", ""))
+	require.NoError(t, s.generationStatuses.Plan(t.Context(), "original", p.Pending))
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	require.NoError(t, s.generationStatuses.Start(t.Context(), p.Hash(), ""))
-	menu, err := s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{Plans: []ai.RecipePlan{{GenerationID: "beans", Cuisine: "French", AnchorIngredient: "beans"}}})
-	require.NoError(t, err)
-	require.NoError(t, s.generationStatuses.Plan(t.Context(), p.Hash(), menu.Plans))
 	rr := httptest.NewRecorder()
 	s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil))
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), saved.Title)
+	assert.Contains(t, rr.Body.String(), "/recipes/soup/hide")
+	assert.Contains(t, rr.Body.String(), "/recipes/fish/hide")
+	assert.NotContains(t, rr.Body.String(), `id="regenerateForm"`)
+
+	menu, err := s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{Plans: append([]ai.RecipePlan{{GenerationID: "beans", Cuisine: "French", AnchorIngredient: "beans"}}, p.Pending...)})
+	require.NoError(t, err)
+	require.NoError(t, s.generationStatuses.Plan(t.Context(), p.Hash(), menu.Plans))
+	req := httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Target", "shopping-content")
+	rr = httptest.NewRecorder()
+	s.handleRecipes(rr, req)
+	assert.Contains(t, rr.Body.String(), `id="regenerateForm"`)
+	for _, id := range []string{"beans", "soup", "fish"} {
+		assert.Equal(t, 1, strings.Count(rr.Body.String(), "/recipes/"+id+"/hide"))
+	}
 	require.Equal(t, http.StatusOK, rr.Code)
 	assert.Contains(t, rr.Body.String(), saved.Title)
 	assert.Contains(t, rr.Body.String(), "25 min")
@@ -453,7 +471,7 @@ func TestRegenerateFromSavedPlan(t *testing.T) {
 	assert.Equal(t, []string{"vegetarian", "Passed on soup"}, regenerateInstructions(nextParams))
 	replacement := []ai.RecipePlan{{GenerationID: "rice", DishFormat: "rice"}}
 	require.NoError(t, progress.Plan(ctx, first, replacement))
-	_, err = s.saveMenuPlan(ctx, first, &ai.MenuPlan{ResponseID: "second", Plans: replacement})
+	_, err = s.saveMenuPlan(ctx, first, &ai.MenuPlan{ResponseID: "second", Plans: append(replacement, nextParams.Pending...)})
 	require.NoError(t, err)
 	require.NoError(t, s.saveHiddenMeals(ctx, "mock-clerk-user-id", first, hiddenMeals{"rice": true}))
 	req = httptest.NewRequest(http.MethodPost, "/recipes/"+first+"/regenerate?instructions=vegetarian", nil)
@@ -564,8 +582,7 @@ func TestRetryFailedListReplansAndRestartsFailedPendingMeal(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 	p.PreviousMenuPlanResponseID = "original"
 	p.Dismissed = []ai.Recipe{{Title: "Fish"}}
-	p.Restart = []ai.RecipePlan{{GenerationID: "first-pasta", AnchorIngredient: "Pasta"}}
-	p.Pending = []ai.RecipePlan{{GenerationID: "soup", AnchorIngredient: "Soup"}, {GenerationID: "salad", AnchorIngredient: "Salad"}}
+	p.Pending = []ai.RecipePlan{{GenerationID: "first-pasta", AnchorIngredient: "Pasta"}, {GenerationID: "soup", AnchorIngredient: "Soup"}, {GenerationID: "salad", AnchorIngredient: "Salad"}}
 	hash := p.Hash()
 	require.NoError(t, s.SaveParams(ctx, p))
 	require.NoError(t, s.generationStatuses.Start(ctx, "original", ""))
@@ -573,7 +590,18 @@ func TestRetryFailedListReplansAndRestartsFailedPendingMeal(t *testing.T) {
 	salad := ai.Recipe{Title: "Salad", GenerationID: "salad"}
 	require.NoError(t, s.saveRecipe(ctx, salad))
 	require.NoError(t, s.generationStatuses.RecipeReady(ctx, "salad", salad.ComputeHash()))
+	require.NoError(t, s.generationStatuses.RecipeFailed(ctx, "first-pasta", errors.New("first failure")))
 	require.NoError(t, s.kickgeneration(ctx, p, guestUser.ID))
+	// Soup fails after the first combined plan was published.
+	var first *ai.MenuPlan
+	require.Eventually(t, func() bool {
+		var err error
+		first, err = s.menuPlanFromCache(ctx, hash)
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	require.Len(t, first.Plans, 4)
+	require.NotEqual(t, "first-pasta", first.Plans[1].GenerationID)
+	require.Equal(t, "soup", first.Plans[2].GenerationID)
 	require.NoError(t, s.generationStatuses.RecipeFailed(ctx, "soup", errors.New("review failed")))
 	s.Wait()
 	failed, err := s.generationStatuses.Load(ctx, hash)
@@ -589,13 +617,13 @@ func TestRetryFailedListReplansAndRestartsFailedPendingMeal(t *testing.T) {
 	target, err := rr.Result().Location()
 	require.NoError(t, err)
 	next := target.Query().Get("h")
-	require.NotEqual(t, hash, next)
+	require.Equal(t, hash, next)
 	list, err := s.FromCache(ctx, next)
 	require.NoError(t, err)
 	require.Len(t, list.Recipes, 4)
 	assert.Equal(t, "Curry", list.Recipes[0].Title)
 	assert.Equal(t, "Pasta", list.Recipes[1].Title)
-	assert.NotEqual(t, "first-pasta", list.Recipes[1].GenerationID)
+	assert.NotEqual(t, first.Plans[1].GenerationID, list.Recipes[1].GenerationID)
 	assert.Equal(t, "Soup", list.Recipes[2].Title)
 	assert.NotEqual(t, "soup", list.Recipes[2].GenerationID)
 	assert.Equal(t, salad, list.Recipes[3])
@@ -604,8 +632,19 @@ func TestRetryFailedListReplansAndRestartsFailedPendingMeal(t *testing.T) {
 	original, err := s.ParamsFromCache(ctx, hash)
 	require.NoError(t, err)
 	assert.Equal(t, p.Pending, original.Pending)
-	assert.Equal(t, p.Restart, original.Restart)
+	assert.Equal(t, hash, original.Hash())
 	menu, err := s.menuPlanFromCache(ctx, hash)
 	require.NoError(t, err)
-	assert.Equal(t, "first", menu.ResponseID)
+	assert.Equal(t, "retry", menu.ResponseID)
+	assert.Equal(t, list.Plan, menu)
+	assert.Len(t, client.generateInstructions, 5)
+	// A late retry cannot replace a completed menu or shopping list.
+	rr = httptest.NewRecorder()
+	s.handleRetryGeneration(rr, req)
+	s.Wait()
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	completed, err := s.FromCache(ctx, hash)
+	require.NoError(t, err)
+	assert.Equal(t, list, completed)
+	assert.Len(t, client.menuPlanCounts, 2)
 }

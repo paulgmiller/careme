@@ -106,7 +106,17 @@ func NewGenerator(aiClient aiClient, critiquer recipeCritiquer, staples staplesS
 	}, nil
 }
 
+type savePlan func(context.Context, string, *ai.MenuPlan) (*ai.MenuPlan, error)
+
+func (p *generatorParams) inherited(plan ai.RecipePlan) bool {
+	return slices.ContainsFunc(p.Pending, func(m ai.RecipePlan) bool { return m.GenerationID == plan.GenerationID })
+}
+
 func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+	return g.generateRecipes(ctx, p, g.saver.saveMenuPlan)
+}
+
+func (g *generatorService) generateRecipes(ctx context.Context, p *generatorParams, save savePlan) (*ai.ShoppingList, error) {
 	hash := p.Hash()
 	start := time.Now()
 
@@ -137,12 +147,10 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		}
 	}
 
-	// A failed meal already has a plan. Run it without asking the chef for another replacement.
-	menuPlan.Plans = append(menuPlan.Plans, p.Restart...)
 	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
 		return nil, fmt.Errorf("initialize meal progress: %w", err)
 	}
-	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, menuPlan)
+	menuPlan, err = save(ctx, hash, menuPlan)
 	if err != nil {
 		return nil, fmt.Errorf("save menu plan: %w", err)
 	}
@@ -151,7 +159,8 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 	g.writeStatus(ctx, hash, menuPlan.String())
 
 	ingMap := inputIngredientMap(ingredients)
-	results, err := parallelism.MapWithErrors(menuPlan.Plans, func(plan ai.RecipePlan) (_ *ai.Recipe, workerErr error) {
+	newPlans := lo.Filter(menuPlan.Plans, func(plan ai.RecipePlan, _ int) bool { return !p.inherited(plan) })
+	results, err := parallelism.MapWithErrors(newPlans, func(plan ai.RecipePlan) (_ *ai.Recipe, workerErr error) {
 		defer func() {
 			if workerErr != nil {
 				if err := g.statusWriter.RecipeFailed(context.WithoutCancel(ctx), plan.GenerationID, workerErr); err != nil {

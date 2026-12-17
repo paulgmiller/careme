@@ -193,19 +193,17 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 	redirectToHash(w, r, newHash)
 }
 
-func (s *server) mealsInProgress(ctx context.Context, hash string, pending []ai.RecipePlan) (*ai.MenuPlan, []status.RecipeProgress, error) {
+func (s *server) mealsInProgress(ctx context.Context, hash string) (*ai.MenuPlan, []status.RecipeProgress, error) {
 	plan, err := s.menuPlanFromCache(ctx, hash)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load menu plan: %w", err)
 	}
-	// TODO: Consider including pending meals when saving the new menu plan
-	// so polling reads one plan. Only start workers for newly planned meals.
-	meals, err := s.generationStatuses.Meals(ctx, slices.Concat(plan.Plans, pending))
+	meals, err := s.generationStatuses.Meals(ctx, plan.Plans)
 	return plan, meals, err
 }
 
 // listForRegeneration uses the persisted plan while its recipes are still being written.
-func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.ShoppingList, []status.RecipeProgress, error) {
+func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.ShoppingList, []ai.RecipePlan, error) {
 	list, err := s.FromCache(ctx, hash)
 	if err == nil {
 		if list.Plan == nil {
@@ -220,16 +218,16 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	if err != nil {
 		return nil, nil, err
 	}
-	plan, meals, err := s.mealsInProgress(ctx, hash, base.Pending)
+	plan, meals, err := s.mealsInProgress(ctx, hash)
 	if err != nil {
 		return nil, nil, err
 	}
-	var pending []status.RecipeProgress
+	var pending []ai.RecipePlan
 	list = &ai.ShoppingList{Plan: plan, Recipes: base.Saved}
 	// TODO parallelize?
 	for _, meal := range meals {
 		if !meal.Reviewed {
-			pending = append(pending, meal)
+			pending = append(pending, meal.Plan)
 			continue
 		}
 		recipe, err := s.SingleFromCache(ctx, meal.RecipeHash)
@@ -241,18 +239,8 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	return list, pending, nil
 }
 
-func (p *generatorParams) carryMeal(meal status.RecipeProgress) {
-	if meal.Error != "" {
-		plan := meal.Plan
-		plan.GenerationID = uuid.NewString()
-		p.Restart = append(p.Restart, plan)
-		return
-	}
-	p.Pending = append(p.Pending, meal.Plan)
-}
-
 // Resolve the current menu in display order, including any unfinished dismissals.
-func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructions string, currentList *ai.ShoppingList, pending []status.RecipeProgress) (*generatorParams, error) {
+func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructions string, currentList *ai.ShoppingList, pending []ai.RecipePlan) (*generatorParams, error) {
 	baseParams, err := io.ParamsFromCache(ctx, hash)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load recipe parameters: %w", err)
@@ -273,8 +261,6 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	params.Saved = nil
 	params.Dismissed = nil
 	params.Pending = nil
-	params.Restart = nil
-	params.AttemptID = ""
 
 	// Prefer the finished recipe, even if the user hid it while it was still
 	// cooking. This way the chef gets the final recipe title.
@@ -289,14 +275,13 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	}
 
 	// A draft is still pending until review finishes. Only hidden meals need
-	// a preview for the chef. Never restart a meal the user hid.
-	for _, meal := range pending {
-		plan := meal.Plan
+	// a preview for the chef. The others keep their original workers.
+	for _, plan := range pending {
 		if unresolvedDismissals[plan.GenerationID] {
 			params.Dismissed = append(params.Dismissed, *plannedRecipe(plan))
 			delete(unresolvedDismissals, plan.GenerationID)
 		} else {
-			params.carryMeal(meal)
+			params.Pending = append(params.Pending, plan)
 		}
 	}
 	if len(unresolvedDismissals) > 0 {
@@ -351,13 +336,16 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 		renderGenerationRetry(ctx, w, r, retryURL.String(), progress.Failed)
 		return
 	}
-	// A missing menu means planning is still in progress. Published meals must all have progress.
-	plan, meals, err := s.mealsInProgress(ctx, hash, p.Pending)
-	if err != nil && (plan != nil || !errors.Is(err, cache.ErrNotFound)) {
+	plan, meals, err := s.mealsInProgress(ctx, hash)
+	if plan == nil && errors.Is(err, cache.ErrNotFound) {
+		// Carried meals are already cooking while the chef plans replacements.
+		meals, err = s.generationStatuses.Meals(ctx, p.Pending)
+	}
+	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to load recipe progress")
 		return
 	}
-	list := ai.ShoppingList{Recipes: p.Saved}
+	list := ai.ShoppingList{Plan: plan, Recipes: p.Saved}
 	finished := make(map[string]ai.Recipe, len(meals))
 	// TODO parallize
 	for _, meal := range meals {
@@ -647,8 +635,8 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A campaign link can have saved parameters but no interactive attempt yet.
-	// Keep that first start on the shared hash. Only failed attempts need a new one.
+	// A first start from a campaign link may have no interactive status.
+	save := s.saveMenuPlan
 	progress, err := s.generationStatuses.Load(ctx, hash)
 	if err != nil && !errors.Is(err, cache.ErrNotFound) {
 		httpx.InternalError(ctx, w, err, "failed to load generation status for retry", "hash", hash)
@@ -659,36 +647,13 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 			redirectToHash(w, r, hash, QueryArgHelp)
 			return
 		}
-		if err := s.prepareRetry(ctx, p); err != nil {
-			httpx.InternalError(ctx, w, err, "failed to prepare recipe retry", "hash", hash)
-			return
-		}
-		hash = p.Hash()
+		save = s.replaceMenuPlan
 	}
-
-	if err := s.kickgeneration(ctx, p, userID); err != nil {
+	if err := s.startGeneration(ctx, p, userID, save); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
 		return
 	}
 	redirectToHashWithConversion(w, r, hash, templates.RecipeGenerationConversion)
-}
-
-// prepareRetry operates on a freshly decoded copy. The failed list and its
-// workers stay intact for other viewers and menus.
-func (s *server) prepareRetry(ctx context.Context, p *generatorParams) error {
-	meals, err := s.generationStatuses.Meals(ctx, p.Pending)
-	if err != nil {
-		return fmt.Errorf("load pending meals: %w", err)
-	}
-	p.AttemptID = uuid.NewString()
-	for i := range p.Restart {
-		p.Restart[i].GenerationID = uuid.NewString()
-	}
-	p.Pending = nil
-	for _, meal := range meals {
-		p.carryMeal(meal)
-	}
-	return s.SaveParams(ctx, p)
 }
 
 // best effort attempt to set favorite store if non is thre
@@ -730,13 +695,41 @@ func augmentParamsFromUserAt(ctx context.Context, user utypes.User, fio feedback
 	p.Directive = user.Directive
 }
 
-// Generate only the new meals. The original workers own pending recipes, including review.
-func (s *server) generateShoppingList(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
-	list, err := s.generator.GenerateRecipes(ctx, p)
+func (s *server) appendPending(ctx context.Context, hash string, plan *ai.MenuPlan, pending []ai.RecipePlan) error {
+	// Check after planning so we catch failures while the chef was working.
+	meals, err := s.generationStatuses.Meals(ctx, pending)
+	if err != nil {
+		return fmt.Errorf("load carried meals: %w", err)
+	}
+	var restarted []ai.RecipePlan
+	for _, meal := range meals {
+		carried := meal.Plan
+		if meal.Error != "" {
+			carried.GenerationID = uuid.NewString()
+			restarted = append(restarted, carried)
+		}
+		plan.Plans = append(plan.Plans, carried)
+	}
+	if len(restarted) > 0 {
+		if err := s.generationStatuses.Plan(ctx, hash, restarted); err != nil {
+			return fmt.Errorf("initialize restarted meals: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *server) generateShoppingList(ctx context.Context, p *generatorParams, save savePlan) (*ai.ShoppingList, error) {
+	list, err := s.generator.generateRecipes(ctx, p, func(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error) {
+		if err := s.appendPending(ctx, hash, plan, p.Pending); err != nil {
+			return nil, err
+		}
+		return save(ctx, hash, plan)
+	})
 	if err != nil || len(p.Pending) == 0 {
 		return list, err
 	}
-	recipes, err := parallelism.MapWithErrors(p.Pending, func(plan ai.RecipePlan) (*ai.Recipe, error) {
+	inherited := lo.Filter(list.Plan.Plans, func(plan ai.RecipePlan, _ int) bool { return p.inherited(plan) })
+	recipes, err := parallelism.MapWithErrors(inherited, func(plan ai.RecipePlan) (*ai.Recipe, error) {
 		hash, err := s.generationStatuses.WaitOnGeneration(ctx, plan.GenerationID)
 		if err != nil {
 			return nil, err
@@ -751,6 +744,10 @@ func (s *server) generateShoppingList(ctx context.Context, p *generatorParams) (
 }
 
 func (s *server) kickgeneration(ctx context.Context, p *generatorParams, userID string) error {
+	return s.startGeneration(ctx, p, userID, s.saveMenuPlan)
+}
+
+func (s *server) startGeneration(ctx context.Context, p *generatorParams, userID string, save savePlan) error {
 	hash := p.Hash()
 	if err := s.generationStatuses.Start(ctx, hash, status.InitialMessage); err != nil {
 		return fmt.Errorf("start generation status %w", err)
@@ -758,7 +755,7 @@ func (s *server) kickgeneration(ctx context.Context, p *generatorParams, userID 
 	ctx = context.WithoutCancel(ctx)
 	s.wg.Go(func() {
 		slog.InfoContext(ctx, "generating cached recipes", "params", p.String(), "hash", hash)
-		shoppingList, err := s.generateShoppingList(ctx, p)
+		shoppingList, err := s.generateShoppingList(ctx, p, save)
 		if err != nil {
 			slog.ErrorContext(ctx, "generate error", "error", err)
 			if statusErr := s.generationStatuses.Fail(ctx, hash, err); statusErr != nil {

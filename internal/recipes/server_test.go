@@ -179,11 +179,7 @@ func TestHandleRetryGenerationKicksAndRedirects(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, rr.Code)
 	redirect, err := url.Parse(rr.Header().Get("Location"))
 	require.NoError(t, err)
-	newHash := redirect.Query().Get(queryArgHash)
-	require.NotEqual(t, p.Hash(), newHash)
-	retried, err := s.ParamsFromCache(t.Context(), newHash)
-	require.NoError(t, err)
-	assert.Equal(t, newHash, retried.Hash())
+	assert.Equal(t, p.Hash(), redirect.Query().Get(queryArgHash))
 	assert.Equal(t, "Save two dinners", redirect.Query().Get(QueryArgHelp))
 	select {
 	case <-generator.called:
@@ -193,10 +189,7 @@ func TestHandleRetryGenerationKicksAndRedirects(t *testing.T) {
 	s.Wait()
 	status, err := s.generationStatuses.Load(t.Context(), p.Hash())
 	require.NoError(t, err)
-	assert.Equal(t, "first attempt failed", status.Failed)
-	status, err = s.generationStatuses.Load(t.Context(), newHash)
-	require.NoError(t, err)
-	assert.Empty(t, status.Failed)
+	assert.NotContains(t, status.Failed, "first attempt failed")
 }
 
 func TestHandleRecipes_ReadySpinnerPollRedirectsToFullPage(t *testing.T) {
@@ -1294,7 +1287,7 @@ type captureKickgenerationGenerator struct {
 	shoppingList *ai.ShoppingList
 }
 
-func (c *captureKickgenerationGenerator) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+func (c *captureKickgenerationGenerator) generateRecipes(ctx context.Context, p *generatorParams, _ savePlan) (*ai.ShoppingList, error) {
 	c.mu.Lock()
 	clone := *p
 	clone.LastRecipes = append([]string(nil), p.LastRecipes...)
@@ -1315,7 +1308,7 @@ func (c *captureKickgenerationGenerator) GenerateRecipes(ctx context.Context, p 
 	if c.shoppingList != nil {
 		return c.shoppingList, nil
 	}
-	return &ai.ShoppingList{}, nil
+	return &ai.ShoppingList{Plan: &ai.MenuPlan{Plans: p.Pending}}, nil
 }
 
 func (c *captureKickgenerationGenerator) RegenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
@@ -1498,7 +1491,7 @@ type captureQuestionGenerator struct {
 	regenerateCalls int
 }
 
-func (c *captureQuestionGenerator) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+func (c *captureQuestionGenerator) generateRecipes(ctx context.Context, p *generatorParams, _ savePlan) (*ai.ShoppingList, error) {
 	return &ai.ShoppingList{}, nil
 }
 
@@ -2906,7 +2899,7 @@ type shoppingRaceGenerator struct {
 	generate func(context.Context, *generatorParams) (*ai.ShoppingList, error)
 }
 
-func (f shoppingRaceGenerator) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+func (f shoppingRaceGenerator) generateRecipes(ctx context.Context, p *generatorParams, _ savePlan) (*ai.ShoppingList, error) {
 	return f.generate(ctx, p)
 }
 
