@@ -443,7 +443,7 @@ func TestShoppingCardDetailsIndependentOfReadiness(t *testing.T) {
 				if content == "instructions" {
 					recipe.Instructions = []string{"Cook the beans."}
 				}
-				view := shoppingRecipeView{Recipe: recipe, Hash: recipe.ComputeHash(), Pending: !ready, MealID: "dinner", ServerSignedIn: true}
+				view := shoppingRecipeView{Recipe: recipe, Hash: recipe.ComputeHash(), Pending: !ready, GenerationID: "dinner", ServerSignedIn: true}
 				var body bytes.Buffer
 				if err := templates.ShoppingList.ExecuteTemplate(&body, "shopping_recipe_card", view); err != nil {
 					t.Fatal(err)

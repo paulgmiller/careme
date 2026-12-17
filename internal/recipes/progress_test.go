@@ -40,7 +40,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	}
 	body := poll(false)
 	assert.NotContains(t, body, `href="/admin/mealplan/`)
-	assert.Contains(t, body, "Your meals are taking shape. You can hide meals as they arrive.")
+	assert.Contains(t, body, "Hide any meals you don’t want. Choose “Try again, chef” to replace them.")
 	assert.Contains(t, body, `hx-get="" hx-trigger="every 1s"`)
 	assert.Contains(t, body, "animate-spin")
 	message := "Considering 12 out of 30 ingredients\nCarrots & greens <fresh>"
@@ -328,7 +328,7 @@ func TestPlanDismissalSurvivesCompletion(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, views[0].Dismissed)
 	require.False(t, views[0].Pending)
-	require.Equal(t, meal.GenerationID, views[0].MealID)
+	require.Equal(t, meal.GenerationID, views[0].GenerationID)
 	next, err := s.paramsForAction(ctx, p.Hash(), "user", "", &list)
 	require.NoError(t, err)
 	require.Len(t, next.Dismissed, 1)

@@ -214,13 +214,13 @@ hx-sync="this:drop"
      hx-target="#shopping-content" hx-swap="outerHTML" hx-disabled-elt=".shopping-recipe-actions button, #shopping-finalize-controls button, #regenerateForm button">
   {{if .Dismissed}}
   <button type="button"
-          hx-post="/recipes/{{.MealID}}/restore?h={{.ShoppingListHash}}"
+          hx-post="/recipes/{{.GenerationID}}/restore?h={{.ShoppingListHash}}"
           class="inline-flex items-center justify-center rounded-lg border-2 border-action-green-500 bg-action-green-50 px-4 py-2 text-sm font-medium text-action-green-700 transition hover:bg-action-green-100 focus:outline-none focus:ring-2 focus:ring-action-green-300 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70">
     Restore
   </button>
   {{else}}
   <button type="button"
-          hx-post="/recipes/{{.MealID}}/hide?h={{.ShoppingListHash}}"
+          hx-post="/recipes/{{.GenerationID}}/hide?h={{.ShoppingListHash}}"
           class="inline-flex items-center justify-center rounded-lg border-2 border-action-red-500 bg-action-red-50 px-4 py-2 text-sm font-medium text-action-red-700 transition hover:bg-action-red-100 focus:outline-none focus:ring-2 focus:ring-action-red-300 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70">
     Hide
   </button>

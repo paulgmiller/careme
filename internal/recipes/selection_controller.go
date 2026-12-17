@@ -83,10 +83,13 @@ func (s *server) setProfileRecipe(w http.ResponseWriter, r *http.Request, saved 
 	}
 	user, err := s.storage.FromRequest(ctx, r, s.clerk)
 	if errors.Is(err, auth.ErrNoSession) {
+		returnTo := "/recipe/" + url.PathEscape(hash)
+		// Guests see Save, so explain why an account is required. Only signed-in
+		// users see Dismiss, so send them straight to sign-in if their session expired.
 		if saved {
-			redirectToAccountRequired(w, r, auth.AccountRequiredAddRecipe, shoppingListArgs(map[string]string{queryArgHash: origin}))
+			redirectToAccountRequired(w, r, auth.AccountRequiredAddRecipe, returnTo)
 		} else {
-			redirectHTMXToSignIn(w, r, "/recipe/"+url.PathEscape(hash))
+			redirectHTMXToSignIn(w, r, returnTo)
 		}
 		return
 	}

@@ -25,7 +25,10 @@ import (
 // should not own.
 type shoppingRecipeView struct {
 	ai.Recipe
-	MealID  string
+	// GenerationID stays stable through review so hidden meals stay hidden.
+	// Older recipes without a generation ID use their content hash.
+	GenerationID string
+	// Hash starts as GenerationID and switches to the content hash for recipe links and images after review.
 	Hash    string
 	Pending bool
 	// ShoppingListHash identifies the surrounding /recipes?h=... page and is
@@ -163,7 +166,7 @@ func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
 		ShoppingListHash: listHash,
 		Pending:          true,
 		Hash:             plan.GenerationID,
-		MealID:           plan.GenerationID,
+		GenerationID:     plan.GenerationID,
 	}
 }
 
@@ -182,7 +185,7 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 		if err != nil {
 			return shoppingRecipeView{}, fmt.Errorf("render recipe %s: %w", hash, err)
 		}
-		view.MealID = id
+		view.GenerationID = id
 		if !ready {
 			view.Pending = true
 			view.Hash = id
