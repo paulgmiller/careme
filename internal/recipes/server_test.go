@@ -179,7 +179,11 @@ func TestHandleRetryGenerationKicksAndRedirects(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, rr.Code)
 	redirect, err := url.Parse(rr.Header().Get("Location"))
 	require.NoError(t, err)
-	assert.Equal(t, p.Hash(), redirect.Query().Get(queryArgHash))
+	newHash := redirect.Query().Get(queryArgHash)
+	require.NotEqual(t, p.Hash(), newHash)
+	retried, err := s.ParamsFromCache(t.Context(), newHash)
+	require.NoError(t, err)
+	assert.Equal(t, newHash, retried.Hash())
 	assert.Equal(t, "Save two dinners", redirect.Query().Get(QueryArgHelp))
 	select {
 	case <-generator.called:
@@ -189,7 +193,10 @@ func TestHandleRetryGenerationKicksAndRedirects(t *testing.T) {
 	s.Wait()
 	status, err := s.generationStatuses.Load(t.Context(), p.Hash())
 	require.NoError(t, err)
-	assert.NotContains(t, status.Failed, "first attempt failed")
+	assert.Equal(t, "first attempt failed", status.Failed)
+	status, err = s.generationStatuses.Load(t.Context(), newHash)
+	require.NoError(t, err)
+	assert.Empty(t, status.Failed)
 }
 
 func TestHandleRecipes_ReadySpinnerPollRedirectsToFullPage(t *testing.T) {

@@ -51,4 +51,5 @@ The handler loads the completed shopping list when available. During generation 
 - Copy visible failed or timed-out plans into `Restart` with fresh generation IDs. Append them to the new menu before starting recipe workers. The old progress records stay untouched.
 - Save the new parameters and generate one replacement per hidden meal, or one extra meal when none are hidden.
 - Wait for the original workers to publish reviewed recipes for the pending IDs before saving the completed list. A failed pending meal fails the list. Hidden meals never block the new list.
+- Retrying a failed list saves fresh parameters with a new attempt ID and shopping hash. The planner reruns for the original request. Previously restarted meals get fresh IDs, and inherited meals that have since failed join them. Active or reviewed inherited meals keep their original IDs.
 - Recipe follow-up questions are chained by the latest `response_id` stored on the recipe thread; each answer updates that thread-level response id for the next turn.

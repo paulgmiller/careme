@@ -274,6 +274,7 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	params.Dismissed = nil
 	params.Pending = nil
 	params.Restart = nil
+	params.AttemptID = ""
 
 	// Prefer the finished recipe, even if the user hid it while it was still
 	// cooking. This way the chef gets the final recipe title.
@@ -646,11 +647,48 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A campaign link can have saved parameters but no interactive attempt yet.
+	// Keep that first start on the shared hash. Only failed attempts need a new one.
+	progress, err := s.generationStatuses.Load(ctx, hash)
+	if err != nil && !errors.Is(err, cache.ErrNotFound) {
+		httpx.InternalError(ctx, w, err, "failed to load generation status for retry", "hash", hash)
+		return
+	}
+	if err == nil {
+		if progress.Failed == "" {
+			redirectToHash(w, r, hash, QueryArgHelp)
+			return
+		}
+		if err := s.prepareRetry(ctx, p); err != nil {
+			httpx.InternalError(ctx, w, err, "failed to prepare recipe retry", "hash", hash)
+			return
+		}
+		hash = p.Hash()
+	}
+
 	if err := s.kickgeneration(ctx, p, userID); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
 		return
 	}
 	redirectToHashWithConversion(w, r, hash, templates.RecipeGenerationConversion)
+}
+
+// prepareRetry operates on a freshly decoded copy. The failed list and its
+// workers stay intact for other viewers and menus.
+func (s *server) prepareRetry(ctx context.Context, p *generatorParams) error {
+	meals, err := s.generationStatuses.Meals(ctx, p.Pending)
+	if err != nil {
+		return fmt.Errorf("load pending meals: %w", err)
+	}
+	p.AttemptID = uuid.NewString()
+	for i := range p.Restart {
+		p.Restart[i].GenerationID = uuid.NewString()
+	}
+	p.Pending = nil
+	for _, meal := range meals {
+		p.carryMeal(meal)
+	}
+	return s.SaveParams(ctx, p)
 }
 
 // best effort attempt to set favorite store if non is thre

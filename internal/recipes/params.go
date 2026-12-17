@@ -39,6 +39,9 @@ type generatorParams struct {
 	// Restart contains failed plans to run alongside new meals, each with a fresh ID.
 	Restart []ai.RecipePlan `json:"restart,omitempty"`
 
+	// Explicit retries need a new shopping hash even when the inputs are unchanged.
+	AttemptID string `json:"attempt_id,omitempty"`
+
 	// regeneration-only context from the origin params; not hashed
 	PriorSavedHashes               []string `json:"-"`
 	PreviousMenuPlanResponseID     string   `json:"previous_menu_plan_response_id,omitempty"`
@@ -80,6 +83,9 @@ func (g *generatorParams) Hash() string {
 	}
 	for _, meal := range g.Restart {
 		lo.Must(io.WriteString(fnv, "restart"+meal.GenerationID))
+	}
+	if g.AttemptID != "" {
+		lo.Must(io.WriteString(fnv, "attempt"+g.AttemptID))
 	}
 	return base64.RawURLEncoding.EncodeToString(fnv.Sum(nil))
 }

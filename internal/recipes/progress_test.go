@@ -549,3 +549,63 @@ func TestRegenerationAppendsFailedMealWithoutRequestingAnotherReplacement(t *tes
 	_, err = s.generationStatuses.WaitOnGeneration(ctx, "old")
 	require.ErrorContains(t, err, "review failed")
 }
+
+func TestRetryFailedListReplansAndRestartsFailedPendingMeal(t *testing.T) {
+	ctx := t.Context()
+	s := newTestServer(t)
+	client := &sequenceAIClient{
+		menuPlanResponses: []*ai.MenuPlan{
+			{ResponseID: "first", Plans: []ai.RecipePlan{{AnchorIngredient: "Chili"}}},
+			{ResponseID: "retry", Plans: []ai.RecipePlan{{AnchorIngredient: "Curry"}}},
+		},
+		plannedRecipes: []ai.Recipe{{Title: "Chili"}, {Title: "Curry"}, {Title: "Soup"}, {Title: "Pasta"}},
+	}
+	s.generator = newTestGenerator(t, client, nil, fixedStaplesService{}, s.generationStatuses, s.recipeio)
+	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+	p.PreviousMenuPlanResponseID = "original"
+	p.Dismissed = []ai.Recipe{{Title: "Fish"}}
+	p.Restart = []ai.RecipePlan{{GenerationID: "first-pasta", AnchorIngredient: "Pasta"}}
+	p.Pending = []ai.RecipePlan{{GenerationID: "soup", AnchorIngredient: "Soup"}, {GenerationID: "salad", AnchorIngredient: "Salad"}}
+	hash := p.Hash()
+	require.NoError(t, s.SaveParams(ctx, p))
+	require.NoError(t, s.generationStatuses.Start(ctx, "original", ""))
+	require.NoError(t, s.generationStatuses.Plan(ctx, "original", p.Pending))
+	salad := ai.Recipe{Title: "Salad", GenerationID: "salad"}
+	require.NoError(t, s.saveRecipe(ctx, salad))
+	require.NoError(t, s.generationStatuses.RecipeReady(ctx, "salad", salad.ComputeHash()))
+	require.NoError(t, s.kickgeneration(ctx, p, guestUser.ID))
+	require.NoError(t, s.generationStatuses.RecipeFailed(ctx, "soup", errors.New("review failed")))
+	s.Wait()
+	failed, err := s.generationStatuses.Load(ctx, hash)
+	require.NoError(t, err)
+	require.Contains(t, failed.Failed, "review failed")
+
+	req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/retry", nil)
+	req.SetPathValue("hash", hash)
+	rr := httptest.NewRecorder()
+	s.handleRetryGeneration(rr, req)
+	s.Wait()
+	require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
+	target, err := rr.Result().Location()
+	require.NoError(t, err)
+	next := target.Query().Get("h")
+	require.NotEqual(t, hash, next)
+	list, err := s.FromCache(ctx, next)
+	require.NoError(t, err)
+	require.Len(t, list.Recipes, 4)
+	assert.Equal(t, "Curry", list.Recipes[0].Title)
+	assert.Equal(t, "Pasta", list.Recipes[1].Title)
+	assert.NotEqual(t, "first-pasta", list.Recipes[1].GenerationID)
+	assert.Equal(t, "Soup", list.Recipes[2].Title)
+	assert.NotEqual(t, "soup", list.Recipes[2].GenerationID)
+	assert.Equal(t, salad, list.Recipes[3])
+	assert.Equal(t, []int{1, 1}, client.menuPlanCounts)
+	assert.Equal(t, []string{"original", "original"}, client.menuPlanResponseIDs)
+	original, err := s.ParamsFromCache(ctx, hash)
+	require.NoError(t, err)
+	assert.Equal(t, p.Pending, original.Pending)
+	assert.Equal(t, p.Restart, original.Restart)
+	menu, err := s.menuPlanFromCache(ctx, hash)
+	require.NoError(t, err)
+	assert.Equal(t, "first", menu.ResponseID)
+}
