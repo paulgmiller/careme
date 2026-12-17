@@ -2052,6 +2052,7 @@ func TestHandleRegenerate_UsesServerSideSelectionAndRedirects(t *testing.T) {
 
 	savedRecipe := ai.Recipe{Title: "Saved Recipe", Description: "Saved", ResponseID: "resp-saved"}
 	dismissedRecipe := ai.Recipe{Title: "Dismissed Recipe", Description: "Dismissed", ResponseID: "resp-dismissed"}
+	require.NoError(t, storage.SetRecipeSaved(currentUser, userRecipe(dismissedRecipe), true))
 	saveRecipesForOrigin(t, s, originHash, savedRecipe, dismissedRecipe)
 	shoppingList := &ai.ShoppingList{
 		Recipes: []ai.Recipe{savedRecipe, dismissedRecipe},
@@ -2114,7 +2115,8 @@ func TestHandleRegenerate_UsesServerSideSelectionAndRedirects(t *testing.T) {
 	s.Wait()
 	profile, err := storage.GetByID(currentUser.ID)
 	require.NoError(t, err)
-	require.Empty(t, profile.LastRecipes)
+	require.Len(t, profile.LastRecipes, 1)
+	require.Equal(t, savedRecipe.ComputeHash(), profile.LastRecipes[0].Hash)
 	require.Len(t, profile.DismissedRecipes, 1)
 	require.Equal(t, dismissedRecipe.ComputeHash(), profile.DismissedRecipes[0].Hash)
 	if len(updatedParams.Saved) != 1 || updatedParams.Saved[0].ComputeHash() != savedRecipe.ComputeHash() {
@@ -2407,6 +2409,11 @@ func TestHandleRegenerate_PassesPriorSavedHashesAndKeepsVisibleRecipes(t *testin
 	}
 	require.Equal(t, []ai.Recipe{alreadySaved, newlySaved, available}, captured.Saved)
 	require.Empty(t, captured.Dismissed)
+	s.Wait()
+	profile, err := storage.GetByID("mock-clerk-user-id")
+	require.NoError(t, err)
+	require.Len(t, profile.LastRecipes, 3)
+	require.Empty(t, profile.DismissedRecipes)
 }
 
 func TestHandleRegenerate_AllRecipesSavedDoesNotCarryBaseDismissed(t *testing.T) {

@@ -203,8 +203,8 @@ Compatibility implications:
 
 Recipe cooldown history lives in `users/<user_id>`: `last_recipes` contains saved
 recipes and `dismissed_recipes` contains recent dismissals, using the same recipe
-summary shape. Build saves visible recipes. Build and regeneration record hidden meals
-without removing previously saved recipes. Dismissals expire after 16 days (twice the
+summary shape. Build and regeneration save visible finished recipes and move hidden
+recipes from favorites into dismissal history. Dismissals expire after 16 days (twice the
 eight-day cooldown window). Standalone Save and Dismiss move recipes between the lists.
 
 The former `recipe_selection/` records are ignored. Existing menus start with all recipes visible.

@@ -30,7 +30,7 @@ type generatorParams struct {
 	Instructions string              `json:"instructions,omitempty"`
 	Directive    string              `json:"directive,omitempty"` // this is the new one that will be used. Can remove GenerationPrompt after a while.
 	LastRecipes  []string            `json:"-"`                   // this doesn't get populated until after save.
-	// Saved recipes stay on the menu. Only Build also saves them to the user profile.
+	// Saved contains finished recipes retained on the menu. Visible pending meals are excluded.
 	Saved     []ai.Recipe `json:"saved_recipes,omitempty"`
 	Dismissed []ai.Recipe `json:"dismissed_recipes,omitempty"`
 

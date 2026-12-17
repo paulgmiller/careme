@@ -35,7 +35,7 @@ Once the plan exists, signed-in users can hide and restore meals. The menu defau
 The two actions update only the set of hidden meal IDs at `hidden_meals/<user_id>/<list_hash>`.
 
 - Build saves visible recipes to the profile and creates a finalized snapshot containing only those recipes.
-- Build and Try again, chef record hidden meals in dismissal history while preserving existing favorites.
+- Build and Try again, chef save visible finished recipes to favorites and move hidden recipes into dismissal history.
 - Save and Dismiss on an individual recipe update only the profile.
 
 ## 4) Regeneration creates a new `params` from old `params` + `selection`

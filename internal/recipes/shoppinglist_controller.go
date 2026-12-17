@@ -8,7 +8,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -83,10 +82,10 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
 	}
-	if len(p.Dismissed) > 0 && currentUser.ID != guestUser.ID {
-		recordMenuHistory(currentUser, nil, p.Dismissed)
+	if currentUser.ID != guestUser.ID && (len(p.Saved) > 0 || len(p.Dismissed) > 0) {
+		recordMenuHistory(currentUser, p)
 		if err := s.storage.Update(currentUser); err != nil {
-			httpx.InternalError(ctx, w, err, "failed to record hidden meals", "hash", hash)
+			httpx.InternalError(ctx, w, err, "failed to record menu history", "hash", hash)
 			return
 		}
 	}
@@ -114,19 +113,12 @@ func shoppingListArgs(args map[string]string) string {
 	return "/recipes?" + values.Encode()
 }
 
-// Hiding a meal should never remove it from the user's saved recipes.
-func recordMenuHistory(user *utypes.User, saved, dismissed []ai.Recipe) {
-	for _, recipe := range saved {
-		entry := userRecipe(recipe)
-		matches := func(r utypes.Recipe) bool { return r.Hash == entry.Hash }
-		user.LastRecipes = slices.DeleteFunc(user.LastRecipes, matches)
-		user.DismissedRecipes = slices.DeleteFunc(user.DismissedRecipes, matches)
-		user.LastRecipes = append(user.LastRecipes, entry)
+func recordMenuHistory(user *utypes.User, p *generatorParams) {
+	for _, recipe := range p.Saved {
+		user.RecordRecipe(userRecipe(recipe), true)
 	}
-	for _, recipe := range dismissed {
-		entry := userRecipe(recipe)
-		user.DismissedRecipes = slices.DeleteFunc(user.DismissedRecipes, func(r utypes.Recipe) bool { return r.Hash == entry.Hash })
-		user.DismissedRecipes = append(user.DismissedRecipes, entry)
+	for _, recipe := range p.Dismissed {
+		user.RecordRecipe(userRecipe(recipe), false)
 	}
 }
 
@@ -159,6 +151,8 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(p.Saved) == 0 {
+		// The UI disables Build when all recipes are hidden.
+		slog.ErrorContext(ctx, "finalize requested with no visible recipes", "hash", hash)
 		http.Error(w, "no visible recipes", http.StatusBadRequest)
 		return
 	}
@@ -188,7 +182,7 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to load account for finalized shopping list", "hash", newHash)
 		return
 	}
-	recordMenuHistory(user, p.Saved, p.Dismissed)
+	recordMenuHistory(user, p)
 	if err := s.rememberShoppingList(user, newHash, p.Location); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "remember finalized shopping list", "user_id", user.ID, "hash", newHash)
 		return

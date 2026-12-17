@@ -407,10 +407,11 @@ func TestRegenerateFromSavedPlan(t *testing.T) {
 	hash := p.Hash()
 	require.NoError(t, s.SaveParams(ctx, p))
 	meal := ai.RecipePlan{GenerationID: "soup", DishFormat: "soup"}
-	_, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{ResponseID: "menu", PromptCacheKey: "key", Plans: []ai.RecipePlan{meal}})
+	plans := []ai.RecipePlan{meal, {GenerationID: "pasta", DishFormat: "pasta"}}
+	_, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{ResponseID: "menu", PromptCacheKey: "key", Plans: plans})
 	require.NoError(t, err)
 	require.NoError(t, s.generationStatuses.Start(ctx, hash, ""))
-	require.NoError(t, s.generationStatuses.(*status.Store).Plan(ctx, hash, []ai.RecipePlan{meal}))
+	require.NoError(t, s.generationStatuses.(*status.Store).Plan(ctx, hash, plans))
 	require.NoError(t, s.saveRecipeSelection(ctx, "mock-clerk-user-id", hash, recipeSelection{meal.GenerationID: true}))
 	req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/regenerate?instructions=vegetarian", nil)
 	req.SetPathValue("hash", hash)
