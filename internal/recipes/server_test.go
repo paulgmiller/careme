@@ -2003,6 +2003,26 @@ func TestHandleFinalize_RejectsNativePost(t *testing.T) {
 	require.Contains(t, rr.Body.String(), "htmx request required")
 }
 
+func TestHandleFinalize_OnlyActiveGenerationReturnsConflict(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	require.NoError(t, s.generationStatuses.Start(t.Context(), "list", status.InitialMessage))
+	req := httptest.NewRequest(http.MethodPost, "/recipes/list/finalize", nil)
+	req.Header.Set("HX-Request", "true")
+	req.SetPathValue("hash", "list")
+	rr := httptest.NewRecorder()
+
+	s.handleFinalize(rr, req)
+
+	require.Equal(t, http.StatusConflict, rr.Code)
+	require.Contains(t, rr.Body.String(), "recipes are still cooking")
+
+	require.NoError(t, s.generationStatuses.Fail(t.Context(), "list", errors.New("review failed")))
+	rr = httptest.NewRecorder()
+	s.handleFinalize(rr, req)
+	require.Equal(t, http.StatusInternalServerError, rr.Code)
+}
+
 func TestHandleFinalize_MissingParamsReturnsInternalServerError(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)

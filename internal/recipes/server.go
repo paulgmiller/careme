@@ -42,6 +42,8 @@ type ImageStore interface {
 }
 
 type statusStore interface {
+	Meals(ctx context.Context, plans []ai.RecipePlan) ([]status.RecipeProgress, error)
+	WaitOnGeneration(ctx context.Context, id string) (string, error)
 	Start(ctx context.Context, hash, message string) error
 	Update(ctx context.Context, hash, message string) error
 	Fail(ctx context.Context, hash string, err error) error

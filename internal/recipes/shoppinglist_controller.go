@@ -142,6 +142,14 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	currentList, err := s.FromCache(ctx, hash)
+	if errors.Is(err, cache.ErrNotFound) {
+		progress, statusErr := s.generationStatuses.Load(ctx, hash)
+		if statusErr == nil && progress.Failed == "" && progress.Redirect == "" {
+			http.Error(w, "recipes are still cooking", http.StatusConflict)
+			return
+		}
+		err = errors.Join(err, statusErr)
+	}
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "load shopping list for finalize", "hash", hash)
 		return
@@ -197,7 +205,7 @@ func (s *server) mealsInProgress(ctx context.Context, hash string, pending []ai.
 	if err != nil {
 		return nil, nil, fmt.Errorf("load menu plan: %w", err)
 	}
-	meals, err := status.NewStore(s.Cache).Meals(ctx, slices.Concat(plan.Plans, pending))
+	meals, err := s.generationStatuses.Meals(ctx, slices.Concat(plan.Plans, pending))
 	return plan, meals, err
 }
 
@@ -682,9 +690,8 @@ func (s *server) generateShoppingList(ctx context.Context, p *generatorParams) (
 	if err != nil || len(p.Pending) == 0 {
 		return list, err
 	}
-	progress := status.NewStore(s.Cache)
 	recipes, err := parallelism.MapWithErrors(p.Pending, func(plan ai.RecipePlan) (*ai.Recipe, error) {
-		hash, err := progress.WaitOnGeneration(ctx, plan.GenerationID)
+		hash, err := s.generationStatuses.WaitOnGeneration(ctx, plan.GenerationID)
 		if err != nil {
 			return nil, err
 		}

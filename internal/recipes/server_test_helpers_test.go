@@ -111,12 +111,13 @@ func withTestStatusStore(statuses statusStore) testServerOption {
 }
 
 type fakeStatusStore struct {
+	*status.Store
 	mu       sync.Mutex
 	statuses map[string]status.Status
 }
 
 func newFakeStatusStore() *fakeStatusStore {
-	return &fakeStatusStore{statuses: make(map[string]status.Status)}
+	return &fakeStatusStore{Store: status.NewStore(cache.NewInMemoryCache()), statuses: make(map[string]status.Status)}
 }
 
 func (s *fakeStatusStore) Start(_ context.Context, hash, message string) error {
