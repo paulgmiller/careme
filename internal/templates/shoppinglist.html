@@ -32,12 +32,13 @@
   </main>
   <script src="/static/htmx@2.0.10.js"></script>
   <script src="{{AssetPath}}share.js"></script>
+  <script src="{{AssetPath}}shoppinglist.js"></script>
   {{template "clerk_refresh.html" .}}
 </body>
 </html>
 
 {{define "shopping_finalize_controls"}}
-<div id="shopping-finalize-controls" {{template "shopping_finalize_refresh" .}} class="mt-10 space-y-8">
+<div id="shopping-finalize-controls" data-viewer="{{if .User}}{{.User.ID}}{{end}}" {{template "shopping_finalize_refresh" .}} class="mt-10 space-y-8">
   {{template "shopping_finalize_controls_content" .}}
 </div>
 {{end}}
@@ -52,62 +53,56 @@ hx-sync="this:drop"
 
 {{define "shopping_finalize_controls_content"}}
 <div class="flex flex-wrap items-center gap-4">
-  {{if .Order}}
-  {{template "shopping_order_form" .Order}}
-  {{else if .Finalized}}
-  <p class="text-sm text-ink-600">Shopping list ready.</p>
-  {{else}}
-  <span class="inline-flex" {{if not .HasVisibleRecipes}}title="Restore at least one recipe to build your shopping list."{{end}}>
+  {{if .Finalized}}
+  <div data-built>
+    {{if .Order}}
+    {{template "shopping_order_form" .Order}}
+    {{else}}
+    <p class="text-sm text-ink-600">Shopping list ready.</p>
+    {{end}}
+  </div>
+  {{end}}
+  <div id="shopping-build" {{if .Finalized}}hidden{{end}}>
     <button type="button"
             id="finalizeButton"
-            {{if .HasVisibleRecipes}}hx-post="/recipes/{{.Hash}}/finalize"
+            hx-post="/recipes/{{.Hash}}/finalize"
+            hx-include="[name=hiddenMeal]"
             hx-swap="none"
             hx-disabled-elt="this"
             hx-indicator="#shopping-finalize-status"
             hx-on::before-request="document.getElementById('shopping-finalize-error').hidden = true"
-            hx-on::error="document.getElementById('shopping-finalize-error').hidden = false"{{else}}disabled
-            aria-disabled="true"
-            aria-describedby="finalize-help"{{end}}
-            class="inline-flex items-center justify-center rounded-lg px-4 py-2.5 text-sm font-semibold shadow-md transition focus:outline-none focus:ring-2 focus:ring-offset-2 {{if .HasVisibleRecipes}}bg-action-green-500 text-white hover:bg-action-green-600 focus:ring-action-green-300 disabled:cursor-not-allowed disabled:opacity-70{{else}}cursor-not-allowed bg-gray-200 text-gray-500 shadow-none focus:ring-gray-300{{end}}">
+            hx-on::error="document.getElementById('shopping-finalize-error').hidden = false"
+            aria-describedby="finalize-help"
+            class="inline-flex items-center justify-center rounded-lg px-4 py-2.5 text-sm font-semibold shadow-md transition focus:outline-none focus:ring-2 focus:ring-offset-2 bg-action-green-500 text-white hover:bg-action-green-600 focus:ring-action-green-300 disabled:cursor-not-allowed disabled:opacity-50">
       Build Shopping List
     </button>
-  </span>
-  {{if .HasVisibleRecipes}}
-  <span id="shopping-finalize-status" class="htmx-indicator inline-flex items-center gap-2 text-sm text-ink-600" role="status">
-    <span class="h-4 w-4 animate-spin rounded-full border-2 border-brand-100 border-t-brand-600" aria-hidden="true"></span>
-    <span class="sr-only">Building shopping list</span>
-  </span>
-  <p id="shopping-finalize-error" hidden role="alert" class="text-sm text-action-red-700">
-    Could not build your shopping list. Please try again.
-  </p>
-  {{end}}
-  {{end}}
+    <span id="shopping-finalize-status" class="htmx-indicator inline-flex items-center gap-2 text-sm text-ink-600" role="status">
+      <span class="h-4 w-4 animate-spin rounded-full border-2 border-brand-100 border-t-brand-600" aria-hidden="true"></span>
+      <span class="sr-only">Building shopping list</span>
+    </span>
+    <p id="shopping-finalize-error" hidden role="alert" class="text-sm text-action-red-700">
+      Could not build your shopping list. Please try again.
+    </p>
+    <p id="finalize-help" hidden class="text-sm text-ink-600">Restore at least one recipe to build your shopping list.</p>
+  </div>
   {{template "shopping_list_share_button" .}}
-  {{if and (not .HasVisibleRecipes) (not .Finalized)}}
-  <p id="finalize-help" class="text-sm text-ink-600">
-    Restore at least one recipe to build your shopping list.
-  </p>
-  {{end}}
 </div>
 {{if .Finalized}}
-{{template "shopping_purchase_section" .}}
+<div data-built>{{template "shopping_purchase_section" .}}</div>
 {{end}}
 {{end}}
 
 {{define "shopping_recipe_card"}}
-{{if .Dismissed}}
-<article id="{{.DOMID}}" class="shopping-recipe-card rounded-2xl border border-gray-200 bg-gray-50/90 p-4 shadow-sm">
-  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-    <div class="min-w-0">
-      {{if not .Pending}}<a href="/recipe/{{.Hash}}" class="block truncate text-lg font-semibold text-brand-700 hover:text-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
-        {{.Title}}
-      </a>{{else}}{{.Title}}{{end}}
-    </div>
-    {{template "shopping_recipe_actions" .}}
+<article id="{{.DOMID}}" class="shopping-recipe-card">
+  {{if and .ServerSignedIn .GenerationID}}
+  <input type="checkbox" name="hiddenMeal" value="{{.GenerationID}}" id="hide-{{.GenerationID}}"
+         aria-label="Hide {{.Title}}" autocomplete="off" class="peer sr-only">
+  <div class="hidden items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-gray-50/90 p-4 shadow-sm peer-checked:flex peer-focus-visible:ring-2">
+    <span class="truncate text-lg font-semibold text-brand-700">{{.Title}}</span>
+    <label for="hide-{{.GenerationID}}" class="cursor-pointer rounded-lg border-2 border-action-green-500 bg-action-green-50 px-4 py-2 text-sm font-medium text-action-green-700 hover:bg-action-green-100">Restore</label>
   </div>
-</article>
-{{else}}
-<article id="{{.DOMID}}" class="shopping-recipe-card space-y-5 rounded-2xl border border-brand-100 bg-white/95 p-6 shadow-md">
+  {{end}}
+  <div class="space-y-5 rounded-2xl border border-brand-100 bg-white/95 p-6 shadow-md peer-checked:hidden peer-focus-visible:ring-2">
   <div class="space-y-5 sm:grid sm:grid-cols-1 sm:has-[img]:grid-cols-[minmax(0,1fr)_25%] sm:items-start sm:gap-x-6 sm:gap-y-5 sm:space-y-0">
     <header class="space-y-4 sm:contents">
       <div class="flex items-start gap-4 sm:contents">
@@ -130,7 +125,9 @@ hx-sync="this:drop"
       {{$hasDetails := or .Ingredients .Instructions}}
       {{if or (not .Pending) $hasDetails .ServerSignedIn}}
       <div class="flex flex-wrap items-center gap-3 sm:col-start-1 sm:row-start-2">
-        {{template "shopping_recipe_actions" .}}
+        {{if and .ServerSignedIn .GenerationID}}
+        <label for="hide-{{.GenerationID}}" class="cursor-pointer rounded-lg border-2 border-action-red-500 bg-action-red-50 px-4 py-2 text-sm font-medium text-action-red-700 hover:bg-action-red-100">Hide</label>
+        {{end}}
         {{if $hasDetails}}
         <button type="button"
                 onclick="var d=this.closest('article').querySelector('details'); if (d) d.open=!d.open;"
@@ -204,29 +201,8 @@ hx-sync="this:drop"
   </section>
   </details>
   {{end}}
+  </div>
 </article>
-{{end}}
-{{end}}
-
-{{define "shopping_recipe_actions"}}
-{{if and .ServerSignedIn .GenerationID}}
-<div class="shopping-recipe-actions flex flex-wrap items-center gap-3"
-     hx-target="#shopping-content" hx-swap="outerHTML" hx-disabled-elt=".shopping-recipe-actions button, #shopping-finalize-controls button, #regenerateForm button">
-  {{if .Dismissed}}
-  <button type="button"
-          hx-post="/recipes/{{.GenerationID}}/restore?h={{.ShoppingListHash}}"
-          class="inline-flex items-center justify-center rounded-lg border-2 border-action-green-500 bg-action-green-50 px-4 py-2 text-sm font-medium text-action-green-700 transition hover:bg-action-green-100 focus:outline-none focus:ring-2 focus:ring-action-green-300 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70">
-    Restore
-  </button>
-  {{else}}
-  <button type="button"
-          hx-post="/recipes/{{.GenerationID}}/hide?h={{.ShoppingListHash}}"
-          class="inline-flex items-center justify-center rounded-lg border-2 border-action-red-500 bg-action-red-50 px-4 py-2 text-sm font-medium text-action-red-700 transition hover:bg-action-red-100 focus:outline-none focus:ring-2 focus:ring-action-red-300 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-70">
-    Hide
-  </button>
-  {{end}}
-</div>
-{{end}}
 {{end}}
 
 {{define "shopping_recipe_wine_details"}}
@@ -263,7 +239,7 @@ hx-sync="this:drop"
 {{end}}
 
 {{define "shopping_ready"}}
-        <div id="shopping-content" class="p-8">
+        <div id="shopping-content" data-list="{{.Hash}}" data-viewer="{{if .User}}{{.User.ID}}{{end}}" class="p-8">
           {{if .HelpMessage}}
           <input id="shopping-list-help-dismiss" type="checkbox" class="peer/help sr-only" />
           <aside id="shopping-list-help"
@@ -304,7 +280,7 @@ hx-sync="this:drop"
                 method="POST"
                 action="/recipes/{{.Hash}}/regenerate"
                 hx-post="/recipes/{{.Hash}}/regenerate"
-                hx-params="instructions"
+                hx-include="[name=hiddenMeal]"
                 hx-swap="none">
             <div class="sticky top-3 z-20 -mx-2 px-2 pb-4">
               <div class="friendly-card-soft flex flex-col gap-2 border border-brand-100 bg-brand-50/80 p-4 shadow-sm backdrop-blur-[2px] sm:flex-row sm:items-center sm:gap-3">

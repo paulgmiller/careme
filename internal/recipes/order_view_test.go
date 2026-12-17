@@ -22,7 +22,7 @@ import (
 
 func TestPopulateOrderViewUsesDestinationPresentation(t *testing.T) {
 	s := newTestServer(t)
-	view := shoppingListPageView{Hash: "list", Location: locations.Location{ID: "other-store"}, Purchases: []shoppingPurchaseGroup{
+	view := shoppingListPageView{Hash: "list", Finalized: true, Location: locations.Location{ID: "other-store"}, Purchases: []shoppingPurchaseGroup{
 		{Items: []shoppingPurchaseItem{{ProductID: "food", Name: "Food", Needed: "1 lb", Buy: new(float64(1)), VariantID: "variant-42"}}},
 		{Items: []shoppingPurchaseItem{{Name: "Wine", Needed: "1 bottle"}}},
 	}}
@@ -103,7 +103,7 @@ func TestShoppingListCartReplacesBuildAction(t *testing.T) {
 		{name: "built without ordering", finalized: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			view := shoppingListPageView{Hash: "list", HasVisibleRecipes: true, Finalized: scenario.finalized}
+			view := shoppingListPageView{Hash: "list", Finalized: scenario.finalized}
 			if scenario.ordering {
 				view.Order = &ordertypes.OrderView{TransferURL: "/destination/order", TransferLabel: "Add to cart"}
 			}
@@ -113,13 +113,13 @@ func TestShoppingListCartReplacesBuildAction(t *testing.T) {
 				assert.Contains(t, controls.String(), `action="/destination/order"`)
 				assert.Contains(t, controls.String(), "Add to cart")
 				assert.NotContains(t, controls.String(), "Review amounts before checkout.")
-				assert.NotContains(t, controls.String(), "Build Shopping List")
+				assert.Contains(t, controls.String(), `id="shopping-build" hidden`)
 				var purchases bytes.Buffer
 				require.NoError(t, templates.ShoppingList.ExecuteTemplate(&purchases, "shopping_purchase_section", view))
 				assert.NotContains(t, purchases.String(), `action="/destination/order"`, "cart action belongs above the shopping list")
 			} else if scenario.finalized {
 				assert.Contains(t, controls.String(), "Shopping list ready.")
-				assert.NotContains(t, controls.String(), "Build Shopping List")
+				assert.Contains(t, controls.String(), `id="shopping-build" hidden`)
 			} else {
 				assert.Contains(t, controls.String(), "Build Shopping List")
 				assert.Contains(t, controls.String(), `hx-on::error="document.getElementById('shopping-finalize-error').hidden = false"`)
@@ -167,9 +167,9 @@ func TestDismissOnPreparedShoppingList(t *testing.T) {
 		orderItems = input.Items
 		return &ordertypes.OrderView{Instacart: true, TransferURL: "/destination/order"}, nil
 	})
-	build := func(hash string) string {
+	build := func(hash string, hidden ...string) string {
 		t.Helper()
-		w := finalizeShoppingRequest(s, hash)
+		w := finalizeShoppingRequest(s, hash, hidden...)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		return w.Header().Get("HX-Redirect")
 	}
@@ -181,30 +181,11 @@ func TestDismissOnPreparedShoppingList(t *testing.T) {
 	}
 	url := build(original)
 	hash := httptest.NewRequest(http.MethodGet, url, nil).URL.Query().Get("h")
-	selectRecipe := func(recipe ai.Recipe, action string) string {
-		t.Helper()
-		return menuAction(t, s, hash, recipe.GenerationID, action)
-	}
 	require.Contains(t, page(url), "Shop on Instacart")
 	require.Len(t, orderItems, 2)
-	hidden := selectRecipe(soup, "hide")
-	for _, body := range []string{hidden, page(url)} {
-		assert.Contains(t, body, "Restore")
-		assert.Contains(t, body, `hx-post="/recipes/`+hash+`/finalize"`)
-		assert.NotContains(t, body, "Shop on Instacart")
-		assert.NotContains(t, body, `id="shopping-list-section"`)
-	}
-	empty := selectRecipe(fish, "hide")
-	assert.Contains(t, empty, `aria-describedby="finalize-help"`)
-	assert.NotContains(t, empty, hash+"/finalize")
-	require.Equal(t, http.StatusBadRequest, finalizeShoppingRequest(s, hash).Code)
-	selectRecipe(fish, "restore")
-	restored := selectRecipe(soup, "restore")
-	assert.Contains(t, restored, "Shop on Instacart")
-	assert.Contains(t, restored, `id="shopping-list-section"`)
-
-	selectRecipe(soup, "hide")
-	rebuilt := page(build(hash))
+	require.Equal(t, http.StatusBadRequest, finalizeShoppingRequest(s, hash, soup.GenerationID, fish.GenerationID).Code)
+	require.Equal(t, http.StatusBadRequest, finalizeShoppingRequest(s, hash, "missing").Code)
+	rebuilt := page(build(hash, soup.GenerationID))
 	assert.Contains(t, rebuilt, "Shop on Instacart")
 	assert.NotContains(t, rebuilt, "Green cabbage")
 	require.Len(t, orderItems, 1)
@@ -223,7 +204,7 @@ func TestDismissOnPreparedShoppingList(t *testing.T) {
 func TestShoppingControlsRefreshOnReturn(t *testing.T) {
 	_ = newTestServer(t)
 	var controls bytes.Buffer
-	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&controls, "shopping_finalize_controls", shoppingListPageView{Hash: "saved-list", HasVisibleRecipes: true}))
+	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&controls, "shopping_finalize_controls", shoppingListPageView{Hash: "saved-list"}))
 	for _, attribute := range []string{
 		`hx-get="/recipes?h=saved-list"`,
 		`focus from:window`,
@@ -306,7 +287,7 @@ func TestFinalizedCartStateAfterLoginReturn(t *testing.T) {
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			assert.Contains(t, w.Body.String(), cartURL)
 			assert.Contains(t, w.Body.String(), "Review cart")
-			assert.NotContains(t, w.Body.String(), "Build Shopping List")
+			assert.Contains(t, w.Body.String(), `id="shopping-build" hidden`)
 		})
 	}
 	s.orderView = orderViewBuilderFunc(func(ordertypes.OrderViewInput) (*ordertypes.OrderView, error) { return nil, nil })
@@ -314,7 +295,7 @@ func TestFinalizedCartStateAfterLoginReturn(t *testing.T) {
 	s.handleRecipes(w, httptest.NewRequest(http.MethodGet, target, nil))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "Shopping list ready.")
-	assert.NotContains(t, w.Body.String(), "Build Shopping List")
+	assert.Contains(t, w.Body.String(), `id="shopping-build" hidden`)
 	assert.Equal(t, 1, merges, "return GETs must reuse the finalized purchases")
 }
 
@@ -323,6 +304,6 @@ func TestFinalizedListWithoutSelectionDoesNotAskToBuild(t *testing.T) {
 	var controls bytes.Buffer
 	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&controls, "shopping_finalize_controls", shoppingListPageView{Finalized: true}))
 	assert.Contains(t, controls.String(), "Shopping list ready.")
-	assert.NotContains(t, controls.String(), "Build Shopping List")
+	assert.Contains(t, controls.String(), `id="shopping-build" hidden`)
 	assert.NotContains(t, controls.String(), "Add at least one recipe")
 }

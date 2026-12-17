@@ -211,7 +211,7 @@ func TestBackgroundGenerationIgnoresInteractiveStatusTimeout(t *testing.T) {
 		assert.Equal(t, "Recipe generation timed out.", progress.Failed)
 		assert.Equal(t, "Existing interactive progress", progress.Message)
 		w := httptest.NewRecorder()
-		formatShoppingListHTMLForTest(ctx, p, *saved, true, hiddenMeals{}, w)
+		formatShoppingListHTMLForTest(ctx, p, *saved, true, w)
 		assert.Contains(t, assertHTTPSuccess(t, w), recipe.Title)
 	})
 }

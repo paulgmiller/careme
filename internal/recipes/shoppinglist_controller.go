@@ -73,12 +73,17 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	currentList, err := s.listForRegeneration(ctx, hash)
+	hidden := hiddenMeals(r.PostForm["hiddenMeal"])
+	currentList, err := s.listForRegeneration(ctx, hash, hidden)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "hash", hash)
 		return
 	}
-	p, err := s.paramsForAction(ctx, hash, currentUser.ID, instructions, currentList)
+	p, err := s.paramsForAction(ctx, hash, hidden, instructions, currentList)
+	if errors.Is(err, errInvalidHiddenMeals) {
+		http.Error(w, "invalid hidden meals", http.StatusBadRequest)
+		return
+	}
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "start recipe regeneration", "hash", hash)
 		return
@@ -135,18 +140,25 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, ok := s.clerk.GetUserIDFromRequest(r)
-	if !ok {
+	if _, ok := s.clerk.GetUserIDFromRequest(r); !ok {
 		redirectHTMXToSignIn(w, r, shoppingListArgs(map[string]string{queryArgHash: hash})+"#shopping-finalize-controls")
 		return
 	}
 
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
 	currentList, err := s.FromCache(ctx, hash)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "load shopping list for finalize", "hash", hash)
 		return
 	}
-	p, err := s.paramsForAction(ctx, hash, userID, "", currentList)
+	p, err := s.paramsForAction(ctx, hash, hiddenMeals(r.PostForm["hiddenMeal"]), "", currentList)
+	if errors.Is(err, errInvalidHiddenMeals) {
+		http.Error(w, "invalid hidden meals", http.StatusBadRequest)
+		return
+	}
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to finalize recipes", "step", "prepare parameters for finalize", "hash", hash)
 		return
@@ -202,7 +214,7 @@ func (s *server) mealsInProgress(ctx context.Context, hash string) (*ai.MenuPlan
 }
 
 // listForRegeneration uses the persisted plan while its recipes are still being written.
-func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.ShoppingList, error) {
+func (s *server) listForRegeneration(ctx context.Context, hash string, hidden map[string]bool) (*ai.ShoppingList, error) {
 	list, err := s.FromCache(ctx, hash)
 	if err == nil {
 		if list.Plan == nil {
@@ -229,21 +241,25 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 				return nil, err
 			}
 			list.Recipes = append(list.Recipes, *recipe)
+		} else if hidden[meal.Plan.GenerationID] {
+			// Only unfinished, hidden meals need a preview for the chef.
+			list.Recipes = append(list.Recipes, *plannedRecipe(meal.Plan))
 		}
 	}
 	return list, nil
 }
 
-// Resolve the current menu in display order, including any unfinished dismissals.
-func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructions string, currentList *ai.ShoppingList) (*generatorParams, error) {
+var errInvalidHiddenMeals = errors.New("cannot resolve hidden meals")
+
+func hiddenMeals(ids []string) map[string]bool {
+	return lo.SliceToMap(ids, func(id string) (string, bool) { return id, true })
+}
+
+// Only recipes in the current menu are eligible. A built list may omit meals from its original plan.
+func (io recipeio) paramsForAction(ctx context.Context, hash string, unresolvedDismissals map[string]bool, instructions string, currentList *ai.ShoppingList) (*generatorParams, error) {
 	baseParams, err := io.ParamsFromCache(ctx, hash)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load recipe parameters: %w", err)
-	}
-
-	unresolvedDismissals, err := io.loadHiddenMeals(ctx, userID, hash)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load hidden meals: %w", err)
 	}
 
 	params := *baseParams
@@ -256,31 +272,18 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	params.Saved = nil
 	params.Dismissed = nil
 
-	// Prefer the finished recipe, even if the user hid it while it was still
-	// cooking. This way the chef gets the final recipe title.
 	for _, recipe := range currentList.Recipes {
-		if unresolvedDismissals[recipe.GenerationID] {
+		if recipe.GenerationID != "" && unresolvedDismissals[recipe.GenerationID] {
 			params.Dismissed = append(params.Dismissed, recipe)
-			// The plan uses the same generation ID. Skip its preview below.
 			delete(unresolvedDismissals, recipe.GenerationID)
 		} else {
 			params.Saved = append(params.Saved, recipe)
 		}
 	}
 
-	// For hidden meals that aren't ready yet, use the menu plan's preview
-	// so the chef knows what to replace.
-	if len(unresolvedDismissals) > 0 && currentList.Plan != nil {
-		for _, plan := range currentList.Plan.Plans {
-			if unresolvedDismissals[plan.GenerationID] {
-				params.Dismissed = append(params.Dismissed, *plannedRecipe(plan))
-				delete(unresolvedDismissals, plan.GenerationID)
-			}
-		}
-	}
 	if len(unresolvedDismissals) > 0 {
 		ids := slices.Sorted(maps.Keys(unresolvedDismissals))
-		return nil, fmt.Errorf("cannot resolve hidden meals for shopping list %q: %s", hash, strings.Join(ids, ", "))
+		return nil, fmt.Errorf("%w for shopping list %q: %s", errInvalidHiddenMeals, hash, strings.Join(ids, ", "))
 	}
 	return &params, nil
 }
@@ -372,7 +375,7 @@ func isShoppingPoll(r *http.Request) bool {
 var guestUser = &utypes.User{ID: "00000000", Email: []string{"guest@careme.cooking"}}
 
 func (s *server) handleRecipes(w http.ResponseWriter, r *http.Request) {
-	// The shopping list page is mutated in-place via HTMX (Hide/Restore).
+	// HTMX refreshes shopping and ordering controls in place.
 	// We disable browser/intermediary caching so Back/Forward revalidation fetches the
 	// latest server-rendered state instead of restoring a stale DOM snapshot.
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
@@ -398,11 +401,6 @@ func (s *server) handleRecipes(w http.ResponseWriter, r *http.Request) {
 		redirectToHash(w, r, normalizedHash, QueryArgHelp)
 		return
 	}
-	s.showRecipes(w, r, hashParam, currentUser)
-}
-
-func (s *server) showRecipes(w http.ResponseWriter, r *http.Request, hashParam string, currentUser *utypes.User) {
-	ctx := r.Context()
 	slist, err := s.FromCache(ctx, hashParam) // ideally should memory cache this so lots of reloads don't constantly go out to azure
 	if err != nil {
 		if errors.Is(err, cache.ErrNotFound) {
@@ -488,24 +486,13 @@ func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *g
 	renderHTML(ctx, w, templates.ShoppingList, templateName, view)
 }
 
-// Purchases belong to the saved recipes in the hashed parameters. A viewer's
-// selection can diverge while the original snapshot is still valid for others.
 func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListViewInput) (shoppingListPageView, error) {
 	ctx := r.Context()
-	if input.currentUser != nil {
-		hiddenIDs, err := s.loadHiddenMeals(ctx, input.currentUser.ID, input.hash)
-		if err != nil {
-			return shoppingListPageView{}, fmt.Errorf("load hidden meals: %w", err)
-		}
-		input.hiddenIDs = hiddenIDs
+	purchases, err := s.cachedShoppingPurchases(ctx, input.hash)
+	if err != nil && !errors.Is(err, cache.ErrNotFound) {
+		return shoppingListPageView{}, fmt.Errorf("load shopping purchases: %w", err)
 	}
-	if len(input.hiddenIDs) == 0 {
-		purchases, err := s.cachedShoppingPurchases(ctx, input.hash)
-		if err != nil && !errors.Is(err, cache.ErrNotFound) {
-			return shoppingListPageView{}, fmt.Errorf("load shopping purchases: %w", err)
-		}
-		input.purchases = purchases
-	}
+	input.purchases = purchases
 	view, err := newShoppingListPageView(ctx, input)
 	if err == nil && view.Finalized && view.ServerSignedIn {
 		err = s.populateOrderView(r, &view)

@@ -29,10 +29,10 @@ Async generation path:
 
 At this point, `/recipes?h=<params_hash>` can render the generated list.
 
-## 3) Hidden meals are stored per user and list
+## 3) Hidden meals stay in the browser tab
 
 Once the plan exists, signed-in users can hide and restore meals. The menu defaults to all meals visible.
-The two actions update only the set of hidden meal IDs at `hidden_meals/<user_id>/<list_hash>`.
+The browser stores hidden generation IDs in sessionStorage per viewer and list. Build and Try again, chef submit the checked IDs as repeated `hiddenMeal` fields.
 
 - Build saves visible recipes to the profile and creates a finalized snapshot containing only those recipes.
 - Build and Try again, chef save visible finished recipes to favorites and move hidden recipes into dismissal history.
@@ -47,7 +47,7 @@ Regeneration entry:
 `handleRegenerate` calls `paramsForAction(...)`, which:
 1. Loads old `params` from `params/<hash>`.
 2. Loads current `shoppingList` from `shoppinglist/<hash>`.
-3. Loads `hiddenMeals` for `(user_id, hash)`.
+3. Validates the submitted generation IDs against the current menu.
 4. Partitions the current recipes into visible and hidden meals, applies new instructions, and carries the latest response id when needed.
 5. Computes a new hash from the updated params.
 

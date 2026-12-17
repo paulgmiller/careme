@@ -317,7 +317,7 @@ func TestRecipeGenerationRequiresPOST(t *testing.T) {
 	}
 }
 
-func TestHandleRecipes_ShowsHiddenAndVisibleMeals(t *testing.T) {
+func TestHandleRecipes_OffersLocalHideAndRestore(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t, withTestCache(cacheStore))
@@ -333,10 +333,6 @@ func TestHandleRecipes_ShowsHiddenAndVisibleMeals(t *testing.T) {
 		Recipes: []ai.Recipe{savedRecipe, dismissedRecipe},
 	}, originHash))
 
-	require.NoError(t, s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenMeals{
-		dismissedRecipe.GenerationID: true,
-	}))
-
 	req := httptest.NewRequest(http.MethodGet, "/recipes?h="+url.QueryEscape(originHash), nil)
 	rr := httptest.NewRecorder()
 
@@ -345,6 +341,11 @@ func TestHandleRecipes_ShowsHiddenAndVisibleMeals(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code)
 	body := rr.Body.String()
 	require.NotContains(t, body, `✓ Added`)
+	require.Contains(t, body, `name="hiddenMeal" value="hidden"`)
+	require.Contains(t, body, `for="hide-hidden"`)
+	require.Contains(t, body, `data-viewer="mock-clerk-user-id"`)
+	require.Contains(t, body, `shoppinglist.js`)
+	require.NotContains(t, body, `/hide?`)
 	require.Contains(t, body, `Restore`)
 	require.Contains(t, body, `/recipes/`+originHash+`/finalize`)
 	require.NotContains(t, body, `Add at least one recipe`)
@@ -1793,14 +1794,11 @@ func TestHandleRecipes_ReturnAfterSignInDoesNotSaveRecipe(t *testing.T) {
 	s.handleRecipes(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code)
-	hiddenIDs, err := s.loadHiddenMeals(t.Context(), "mock-clerk-user-id", hash)
-	require.NoError(t, err)
-	require.Empty(t, hiddenIDs)
 	user, err := storage.GetByID("mock-clerk-user-id")
 	require.NoError(t, err)
 	require.Empty(t, user.LastRecipes)
 	body := rr.Body.String()
-	require.Contains(t, body, `hx-post="/recipes/`+recipe.GenerationID+`/hide?h=`)
+	require.Contains(t, body, `name="hiddenMeal" value="dinner"`)
 	require.Contains(t, body, `.get("conversion")`)
 }
 
@@ -1829,7 +1827,6 @@ func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	saveRecipesForOrigin(t, s, originHash, recipe)
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, originHash))
 
-	require.NoError(t, s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenMeals{recipe.GenerationID: true}))
 	form := url.Values{"h": {originHash}}
 	req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/save", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1844,9 +1841,6 @@ func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	require.Contains(t, rr.Body.String(), `class="recipe-save-action"`)
 	require.Contains(t, rr.Body.String(), `Dismiss`)
 	require.JSONEq(t, `{"careme:saved-recipes-changed":{},"careme:recipe-saved":{}}`, rr.Header().Get("HX-Trigger"))
-	hidden, err := s.loadHiddenMeals(t.Context(), "mock-clerk-user-id", originHash)
-	require.NoError(t, err)
-	assert.True(t, hidden[recipe.GenerationID], "standalone Save must not restore the menu card")
 	require.NotContains(t, rr.Body.String(), `id="recipe-image-panel"`)
 	require.NotContains(t, rr.Body.String(), `hx-swap-oob="innerHTML:#recipe-image-panel"`)
 	require.NotContains(t, rr.Body.String(), `/recipe/`+recipeHash+`/image`)
@@ -2031,7 +2025,7 @@ func TestHandleFinalize_NoSessionReturnsToShoppingListControls(t *testing.T) {
 	require.Equal(t, signInPath("/recipes?h=list%2Bhash#shopping-finalize-controls"), rr.Header().Get("HX-Redirect"))
 }
 
-func TestHandleRegenerate_UsesServerSideSelectionAndRedirects(t *testing.T) {
+func TestHandleRegenerate_UsesSubmittedHiddenMealsAndRedirects(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	storage := users.NewStorage(cacheStore)
@@ -2063,14 +2057,7 @@ func TestHandleRegenerate_UsesServerSideSelectionAndRedirects(t *testing.T) {
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
 
-	hiddenIDs := hiddenMeals{
-		dismissedRecipe.GenerationID: true,
-	}
-	if err := s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenIDs); err != nil {
-		t.Fatalf("failed to save hidden meals: %v", err)
-	}
-
-	form := url.Values{"instructions": {"make it vegetarian"}}
+	form := url.Values{"instructions": {"make it vegetarian"}, "hiddenMeal": {dismissedRecipe.GenerationID}}
 	req := httptest.NewRequest(http.MethodPost, "/recipes/"+originHash+"/regenerate", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
@@ -2474,7 +2461,7 @@ func TestHandleRegenerate_AllRecipesSavedDoesNotCarryBaseDismissed(t *testing.T)
 	}
 }
 
-func TestHandleFinalize_UsesServerSideSelection(t *testing.T) {
+func TestHandleFinalize_UsesSubmittedHiddenMeals(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	storage := users.NewStorage(cacheStore)
@@ -2506,20 +2493,7 @@ func TestHandleFinalize_UsesServerSideSelection(t *testing.T) {
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
 
-	hiddenIDs := hiddenMeals{
-		dismissedRecipe.GenerationID: true,
-	}
-	if err := s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenIDs); err != nil {
-		t.Fatalf("failed to save hidden meals: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodPost, "/recipes/"+originHash+"/finalize", nil)
-	req.Header.Set("HX-Request", "true")
-	req.SetPathValue("hash", originHash)
-	rr := httptest.NewRecorder()
-
-	s.handleFinalize(rr, req)
-
+	rr := finalizeShoppingRequest(s, originHash, dismissedRecipe.GenerationID)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("expected status %d, got %d", http.StatusOK, rr.Code)
 	}
@@ -2536,7 +2510,7 @@ func TestHandleFinalize_UsesServerSideSelection(t *testing.T) {
 		t.Fatalf("expected redirect hash in %q", location)
 	}
 
-	again := finalizeShoppingRequest(s, originHash)
+	again := finalizeShoppingRequest(s, originHash, dismissedRecipe.GenerationID)
 	require.Equal(t, location, again.Header().Get("HX-Redirect"))
 	profile, err := storage.GetByID("mock-clerk-user-id")
 	require.NoError(t, err)
@@ -2578,7 +2552,7 @@ func TestParamsForAction_DropsOldDismissals(t *testing.T) {
 
 	list, err := s.FromCache(t.Context(), originHash)
 	require.NoError(t, err)
-	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "make it vegetarian", list)
+	updated, err := s.paramsForAction(t.Context(), originHash, nil, "make it vegetarian", list)
 	if err != nil {
 		t.Fatalf("paramsForAction failed: %v", err)
 	}
@@ -2614,15 +2588,9 @@ func TestParamsForAction_UsesCurrentMenuSelection(t *testing.T) {
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
 
-	if err := s.saveHiddenMeals(t.Context(), "user-1", originHash, hiddenMeals{
-		savedRecipe.GenerationID: true,
-	}); err != nil {
-		t.Fatalf("failed to save hidden meals: %v", err)
-	}
-
 	list, err := s.FromCache(t.Context(), originHash)
 	require.NoError(t, err)
-	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "", list)
+	updated, err := s.paramsForAction(t.Context(), originHash, hiddenMeals([]string{savedRecipe.GenerationID}), "", list)
 	if err != nil {
 		t.Fatalf("paramsForAction failed: %v", err)
 	}

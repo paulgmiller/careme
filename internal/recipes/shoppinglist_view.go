@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/url"
-	"slices"
 	"strings"
 
 	ordertypes "careme/internal/orders/types"
@@ -26,16 +25,12 @@ import (
 type shoppingRecipeView struct {
 	ai.Recipe
 	// Hash identifies recipe content for links and images. Hide and Restore use Recipe.GenerationID.
-	Hash    string
-	Pending bool
-	// ShoppingListHash identifies the surrounding /recipes?h=... page and is
-	// used anywhere the card needs to refer back to the full list state.
-	ShoppingListHash   string
+	Hash               string
+	Pending            bool
 	ServerSignedIn     bool
 	DisplayIngredients []ai.Ingredient // merged food and wine
 	Badges             []recipeBadge
 	InstructionsHTML   []template.HTML
-	Dismissed          bool
 	HasImage           bool
 	WineRecommendation *ai.WineSelection
 }
@@ -81,7 +76,6 @@ type shoppingListPageView struct {
 	Hash                 string
 	Recipes              []shoppingRecipeView
 	Purchases            []shoppingPurchaseGroup
-	HasVisibleRecipes    bool
 	Finalized            bool
 	ServerSignedIn       bool
 	User                 *utypes.User
@@ -99,7 +93,6 @@ type shoppingListViewInput struct {
 	recipeImages         map[string]bool
 	currentUser          *utypes.User
 	hash                 string
-	hiddenIDs            hiddenMeals
 	helpMessage          string
 	pendingInstructions  string
 	progress             shoppingProgress
@@ -128,7 +121,6 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 		HelpMessage:          strings.TrimSpace(input.helpMessage),
 		Hash:                 input.hash,
 		Recipes:              recipeViews,
-		HasVisibleRecipes:    slices.ContainsFunc(recipeViews, func(v shoppingRecipeView) bool { return !v.Dismissed }),
 		Finalized:            input.purchases != nil,
 		Purchases:            shoppingPurchaseGroupsForDisplay(input.purchases),
 		ServerSignedIn:       serverSignedIn,
@@ -160,12 +152,11 @@ func plannedRecipe(plan ai.RecipePlan) *ai.Recipe {
 	}
 }
 
-func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
+func pendingRecipeView(plan ai.RecipePlan) shoppingRecipeView {
 	return shoppingRecipeView{
-		Recipe:           *plannedRecipe(plan),
-		Badges:           categoryBadges(plan.Category),
-		ShoppingListHash: listHash,
-		Pending:          true,
+		Recipe:  *plannedRecipe(plan),
+		Badges:  categoryBadges(plan.Category),
+		Pending: true,
 	}
 }
 
@@ -175,9 +166,7 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 	viewForRecipe := func(recipe ai.Recipe, ready bool) (shoppingRecipeView, error) {
 		hash := recipe.ComputeHash()
 		view, err := newShoppingRecipeView(recipe, shoppingRecipeInput{
-			ShoppingListHash:   input.hash,
 			ServerSignedIn:     input.currentUser != nil,
-			Dismissed:          input.hiddenIDs[recipe.GenerationID],
 			HasImage:           input.recipeImages[hash],
 			WineRecommendation: input.wineRecommendations[hash],
 		})
@@ -192,9 +181,8 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 	views := make([]shoppingRecipeView, 0, len(progress.Meals)+len(recipes))
 	for _, meal := range progress.Meals {
 		if meal.RecipeHash == "" {
-			view := pendingRecipeView(meal.Plan, input.hash)
+			view := pendingRecipeView(meal.Plan)
 			view.ServerSignedIn = input.currentUser != nil
-			view.Dismissed = input.hiddenIDs[view.GenerationID]
 			views = append(views, view)
 			continue
 		}
@@ -230,9 +218,7 @@ func shoppingListMetaDescription(recipes []ai.Recipe, date string) string {
 
 // shoppingRecipeInput is the card state supplied by the controller or list builder.
 type shoppingRecipeInput struct {
-	ShoppingListHash   string
 	ServerSignedIn     bool
-	Dismissed          bool
 	HasImage           bool
 	WineRecommendation *ai.WineSelection
 }
@@ -245,12 +231,10 @@ func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppin
 	data := shoppingRecipeView{
 		Recipe:             recipe,
 		Hash:               recipe.ComputeHash(),
-		ShoppingListHash:   state.ShoppingListHash,
 		ServerSignedIn:     state.ServerSignedIn,
 		DisplayIngredients: ingredientsForDisplay(recipe.Ingredients, state.WineRecommendation),
 		Badges:             recipeBadges(recipe),
 		InstructionsHTML:   instructionsHTML,
-		Dismissed:          state.Dismissed,
 		HasImage:           state.HasImage,
 		WineRecommendation: state.WineRecommendation,
 	}

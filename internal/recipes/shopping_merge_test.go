@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -81,8 +82,9 @@ func prepareShoppingFinalize(t *testing.T, s *server, p *generatorParams, recipe
 	return hash
 }
 
-func finalizeShoppingRequest(s *server, hash string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/finalize", nil)
+func finalizeShoppingRequest(s *server, hash string, hidden ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/finalize", strings.NewReader(url.Values{"hiddenMeal": hidden}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
 	req.SetPathValue("hash", hash)
 	rr := httptest.NewRecorder()

@@ -43,4 +43,4 @@ Try this in a separate review before PR 2. Keep PR 1 independently usable. If th
 - Include the checked IDs in both Build and Try again, chef using hx-include. Keep the chef note intact. Validate submitted IDs against the current menu on the server and enforce build eligibility there. A failed action must preserve the selection.
 - Check the real UI for pending-to-reviewed swaps, all hidden, restoring the original built list, account changes, and a failed submission. Verify no requests on Hide or Restore beyond normal polling. Check that a new menu starts clean.
 
-A standalone Chrome test using the repository's HTMX 2.0.10 passed reload, a simulated pending-to-ready swap, both submissions, and a second Build with no hidden IDs after Restore. Integration with the application remains untested.
+Chrome integration checks covered polling through completion, reload, switching viewers, all hidden, a failed Build, restoring a built menu, and both submissions. Hide and Restore sent no selection requests.

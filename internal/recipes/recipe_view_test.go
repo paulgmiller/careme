@@ -48,7 +48,7 @@ func TestRecipeViewsRenderInstructionMarkdownListWithinProse(t *testing.T) {
 
 	t.Run("shopping list", func(t *testing.T) {
 		w := httptest.NewRecorder()
-		formatShoppingListHTMLForTest(t.Context(), p, ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, true, hiddenMeals{}, w)
+		formatShoppingListHTMLForTest(t.Context(), p, ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, true, w)
 		html := assertHTTPSuccess(t, w)
 		isValidHTML(t, html)
 		assertInstructionMarkdown(t, html)
@@ -590,7 +590,7 @@ func TestStoreDetailsInRecipeAndShoppingListHeaders(t *testing.T) {
 			for _, shopping := range []bool{false, true} {
 				w := httptest.NewRecorder()
 				if shopping {
-					formatShoppingListHTMLForTest(t.Context(), params, ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, false, hiddenMeals{}, w)
+					formatShoppingListHTMLForTest(t.Context(), params, ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, false, w)
 				} else {
 					writeRecipePage(t.Context(), w, recipeViewInput{params: params, recipe: recipe})
 				}

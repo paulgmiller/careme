@@ -90,18 +90,19 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 	_ = mustGetBody(t, client, srv.URL+"/recipe/"+url.PathEscape(savedHash))
 	dismissedHashes := recipeHashes[1:3]
 
-	// Step 4: use the menu's Hide actions. Profile Save is independent.
-	hide := regexp.MustCompile(`hx-post="(/recipes/[^/"]+/hide[?]h=[^"]+)"`).FindAllStringSubmatch(recipesBody, -1)
+	// Step 4: the browser submits checked meal IDs with Build.
+	hide := regexp.MustCompile(`name="hiddenMeal" value="([^"]+)"`).FindAllStringSubmatch(recipesBody, -1)
 	if len(hide) != len(recipeHashes) {
-		t.Fatalf("expected one Hide action per recipe, got %d", len(hide))
+		t.Fatalf("expected one checkbox per recipe, got %d", len(hide))
 	}
-	for _, action := range hide[1:] {
-		_ = mustPostFormBodyHTMX(t, client, srv.URL+action[1], url.Values{})
+	formHidden := url.Values{}
+	for _, meal := range hide[1:] {
+		formHidden.Add("hiddenMeal", meal[1])
 	}
 
-	// Step 5: finalize using server-side selection.
+	// Step 5: finalize with only the first recipe visible.
 	finalizeURL := srv.URL + "/recipes/" + url.PathEscape(recipesHash) + "/finalize"
-	finalizeRedirect := mustPostFormRedirectHTMX(t, client, finalizeURL, url.Values{})
+	finalizeRedirect := mustPostFormRedirectHTMX(t, client, finalizeURL, formHidden)
 	if !strings.HasPrefix(finalizeRedirect, "/recipes?") {
 		t.Fatalf("expected finalize redirect to /recipes, got %q", finalizeRedirect)
 	}

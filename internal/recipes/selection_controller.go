@@ -21,44 +21,6 @@ import (
 func (s *server) registerSelectionRoutes(mux routing.Registrar) {
 	mux.HandleFunc("POST /recipe/{hash}/save", s.handleSaveRecipe)
 	mux.HandleFunc("POST /recipe/{hash}/dismiss", s.handleDismissRecipe)
-	mux.HandleFunc("POST /recipes/{meal}/hide", s.setHidden(true))
-	mux.HandleFunc("POST /recipes/{meal}/restore", s.setHidden(false))
-}
-
-func (s *server) setHidden(hidden bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		hash := strings.TrimSpace(r.URL.Query().Get(queryArgHash))
-		if !httpx.IsHTMX(r) || hash == "" {
-			http.Error(w, "shopping list required", http.StatusBadRequest)
-			return
-		}
-		user, err := s.storage.FromRequest(ctx, r, s.clerk)
-		if errors.Is(err, auth.ErrNoSession) {
-			redirectHTMXToSignIn(w, r, shoppingListArgs(map[string]string{queryArgHash: hash}))
-			return
-		}
-		if err != nil {
-			httpx.InternalError(ctx, w, err, "unable to load account")
-			return
-		}
-		hiddenIDs, err := s.loadHiddenMeals(ctx, user.ID, hash)
-		if err != nil {
-			httpx.InternalError(ctx, w, err, "failed to load hidden meals")
-			return
-		}
-		id := r.PathValue("meal")
-		if hidden {
-			hiddenIDs[id] = true
-		} else {
-			delete(hiddenIDs, id)
-		}
-		if err := s.saveHiddenMeals(ctx, user.ID, hash, hiddenIDs); err != nil {
-			httpx.InternalError(ctx, w, err, "failed to update hidden meals")
-			return
-		}
-		s.showRecipes(w, r, hash, user)
-	}
 }
 
 func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {

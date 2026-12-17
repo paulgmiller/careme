@@ -41,13 +41,13 @@ func TestFormatShoppingListHTML_ContainsHideAndDetailsButtons(t *testing.T) {
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
 	p := DefaultParams(&loc, time.Now())
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, multiRecipeList, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, multiRecipeList, true, w)
 	html := assertHTTPSuccess(t, w)
 
 	// Verify HTML is valid
 	isValidHTML(t, html)
 
-	if strings.Contains(html, `/save"`) || !strings.Contains(html, `/hide?h=`) {
+	if strings.Contains(html, `/save"`) || strings.Count(html, `name="hiddenMeal"`) != 2 {
 		t.Error("expected only Hide on visible meals")
 	}
 	if !strings.Contains(html, `Hide`) {
@@ -75,8 +75,8 @@ func TestFormatShoppingListHTML_ContainsHideAndDetailsButtons(t *testing.T) {
 	if !strings.Contains(html, `/recipes/`) || !strings.Contains(html, `/regenerate"`) {
 		t.Error("HTML should submit regenerate with POST endpoint")
 	}
-	if !strings.Contains(html, `hx-params="instructions"`) {
-		t.Error("HTML regenerate form should submit only instructions")
+	if strings.Count(html, `hx-include="[name=hiddenMeal]"`) != 2 {
+		t.Error("Build and Try again should both submit hidden meals")
 	}
 
 	// Check that recipes are present with their titles
@@ -103,7 +103,7 @@ func TestShoppingRecipeDetailsRequireIngredientsOrInstructions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p := DefaultParams(&locations.Location{ID: "70000001", Name: "Store"}, time.Now())
 			w := httptest.NewRecorder()
-			formatShoppingListHTMLForTest(t.Context(), p, ai.ShoppingList{Recipes: []ai.Recipe{tt.recipe}}, true, hiddenMeals{}, w)
+			formatShoppingListHTMLForTest(t.Context(), p, ai.ShoppingList{Recipes: []ai.Recipe{tt.recipe}}, true, w)
 			html := assertHTTPSuccess(t, w)
 			if got := strings.Contains(html, `onclick="var d=this.closest('article').querySelector('details');`); got != tt.details {
 				t.Errorf("Details button present = %t, want %t", got, tt.details)
@@ -112,51 +112,6 @@ func TestShoppingRecipeDetailsRequireIngredientsOrInstructions(t *testing.T) {
 				t.Errorf("Details panel present = %t, want %t", got, tt.details)
 			}
 		})
-	}
-}
-
-func TestFormatShoppingListHTML_ShowsRestoreOnlyWhenRecipeHidden(t *testing.T) {
-	t.Parallel()
-	listWithDismissedRecipe := ai.ShoppingList{
-		Recipes: []ai.Recipe{
-			{
-				Title: "Weeknight Noodles", GenerationID: "noodles",
-				Description:  "Fast noodles",
-				Ingredients:  []ai.Ingredient{{Name: "noodles", Quantity: "1 pound", Price: "2.00"}},
-				Instructions: []string{"Step 1"},
-				Health:       "Balanced",
-				DrinkPairing: "Tea",
-			},
-		},
-	}
-
-	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
-	p := DefaultParams(&loc, time.Now())
-	hiddenIDs := hiddenMeals{listWithDismissedRecipe.Recipes[0].GenerationID: true}
-	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, listWithDismissedRecipe, true, hiddenIDs, w)
-	html := assertHTTPSuccess(t, w)
-
-	if !strings.Contains(html, `/restore?h=`) {
-		t.Error("hidden recipe should show a restore action")
-	}
-	if strings.Contains(html, `/hide?h=`) {
-		t.Error("hidden recipe should not show an active hide action")
-	}
-	if !strings.Contains(html, `Restore`) {
-		t.Error("hidden recipe should show restore action")
-	}
-	if strings.Contains(html, `Hide`) {
-		t.Error("hidden recipe should not show hide action")
-	}
-	if strings.Contains(html, `Dismissed`) {
-		t.Error("hidden recipe should not show dismissed status text")
-	}
-	if strings.Contains(html, `✓ Added`) {
-		t.Error("hidden recipe should not show added status text")
-	}
-	if strings.Contains(html, `Details`) {
-		t.Error("hidden recipe should not show details action")
 	}
 }
 
@@ -178,7 +133,7 @@ func TestFormatShoppingListHTML_SignedOutShowsBuild(t *testing.T) {
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
 	p := DefaultParams(&loc, time.Now())
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, list, false, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, false, w)
 	html := assertHTTPSuccess(t, w)
 
 	if strings.Contains(html, `type="radio"`) {

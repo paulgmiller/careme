@@ -50,7 +50,7 @@ func TestFormatShoppingListHTML_ValidHTML(t *testing.T) {
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
 	p := DefaultParams(&loc, time.Now())
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, list, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, true, w)
 	html := assertHTTPSuccess(t, w)
 	isValidHTML(t, html)
 	for _, want := range []string{"⏱️", "Total time:", "35 min", "👥", "Servings:", "4 servings", "💵", "Estimated total cost:", "$21", "❤️", "Calories per serving:", "540 cal", "🍳", "Stovetop", "♨️", "Oven", "❓", "Other", "Health:", "Brown rice adds fiber"} {
@@ -81,7 +81,7 @@ func TestFormatShoppingListHTML_ValidHTML(t *testing.T) {
 	}
 	assert.Contains(t, html, `href="/temperature-guide"`)
 	assert.Contains(t, html, `>See the temperature guide</a>`)
-	assert.NotContains(t, html, `id="finalize-help"`)
+	assert.Contains(t, html, `id="finalize-help" hidden`)
 	assert.Contains(t, html, `/finalize"`)
 	if !strings.Contains(html, "chef@example.com") {
 		t.Error("shopping list HTML should render signed-in account widget")
@@ -107,7 +107,7 @@ func TestFormatShoppingListHTML_ChefNotesUsesPreviousInstructionsAsPlaceholder(t
 	p.Instructions = "make it vegetarian"
 	w := httptest.NewRecorder()
 
-	formatShoppingListHTMLForTest(t.Context(), p, list, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, true, w)
 
 	html := assertHTTPSuccess(t, w)
 	assert.Contains(t, html, `name="instructions"`)
@@ -123,7 +123,7 @@ func TestFormatShoppingListHTML_ChefNotesUsesMenuPlanSuggestionWithoutPreviousIn
 	menuList.Plan = &ai.MenuPlan{ChefNoteSuggestion: "make the quail faster."}
 	w := httptest.NewRecorder()
 
-	formatShoppingListHTMLForTest(t.Context(), p, menuList, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, menuList, true, w)
 
 	html := assertHTTPSuccess(t, w)
 	assert.Contains(t, html, `name="instructions"`)
@@ -136,7 +136,7 @@ func TestFormatShoppingListHTML_ChefNotesUsesEmptyWithoutMenuPlanSuggestions(t *
 	p := DefaultParams(&loc, time.Now())
 	w := httptest.NewRecorder()
 
-	formatShoppingListHTMLForTest(t.Context(), p, list, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, true, w)
 
 	html := assertHTTPSuccess(t, w)
 	assert.Contains(t, html, `name="instructions"`)
@@ -152,7 +152,7 @@ func TestFormatShoppingListHTML_UsesTodaysIngredientsForOldList(t *testing.T) {
 	p := DefaultParams(&loc, time.Date(2026, time.January, 12, 0, 0, 0, 0, time.UTC))
 	w := httptest.NewRecorder()
 
-	formatShoppingListHTMLForTest(t.Context(), p, list, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, true, w)
 
 	html := assertHTTPSuccess(t, w)
 	assert.Contains(t, html, `method="POST"`)
@@ -191,7 +191,7 @@ func TestFormatShoppingListHTML_WeeklyIngredientsStayFreshUntilNextWeek(t *testi
 				t.Run(tt.name, func(t *testing.T) {
 					withNow(t, tt.now)
 					w := httptest.NewRecorder()
-					formatShoppingListHTMLForTest(t.Context(), p, list, true, hiddenMeals{}, w)
+					formatShoppingListHTMLForTest(t.Context(), p, list, true, w)
 					html := assertHTTPSuccess(t, w)
 					assert.Equal(t, tt.old, strings.Contains(html, "Using ingredients from"))
 					assert.Equal(t, tt.old, strings.Contains(html, "Use today's ingredients"))
@@ -211,7 +211,7 @@ func TestFormatShoppingListHTML_UsesRegenerateForRecentList(t *testing.T) {
 	p := DefaultParams(&loc, time.Date(2026, time.January, 15, 0, 0, 0, 0, time.UTC))
 	w := httptest.NewRecorder()
 
-	formatShoppingListHTMLForTest(t.Context(), p, list, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, true, w)
 
 	html := assertHTTPSuccess(t, w)
 	assert.Contains(t, html, `method="POST"`)
@@ -231,7 +231,7 @@ func TestFormatShoppingListHTML_ShowsLocationWithoutDateWhenFresh(t *testing.T) 
 	p := DefaultParams(&loc, time.Date(2026, time.January, 25, 0, 0, 0, 0, time.UTC))
 	w := httptest.NewRecorder()
 
-	formatShoppingListHTMLForTest(t.Context(), p, list, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, true, w)
 
 	html := assertHTTPSuccess(t, w)
 	assert.Contains(t, html, `Location: <span class="font-semibold text-brand-700">Store</span>`)
@@ -254,7 +254,6 @@ func TestFormatShoppingListHTML_ShowsCampaignHelpMessage(t *testing.T) {
 		recipeImages:        nil,
 		currentUser:         renderTestUser(true),
 		hash:                p.Hash(),
-		hiddenIDs:           hiddenMeals{},
 		helpMessage:         "Save two dinners before building your shopping list.",
 		pendingInstructions: "",
 		progress:            shoppingProgress{},
@@ -291,10 +290,9 @@ func TestFormatShoppingListHTML_HidesShoppingListBeforeBuild(t *testing.T) {
 	}
 	shoppingList := ai.ShoppingList{Recipes: []ai.Recipe{addedRecipe, unaddedRecipe}}
 	p := DefaultParams(&loc, time.Date(2026, time.January, 25, 0, 0, 0, 0, time.UTC))
-	hiddenIDs := hiddenMeals{}
 
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, shoppingList, true, hiddenIDs, w)
+	formatShoppingListHTMLForTest(t.Context(), p, shoppingList, true, w)
 	html := assertHTTPSuccess(t, w)
 
 	isValidHTML(t, html)
@@ -322,7 +320,7 @@ func TestFormatShoppingListHTML_IncludesClarityScript(t *testing.T) {
 	})
 	templates.Clarityproject = "test456"
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, list, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, true, w)
 	assertHTTPSuccess(t, w)
 	if !bytes.Contains(w.Body.Bytes(), []byte("www.clarity.ms/tag/")) {
 		t.Error("HTML should contain Clarity script URL")
@@ -347,7 +345,7 @@ func TestFormatShoppingListHTML_IncludesClaritySessionID(t *testing.T) {
 	ctx := logsetup.WithSessionID(t.Context(), "sess-123")
 
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(ctx, p, list, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(ctx, p, list, true, w)
 	assertHTTPSuccess(t, w)
 	if !bytes.Contains(w.Body.Bytes(), []byte(`window.clarity("identify", "sess-123", "sess-123")`)) {
 		t.Error("HTML should include Clarity identify call with session id")
@@ -364,7 +362,7 @@ func TestFormatShoppingListHTML_NoClarityWhenEmpty(t *testing.T) {
 	})
 	templates.Clarityproject = ""
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, list, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, true, w)
 	assertHTTPSuccess(t, w)
 	if bytes.Contains(w.Body.Bytes(), []byte("clarity.ms")) {
 		t.Error("HTML should not contain Clarity script when project ID is empty")
@@ -382,7 +380,7 @@ func TestFormatShoppingListHTML_IncludesGoogleTagManagerScript(t *testing.T) {
 	})
 	templates.GoogleTagManagerID = "GTM-ABC123"
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, list, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, true, w)
 	assertHTTPSuccess(t, w)
 	if !bytes.Contains(w.Body.Bytes(), []byte("www.googletagmanager.com/gtm.js?id=")) {
 		t.Error("HTML should contain Google Tag Manager script URL")
@@ -407,7 +405,7 @@ func TestFormatShoppingListHTML_NoGoogleTagWhenEmpty(t *testing.T) {
 	})
 	templates.GoogleTagManagerID = ""
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, list, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, true, w)
 	assertHTTPSuccess(t, w)
 	if bytes.Contains(w.Body.Bytes(), []byte("googletagmanager.com")) {
 		t.Error("HTML should not contain Google Tag Manager script when tag ID is empty")
@@ -419,7 +417,7 @@ func TestFormatShoppingListHTML_HomePageLink(t *testing.T) {
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
 	p := DefaultParams(&loc, time.Now())
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, list, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, true, w)
 	html := assertHTTPSuccess(t, w)
 
 	// Verify "Careme" is a link to home page
@@ -449,7 +447,7 @@ func TestShoppingCardDetailsIndependentOfReadiness(t *testing.T) {
 					t.Fatal(err)
 				}
 				assert.Equal(t, content != "none", strings.Contains(body.String(), "<details"))
-				assert.Contains(t, body.String(), `hx-post="/recipes/dinner/hide?h=`)
+				assert.Contains(t, body.String(), `name="hiddenMeal" value="dinner"`)
 				assert.NotContains(t, body.String(), `/save"`)
 				assert.Equal(t, ready, strings.Contains(body.String(), `href="/recipe/`+view.Hash+`"`))
 			})
@@ -477,7 +475,7 @@ func TestFormatShoppingListHTML_ShowsBuildButHidesSelectionWhenSignedOut(t *test
 	}
 
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, multiRecipeList, false, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, multiRecipeList, false, w)
 	html := assertHTTPSuccess(t, w)
 
 	isValidHTML(t, html)
@@ -485,7 +483,7 @@ func TestFormatShoppingListHTML_ShowsBuildButHidesSelectionWhenSignedOut(t *test
 		t.Error("shopping list HTML should expose regenerate endpoint when signed out")
 	}
 	assert.NotContains(t, html, `/save"`)
-	assert.NotContains(t, html, `/hide?h=`)
+	assert.NotContains(t, html, `name="hiddenMeal"`)
 	assert.Contains(t, html, `/finalize"`)
 	if strings.Contains(html, `/recipe/`) && strings.Contains(html, `/wine?view=shopping`) {
 		t.Error("shopping list HTML should not expose shopping wine endpoint when signed out")
@@ -526,7 +524,7 @@ func TestFormatShoppingListHTML_AllowsIngredientWithoutPrice(t *testing.T) {
 		},
 	}
 
-	formatShoppingListHTMLForTest(t.Context(), p, listWithoutPrice, true, hiddenMeals{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, listWithoutPrice, true, w)
 	html := assertHTTPSuccess(t, w)
 
 	isValidHTML(t, html)
@@ -555,7 +553,6 @@ func TestFormatShoppingListHTML_RendersRecipeImageInResponsiveQuarterWidthColumn
 		recipeImages:        map[string]bool{recipeHash: true},
 		currentUser:         renderTestUser(true),
 		hash:                p.Hash(),
-		hiddenIDs:           hiddenMeals{},
 		helpMessage:         "",
 		pendingInstructions: "",
 		progress:            shoppingProgress{},
@@ -593,7 +590,6 @@ func TestFormatShoppingListHTMLForHash_RendersWineOnlyInDetails(t *testing.T) {
 		},
 	}
 	wineHash := multi.Recipes[0].ComputeHash()
-	hiddenIDs := hiddenMeals{}
 	w := httptest.NewRecorder()
 	writeShoppingListPage(t.Context(), w, shoppingListViewInput{
 		params: p,
@@ -610,7 +606,6 @@ func TestFormatShoppingListHTMLForHash_RendersWineOnlyInDetails(t *testing.T) {
 		recipeImages:        nil,
 		currentUser:         renderTestUser(true),
 		hash:                p.Hash(),
-		hiddenIDs:           hiddenIDs,
 		helpMessage:         "",
 		pendingInstructions: "",
 		progress:            shoppingProgress{},
