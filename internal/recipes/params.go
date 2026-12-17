@@ -34,6 +34,9 @@ type generatorParams struct {
 	Saved     []ai.Recipe `json:"saved_recipes,omitempty"`
 	Dismissed []ai.Recipe `json:"dismissed_recipes,omitempty"`
 
+	// Pending meals continue under their original generation IDs until review finishes.
+	Pending []ai.RecipePlan `json:"pending,omitempty"`
+
 	// regeneration-only context from the origin params; not hashed
 	PriorSavedHashes               []string `json:"-"`
 	PreviousMenuPlanResponseID     string   `json:"previous_menu_plan_response_id,omitempty"`
@@ -69,6 +72,9 @@ func (g *generatorParams) Hash() string {
 	}
 	for _, dismissed := range g.Dismissed {
 		lo.Must(io.WriteString(fnv, "dismissed"+dismissed.ComputeHash()))
+	}
+	for _, meal := range g.Pending {
+		lo.Must(io.WriteString(fnv, "pending"+meal.GenerationID))
 	}
 	return base64.RawURLEncoding.EncodeToString(fnv.Sum(nil))
 }

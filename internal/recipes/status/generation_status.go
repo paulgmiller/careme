@@ -168,6 +168,30 @@ func (ss *Store) recipe(ctx context.Context, id string) (RecipeProgress, error) 
 	return progress, nil
 }
 
+// WaitOnGeneration returns a reviewed hash or waits for the original worker.
+func (ss *Store) WaitOnGeneration(ctx context.Context, id string) (string, error) {
+	for {
+		progress, err := ss.recipe(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		if progress.Reviewed {
+			return progress.RecipeHash, nil
+		}
+		if progress.Error != "" {
+			return "", fmt.Errorf("meal %s failed: %s", id, progress.Error)
+		}
+		if ss.now().Sub(progress.StartedAt) >= recipeGenerationTimeout {
+			return "", fmt.Errorf("meal %s timed out", id)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 // Plan initializes progress before the menu becomes visible.
 func (ss *Store) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error {
 	stored, err := ss.load(ctx, hash)

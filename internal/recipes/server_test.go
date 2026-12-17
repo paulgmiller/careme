@@ -592,6 +592,7 @@ func TestHandleGenerate_GuestStartsAllowanceWhenShoppingListCookieMissing(t *tes
 	req.AddCookie(&http.Cookie{Name: "some_other_cookie", Value: "present"})
 	rr := httptest.NewRecorder()
 
+	t.Cleanup(s.Wait)
 	s.handleGenerate(rr, req)
 
 	require.Equal(t, http.StatusSeeOther, rr.Code)
@@ -2578,7 +2579,7 @@ func TestParamsForAction_DropsOldDismissals(t *testing.T) {
 
 	list, err := s.FromCache(t.Context(), originHash)
 	require.NoError(t, err)
-	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "make it vegetarian", list)
+	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "make it vegetarian", list, nil)
 	if err != nil {
 		t.Fatalf("paramsForAction failed: %v", err)
 	}
@@ -2622,7 +2623,7 @@ func TestParamsForAction_UsesCurrentMenuSelection(t *testing.T) {
 
 	list, err := s.FromCache(t.Context(), originHash)
 	require.NoError(t, err)
-	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "", list)
+	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "", list, nil)
 	if err != nil {
 		t.Fatalf("paramsForAction failed: %v", err)
 	}
