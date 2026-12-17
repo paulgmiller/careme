@@ -191,7 +191,7 @@ func TestShoppingRecipeDOMIDsExcludeHashPadding(t *testing.T) {
 	require.True(t, strings.HasSuffix(hash, "=="), "regression requires a padded hash")
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
 	rr := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, true, recipeSelection{}, rr)
+	formatShoppingListHTMLForTest(t.Context(), p, ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, true, hiddenMeals{}, rr)
 	require.Equal(t, http.StatusOK, rr.Code)
 	body := rr.Body.String()
 	assert.Contains(t, body, `id="shopping-recipe-`+strings.TrimRight(hash, "=")+`"`)
@@ -286,10 +286,10 @@ func TestHandleRegenerateRejectsUnknownDismissal(t *testing.T) {
 	soup := ai.Recipe{Title: "Soup"}
 	for _, tc := range []struct {
 		name   string
-		hidden recipeSelection
+		hidden hiddenMeals
 	}{
-		{"only unknown", recipeSelection{"unknown": true}},
-		{"mixed", recipeSelection{soup.ComputeHash(): true, "unknown": true}},
+		{"only unknown", hiddenMeals{"unknown": true}},
+		{"mixed", hiddenMeals{soup.ComputeHash(): true, "unknown": true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -300,7 +300,7 @@ func TestHandleRegenerateRejectsUnknownDismissal(t *testing.T) {
 			require.NoError(t, s.SaveParams(ctx, p))
 			list := &ai.ShoppingList{Recipes: []ai.Recipe{soup, {Title: "Salad"}}, Plan: &ai.MenuPlan{ResponseID: "menu"}}
 			require.NoError(t, s.SaveShoppingList(ctx, list, hash))
-			require.NoError(t, s.saveRecipeSelection(ctx, "mock-clerk-user-id", hash, tc.hidden))
+			require.NoError(t, s.saveHiddenMeals(ctx, "mock-clerk-user-id", hash, tc.hidden))
 
 			req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/regenerate", nil)
 			req.SetPathValue("hash", hash)
@@ -321,10 +321,10 @@ func TestPlanDismissalSurvivesCompletion(t *testing.T) {
 	meal := ai.RecipePlan{GenerationID: "soup", Cuisine: "Thai", DishFormat: "soup", AnchorIngredient: "tofu", SideVegetable: "broccoli"}
 	recipe := ai.Recipe{Title: "Final soup", PlanHash: meal.GenerationID}
 	list := ai.ShoppingList{Recipes: []ai.Recipe{recipe}, Plan: &ai.MenuPlan{Plans: []ai.RecipePlan{meal}}}
-	selection := recipeSelection{meal.GenerationID: true}
-	require.NoError(t, s.saveRecipeSelection(ctx, "user", p.Hash(), selection))
+	hiddenIDs := hiddenMeals{meal.GenerationID: true}
+	require.NoError(t, s.saveHiddenMeals(ctx, "user", p.Hash(), hiddenIDs))
 	require.NoError(t, s.SaveShoppingList(ctx, &list, p.Hash()))
-	views, err := shoppingRecipeViews(shoppingListViewInput{list: list, selection: selection})
+	views, err := shoppingRecipeViews(shoppingListViewInput{list: list, hiddenIDs: hiddenIDs})
 	require.NoError(t, err)
 	require.True(t, views[0].Dismissed)
 	require.False(t, views[0].Pending)
@@ -390,9 +390,9 @@ func TestHidePlannedMeal(t *testing.T) {
 	restored := menuAction(t, s, hash, "soup", "restore")
 	assert.Contains(t, restored, `href="/recipe/`+soup.ComputeHash())
 	assert.NotContains(t, restored, `hx-trigger="every 1s"`)
-	selection, err := s.loadRecipeSelection(ctx, "mock-clerk-user-id", hash)
+	hiddenIDs, err := s.loadHiddenMeals(ctx, "mock-clerk-user-id", hash)
 	require.NoError(t, err)
-	assert.Equal(t, recipeSelection{"salad": true}, selection)
+	assert.Equal(t, hiddenMeals{"salad": true}, hiddenIDs)
 	user, err := s.storage.GetByID("mock-clerk-user-id")
 	require.NoError(t, err)
 	assert.Empty(t, user.LastRecipes)
@@ -412,7 +412,7 @@ func TestRegenerateFromSavedPlan(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.generationStatuses.Start(ctx, hash, ""))
 	require.NoError(t, s.generationStatuses.(*status.Store).Plan(ctx, hash, plans))
-	require.NoError(t, s.saveRecipeSelection(ctx, "mock-clerk-user-id", hash, recipeSelection{meal.GenerationID: true}))
+	require.NoError(t, s.saveHiddenMeals(ctx, "mock-clerk-user-id", hash, hiddenMeals{meal.GenerationID: true}))
 	req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/regenerate?instructions=vegetarian", nil)
 	req.SetPathValue("hash", hash)
 	rr := httptest.NewRecorder()

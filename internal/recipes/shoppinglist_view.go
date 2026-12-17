@@ -99,7 +99,7 @@ type shoppingListViewInput struct {
 	recipeImages         map[string]bool
 	currentUser          *utypes.User
 	hash                 string
-	selection            recipeSelection
+	hiddenIDs            hiddenMeals
 	helpMessage          string
 	pendingInstructions  string
 	progress             shoppingProgress
@@ -178,7 +178,7 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 		view, err := newShoppingRecipeView(recipe, shoppingRecipeInput{
 			ShoppingListHash:   input.hash,
 			ServerSignedIn:     input.currentUser != nil,
-			Dismissed:          input.selection[id],
+			Dismissed:          input.hiddenIDs[id],
 			HasImage:           input.recipeImages[hash],
 			WineRecommendation: input.wineRecommendations[hash],
 		})
@@ -199,7 +199,7 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 		if meal.RecipeHash == "" {
 			view := pendingRecipeView(meal.Plan, input.hash)
 			view.ServerSignedIn = input.currentUser != nil
-			view.Dismissed = input.selection[view.Hash]
+			view.Dismissed = input.hiddenIDs[view.Hash]
 			views = append(views, view)
 			continue
 		}
@@ -210,7 +210,7 @@ func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, err
 		views = append(views, view)
 	}
 	for _, recipe := range recipes {
-		view, err := viewForRecipe(recipe, true, mealID(recipe))
+		view, err := viewForRecipe(recipe, true, generationIDOrRecipeHash(recipe))
 		if err != nil {
 			return nil, err
 		}

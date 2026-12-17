@@ -41,7 +41,7 @@ func TestFormatShoppingListHTML_ContainsHideAndDetailsButtons(t *testing.T) {
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
 	p := DefaultParams(&loc, time.Now())
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, multiRecipeList, true, recipeSelection{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, multiRecipeList, true, hiddenMeals{}, w)
 	html := assertHTTPSuccess(t, w)
 
 	// Verify HTML is valid
@@ -103,7 +103,7 @@ func TestShoppingRecipeDetailsRequireIngredientsOrInstructions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p := DefaultParams(&locations.Location{ID: "70000001", Name: "Store"}, time.Now())
 			w := httptest.NewRecorder()
-			formatShoppingListHTMLForTest(t.Context(), p, ai.ShoppingList{Recipes: []ai.Recipe{tt.recipe}}, true, recipeSelection{}, w)
+			formatShoppingListHTMLForTest(t.Context(), p, ai.ShoppingList{Recipes: []ai.Recipe{tt.recipe}}, true, hiddenMeals{}, w)
 			html := assertHTTPSuccess(t, w)
 			if got := strings.Contains(html, `onclick="var d=this.closest('article').querySelector('details');`); got != tt.details {
 				t.Errorf("Details button present = %t, want %t", got, tt.details)
@@ -132,9 +132,9 @@ func TestFormatShoppingListHTML_ShowsRestoreOnlyWhenRecipeHidden(t *testing.T) {
 
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
 	p := DefaultParams(&loc, time.Now())
-	selection := recipeSelection{listWithDismissedRecipe.Recipes[0].ComputeHash(): true}
+	hiddenIDs := hiddenMeals{listWithDismissedRecipe.Recipes[0].ComputeHash(): true}
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, listWithDismissedRecipe, true, selection, w)
+	formatShoppingListHTMLForTest(t.Context(), p, listWithDismissedRecipe, true, hiddenIDs, w)
 	html := assertHTTPSuccess(t, w)
 
 	if !strings.Contains(html, `/restore?h=`) {
@@ -178,7 +178,7 @@ func TestFormatShoppingListHTML_SignedOutShowsBuild(t *testing.T) {
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
 	p := DefaultParams(&loc, time.Now())
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, list, false, recipeSelection{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, false, hiddenMeals{}, w)
 	html := assertHTTPSuccess(t, w)
 
 	if strings.Contains(html, `type="radio"`) {

@@ -240,9 +240,9 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 		return nil, fmt.Errorf("failed to load recipe parameters: %w", err)
 	}
 
-	remaining, err := io.loadRecipeSelection(ctx, userID, hash)
+	unresolvedDismissals, err := io.loadHiddenMeals(ctx, userID, hash)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load recipe selection: %w", err)
+		return nil, fmt.Errorf("failed to load hidden meals: %w", err)
 	}
 
 	params := *baseParams
@@ -254,24 +254,31 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	}
 	params.Saved = nil
 	params.Dismissed = nil
+
+	// Prefer the finished recipe, even if the user hid it while it was still
+	// cooking. This way the chef gets the final recipe title.
 	for _, recipe := range currentList.Recipes {
-		id := mealID(recipe)
-		if remaining[id] {
+		id := generationIDOrRecipeHash(recipe)
+		if unresolvedDismissals[id] {
 			params.Dismissed = append(params.Dismissed, recipe)
-			delete(remaining, id)
+			// The plan uses the same generation ID. Skip its preview below.
+			delete(unresolvedDismissals, id)
 		} else {
 			params.Saved = append(params.Saved, recipe)
 		}
 	}
-	if len(remaining) > 0 && currentList.Plan != nil {
+
+	// For hidden meals that aren't ready yet, use the menu plan's preview
+	// so the chef knows what to replace.
+	if len(unresolvedDismissals) > 0 && currentList.Plan != nil {
 		for _, plan := range currentList.Plan.Plans {
-			if remaining[plan.GenerationID] {
+			if unresolvedDismissals[plan.GenerationID] {
 				params.Dismissed = append(params.Dismissed, *plannedRecipe(plan))
-				delete(remaining, plan.GenerationID)
+				delete(unresolvedDismissals, plan.GenerationID)
 			}
 		}
 	}
-	for id := range remaining {
+	for id := range unresolvedDismissals {
 		return nil, fmt.Errorf("cannot resolve dismissed hash %q for shopping list %q", id, hash)
 	}
 	return &params, nil
@@ -485,13 +492,13 @@ func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *g
 func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListViewInput) (shoppingListPageView, error) {
 	ctx := r.Context()
 	if input.currentUser != nil {
-		selection, err := s.loadRecipeSelection(ctx, input.currentUser.ID, input.hash)
+		hiddenIDs, err := s.loadHiddenMeals(ctx, input.currentUser.ID, input.hash)
 		if err != nil {
-			return shoppingListPageView{}, fmt.Errorf("load recipe selection: %w", err)
+			return shoppingListPageView{}, fmt.Errorf("load hidden meals: %w", err)
 		}
-		input.selection = selection
+		input.hiddenIDs = hiddenIDs
 	}
-	if len(input.selection) == 0 {
+	if len(input.hiddenIDs) == 0 {
 		purchases, err := s.cachedShoppingPurchases(ctx, input.hash)
 		if err != nil && !errors.Is(err, cache.ErrNotFound) {
 			return shoppingListPageView{}, fmt.Errorf("load shopping purchases: %w", err)

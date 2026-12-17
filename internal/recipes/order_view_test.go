@@ -183,7 +183,7 @@ func TestDismissOnPreparedShoppingList(t *testing.T) {
 	hash := httptest.NewRequest(http.MethodGet, url, nil).URL.Query().Get("h")
 	selectRecipe := func(recipe ai.Recipe, action string) string {
 		t.Helper()
-		return menuAction(t, s, hash, mealID(recipe), action)
+		return menuAction(t, s, hash, generationIDOrRecipeHash(recipe), action)
 	}
 	require.Contains(t, page(url), "Shop on Instacart")
 	require.Len(t, orderItems, 2)

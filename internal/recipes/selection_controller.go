@@ -42,19 +42,19 @@ func (s *server) setHidden(hidden bool) http.HandlerFunc {
 			httpx.InternalError(ctx, w, err, "unable to load account")
 			return
 		}
-		selection, err := s.loadRecipeSelection(ctx, user.ID, hash)
+		hiddenIDs, err := s.loadHiddenMeals(ctx, user.ID, hash)
 		if err != nil {
-			httpx.InternalError(ctx, w, err, "failed to load recipe selection")
+			httpx.InternalError(ctx, w, err, "failed to load hidden meals")
 			return
 		}
 		id := r.PathValue("meal")
 		if hidden {
-			selection[id] = true
+			hiddenIDs[id] = true
 		} else {
-			delete(selection, id)
+			delete(hiddenIDs, id)
 		}
-		if err := s.saveRecipeSelection(ctx, user.ID, hash, selection); err != nil {
-			httpx.InternalError(ctx, w, err, "failed to update recipe selection")
+		if err := s.saveHiddenMeals(ctx, user.ID, hash, hiddenIDs); err != nil {
+			httpx.InternalError(ctx, w, err, "failed to update hidden meals")
 			return
 		}
 		s.showRecipes(w, r, hash, user)

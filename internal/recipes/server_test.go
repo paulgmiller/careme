@@ -333,7 +333,7 @@ func TestHandleRecipes_ShowsHiddenAndVisibleMeals(t *testing.T) {
 		Recipes: []ai.Recipe{savedRecipe, dismissedRecipe},
 	}, originHash))
 
-	require.NoError(t, s.saveRecipeSelection(t.Context(), "mock-clerk-user-id", originHash, recipeSelection{
+	require.NoError(t, s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenMeals{
 		dismissedRecipe.ComputeHash(): true,
 	}))
 
@@ -1793,9 +1793,9 @@ func TestHandleRecipes_ReturnAfterSignInDoesNotSaveRecipe(t *testing.T) {
 	s.handleRecipes(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code)
-	selection, err := s.loadRecipeSelection(t.Context(), "mock-clerk-user-id", hash)
+	hiddenIDs, err := s.loadHiddenMeals(t.Context(), "mock-clerk-user-id", hash)
 	require.NoError(t, err)
-	require.Empty(t, selection)
+	require.Empty(t, hiddenIDs)
 	user, err := storage.GetByID("mock-clerk-user-id")
 	require.NoError(t, err)
 	require.Empty(t, user.LastRecipes)
@@ -1828,7 +1828,7 @@ func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	saveRecipesForOrigin(t, s, originHash, recipe)
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, originHash))
 
-	require.NoError(t, s.saveRecipeSelection(t.Context(), "mock-clerk-user-id", originHash, recipeSelection{recipeHash: true}))
+	require.NoError(t, s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenMeals{recipeHash: true}))
 	form := url.Values{"h": {originHash}}
 	req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/save", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1843,7 +1843,7 @@ func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	require.Contains(t, rr.Body.String(), `class="recipe-save-action"`)
 	require.Contains(t, rr.Body.String(), `Dismiss`)
 	require.JSONEq(t, `{"careme:saved-recipes-changed":{},"careme:recipe-saved":{}}`, rr.Header().Get("HX-Trigger"))
-	hidden, err := s.loadRecipeSelection(t.Context(), "mock-clerk-user-id", originHash)
+	hidden, err := s.loadHiddenMeals(t.Context(), "mock-clerk-user-id", originHash)
 	require.NoError(t, err)
 	assert.True(t, hidden[recipeHash], "standalone Save must not restore the menu card")
 	require.NotContains(t, rr.Body.String(), `id="recipe-image-panel"`)
@@ -2062,11 +2062,11 @@ func TestHandleRegenerate_UsesServerSideSelectionAndRedirects(t *testing.T) {
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
 
-	selection := recipeSelection{
+	hiddenIDs := hiddenMeals{
 		dismissedRecipe.ComputeHash(): true,
 	}
-	if err := s.saveRecipeSelection(t.Context(), "mock-clerk-user-id", originHash, selection); err != nil {
-		t.Fatalf("failed to save selection: %v", err)
+	if err := s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenIDs); err != nil {
+		t.Fatalf("failed to save hidden meals: %v", err)
 	}
 
 	form := url.Values{"instructions": {"make it vegetarian"}}
@@ -2505,11 +2505,11 @@ func TestHandleFinalize_UsesServerSideSelection(t *testing.T) {
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
 
-	selection := recipeSelection{
+	hiddenIDs := hiddenMeals{
 		dismissedRecipe.ComputeHash(): true,
 	}
-	if err := s.saveRecipeSelection(t.Context(), "mock-clerk-user-id", originHash, selection); err != nil {
-		t.Fatalf("failed to save selection: %v", err)
+	if err := s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenIDs); err != nil {
+		t.Fatalf("failed to save hidden meals: %v", err)
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/recipes/"+originHash+"/finalize", nil)
@@ -2613,10 +2613,10 @@ func TestParamsForAction_UsesCurrentMenuSelection(t *testing.T) {
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
 
-	if err := s.saveRecipeSelection(t.Context(), "user-1", originHash, recipeSelection{
+	if err := s.saveHiddenMeals(t.Context(), "user-1", originHash, hiddenMeals{
 		savedRecipe.ComputeHash(): true,
 	}); err != nil {
-		t.Fatalf("failed to save selection: %v", err)
+		t.Fatalf("failed to save hidden meals: %v", err)
 	}
 
 	list, err := s.FromCache(t.Context(), originHash)

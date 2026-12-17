@@ -11,12 +11,13 @@ import (
 	"careme/internal/cache"
 )
 
-const recipeSelectionCachePrefix = "hidden_meals/"
+const hiddenMealsCachePrefix = "hidden_meals/"
 
 // Only hidden meals are stored. All other meals are included by default.
-type recipeSelection map[string]bool
+type hiddenMeals map[string]bool
 
-func mealID(recipe ai.Recipe) string {
+// Recipe.PlanHash stores the generation ID from the original recipe plan.
+func generationIDOrRecipeHash(recipe ai.Recipe) string {
 	if recipe.PlanHash != "" {
 		return recipe.PlanHash
 	}
@@ -24,37 +25,37 @@ func mealID(recipe ai.Recipe) string {
 	return recipe.ComputeHash()
 }
 
-func recipeSelectionKey(userID, originHash string) string {
-	return fmt.Sprintf("%s%s/%s", recipeSelectionCachePrefix, strings.TrimSpace(userID), strings.TrimSpace(originHash))
+func hiddenMealsKey(userID, originHash string) string {
+	return fmt.Sprintf("%s%s/%s", hiddenMealsCachePrefix, strings.TrimSpace(userID), strings.TrimSpace(originHash))
 }
 
-func (rio recipeio) loadRecipeSelection(ctx context.Context, userID, originHash string) (recipeSelection, error) {
-	reader, err := rio.Cache.Get(ctx, recipeSelectionKey(userID, originHash))
+func (rio recipeio) loadHiddenMeals(ctx context.Context, userID, originHash string) (hiddenMeals, error) {
+	reader, err := rio.Cache.Get(ctx, hiddenMealsKey(userID, originHash))
 	if err != nil {
 		if errors.Is(err, cache.ErrNotFound) {
-			return recipeSelection{}, nil
+			return hiddenMeals{}, nil
 		}
-		return recipeSelection{}, err
+		return hiddenMeals{}, err
 	}
 	defer func() {
 		_ = reader.Close()
 	}()
 
-	var selection recipeSelection
-	if err := json.NewDecoder(reader).Decode(&selection); err != nil {
-		return recipeSelection{}, fmt.Errorf("failed to decode recipe selection: %w", err)
+	var hiddenIDs hiddenMeals
+	if err := json.NewDecoder(reader).Decode(&hiddenIDs); err != nil {
+		return hiddenMeals{}, fmt.Errorf("failed to decode hidden meals: %w", err)
 	}
-	return selection, nil
+	return hiddenIDs, nil
 }
 
-func (rio recipeio) saveRecipeSelection(ctx context.Context, userID, originHash string, selection recipeSelection) error {
-	body, err := json.Marshal(selection)
+func (rio recipeio) saveHiddenMeals(ctx context.Context, userID, originHash string, hiddenIDs hiddenMeals) error {
+	body, err := json.Marshal(hiddenIDs)
 	if err != nil {
-		return fmt.Errorf("failed to marshal recipe selection: %w", err)
+		return fmt.Errorf("failed to marshal hidden meals: %w", err)
 	}
 	// good place for etags :)
-	if err := rio.Cache.Put(ctx, recipeSelectionKey(userID, originHash), string(body), cache.Unconditional()); err != nil {
-		return fmt.Errorf("failed to save recipe selection: %w", err)
+	if err := rio.Cache.Put(ctx, hiddenMealsKey(userID, originHash), string(body), cache.Unconditional()); err != nil {
+		return fmt.Errorf("failed to save hidden meals: %w", err)
 	}
 	return nil
 }
