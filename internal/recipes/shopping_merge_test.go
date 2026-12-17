@@ -78,7 +78,6 @@ func prepareShoppingFinalize(t *testing.T, s *server, p *generatorParams, recipe
 		require.NoError(t, s.saveWine(t.Context(), recipe.ComputeHash(), &ai.WineSelection{Wines: []ai.Ingredient{}}))
 	}
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: recipes}, hash))
-	require.NoError(t, s.saveRecipeSelection(t.Context(), "mock-clerk-user-id", hash, recipeSelection{SavedHashes: []string{recipes[0].ComputeHash()}}))
 	return hash
 }
 
@@ -97,6 +96,7 @@ func TestFinalizeRetriesMergeFailure(t *testing.T) {
 	recipe := ai.Recipe{Title: "Dinner", Ingredients: []ai.Ingredient{{Name: "Garlic", Quantity: "1 clove"}}}
 	hash := prepareShoppingFinalize(t, s, p, recipe)
 	p.Saved = []ai.Recipe{recipe}
+	p.Finalized = true
 	s.shoppingMerger = shoppingMergerFunc(func(context.Context, []ai.Ingredient, []ai.InputIngredient) ([]ai.ShoppingItem, error) {
 		return nil, errors.New("AI unavailable")
 	})
@@ -106,6 +106,9 @@ func TestFinalizeRetriesMergeFailure(t *testing.T) {
 	assert.Empty(t, rr.Header().Get("HX-Redirect"))
 	_, err := s.FromCache(t.Context(), p.Hash())
 	require.ErrorIs(t, err, cache.ErrNotFound, "do not finalize a list without its merge")
+	user, err := s.storage.GetByID("mock-clerk-user-id")
+	require.NoError(t, err)
+	assert.Empty(t, user.LastRecipes, "failed builds must not save recipes")
 	merger := &countingShoppingMerger{}
 	s.shoppingMerger = merger
 	rr = finalizeShoppingRequest(s, hash)
@@ -229,6 +232,7 @@ func TestShoppingCatalogCorruptionStopsMerge(t *testing.T) {
 func TestShoppingPurchaseSectionShowsRecommendationsAndUnresolvedNeeds(t *testing.T) {
 	s := newTestServer(t)
 	p := DefaultParams(&locations.Location{ID: "walmart_123"}, time.Now())
+	p.Finalized = true
 	p.Saved = []ai.Recipe{{Title: "Dinner", Ingredients: []ai.Ingredient{{ProductID: "pork", Name: "Pork", Quantity: "24 oz"}, {Name: "Saffron", Quantity: "1 pinch"}}}}
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	require.NoError(t, s.SaveIngredients(t.Context(), p.LocationHash(), []ai.InputIngredient{{ProductID: "pork", Description: "Pork & herbs", Size: "32 oz", AisleNumber: "Meat"}}))

@@ -11,7 +11,7 @@ import (
 	"github.com/samber/lo"
 )
 
-const InitialMessage = "Your meals are taking shape. You can add finished recipes as they arrive."
+const InitialMessage = "Your meals are taking shape. You can hide meals as they arrive."
 
 func sales(ings []ai.InputIngredient) []string {
 	sales := lo.Filter(ings, func(ing ai.InputIngredient, _ int) bool {

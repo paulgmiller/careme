@@ -30,9 +30,8 @@ type generatorParams struct {
 	Instructions string              `json:"instructions,omitempty"`
 	Directive    string              `json:"directive,omitempty"` // this is the new one that will be used. Can remove GenerationPrompt after a while.
 	LastRecipes  []string            `json:"-"`                   // this doesn't get populated until after save.
-	// UserID         string      `json:"user_id,omitempty"`
-	// ideally this would be a section and we'd fetch titles and other things as needed
-	// as is this records a selectio at the time of a regeneration
+	Finalized    bool                `json:"finalized,omitempty"`
+	// Saved recipes stay on the menu. Only Build also saves them to the user profile.
 	Saved     []ai.Recipe `json:"saved_recipes,omitempty"`
 	Dismissed []ai.Recipe `json:"dismissed_recipes,omitempty"`
 
@@ -66,6 +65,10 @@ func (g *generatorParams) Hash() string {
 	fnv := cachekey.HashForStore(g.Location.ID, g.Date)
 	lo.Must(io.WriteString(fnv, g.Instructions)) // rethink this? if they're all in convo should we have one id and ability to walk back?
 	lo.Must(io.WriteString(fnv, g.Directive))
+	// Build and a blank Try again can have identical recipe selections.
+	if g.Finalized {
+		lo.Must(io.WriteString(fnv, "finalized"))
+	}
 	for _, saved := range g.Saved {
 		lo.Must(io.WriteString(fnv, "saved"+saved.ComputeHash()))
 	}

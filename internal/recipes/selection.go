@@ -5,50 +5,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
-	"time"
 
 	"careme/internal/ai"
 	"careme/internal/cache"
-
-	"github.com/samber/lo"
 )
 
-const recipeSelectionCachePrefix = "recipe_selection/"
+const recipeSelectionCachePrefix = "hidden_meals/"
 
-// recipeSelection tracks which recipes have been saved and dismisse by a user between regeneration/finalization.
-// After that they are merged back into params.
-type recipeSelection struct {
-	SavedHashes     []string  `json:"saved_hashes,omitempty"`
-	DismissedHashes []string  `json:"dismissed_hashes,omitempty"`
-	UpdatedAt       time.Time `json:"updated_at"`
-}
+// Only hidden meals are stored. All other meals are included by default.
+type recipeSelection map[string]bool
 
-func (s *recipeSelection) markSaved(recipeHash string) {
-	hash := strings.TrimSpace(recipeHash)
-	if hash == "" {
-		return
+func mealID(recipe ai.Recipe) string {
+	if recipe.PlanHash != "" {
+		return recipe.PlanHash
 	}
-	s.SavedHashes = lo.Uniq(append(s.SavedHashes, hash))
-	s.clearDismissal(hash)
-}
-
-func (s *recipeSelection) clearDismissal(hash string) {
-	s.DismissedHashes = lo.Filter(s.DismissedHashes, func(v string, _ int) bool { return v != hash })
-}
-
-func (s *recipeSelection) empty() bool {
-	return len(s.SavedHashes) == 0 && len(s.DismissedHashes) == 0
-}
-
-func (s *recipeSelection) markDismissed(recipeHash string) {
-	hash := strings.TrimSpace(recipeHash)
-	if hash == "" {
-		return
-	}
-	s.DismissedHashes = lo.Uniq(append(s.DismissedHashes, hash))
-	s.SavedHashes = lo.Filter(s.SavedHashes, func(v string, _ int) bool { return v != hash })
+	// Lists created before generation IDs still support Hide.
+	return recipe.ComputeHash()
 }
 
 func recipeSelectionKey(userID, originHash string) string {
@@ -75,7 +48,6 @@ func (rio recipeio) loadRecipeSelection(ctx context.Context, userID, originHash 
 }
 
 func (rio recipeio) saveRecipeSelection(ctx context.Context, userID, originHash string, selection recipeSelection) error {
-	selection.UpdatedAt = time.Now()
 	body, err := json.Marshal(selection)
 	if err != nil {
 		return fmt.Errorf("failed to marshal recipe selection: %w", err)
@@ -85,30 +57,4 @@ func (rio recipeio) saveRecipeSelection(ctx context.Context, userID, originHash 
 		return fmt.Errorf("failed to save recipe selection: %w", err)
 	}
 	return nil
-}
-
-func selectionFromSaved(saved []ai.Recipe) recipeSelection {
-	var selection recipeSelection
-	for _, s := range saved {
-		selection.markSaved(s.ComputeHash())
-	}
-	return selection
-}
-
-func (selection recipeSelection) override(new recipeSelection) recipeSelection {
-	for _, hash := range new.SavedHashes {
-		selection.markSaved(hash)
-	}
-	for _, hash := range new.DismissedHashes {
-		selection.markDismissed(hash)
-	}
-	return selection
-}
-
-func (selection recipeSelection) isSaved(hash string) bool {
-	return slices.Contains(selection.SavedHashes, hash)
-}
-
-func (selection recipeSelection) isDismissed(hash string) bool {
-	return slices.Contains(selection.DismissedHashes, hash)
 }
