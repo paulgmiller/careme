@@ -76,11 +76,10 @@ func TestRedirectToHashWithHelpKeepsHelpAsQueryOnly(t *testing.T) {
 func TestNotFoundRecentGenerationAttemptShowsShoppingProgress(t *testing.T) {
 	t.Parallel()
 	generator := &captureKickgenerationGenerator{called: make(chan struct{}, 1)}
-	statuses := newFakeStatusStore()
-	s := newTestServer(t, withTestGenerator(generator), withTestStatusStore(statuses))
+	s := newTestServer(t, withTestGenerator(generator))
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Test"}, time.Now())
 	require.NoError(t, s.SaveParams(t.Context(), p))
-	statuses.setProgress(p.Hash(), "Planning your meals…")
+	require.NoError(t, s.generationStatuses.Start(t.Context(), p.Hash(), "Planning your meals…"))
 
 	req := httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil)
 	req.Header.Set("HX-Request", "true")
@@ -119,17 +118,17 @@ func TestNotFoundReportedErrorOrUnknownGenerationShowsExpectedPage(t *testing.T)
 		},
 		{name: "status missing", wantRetry: true, setup: func(testing.TB, *server, string) {}},
 		{
-			name:     "untimed legacy progress",
+			name:     "generation in progress",
 			wantText: "Planning your meals…",
 			setup: func(t testing.TB, s *server, hash string) {
-				s.generationStatuses.(*fakeStatusStore).setProgress(hash, "Planning your meals…")
+				require.NoError(t, s.generationStatuses.Start(t.Context(), hash, "Planning your meals…"))
 			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := newTestServer(t, withTestStatusStore(newFakeStatusStore()))
+			s := newTestServer(t)
 			t.Cleanup(s.wg.Wait)
 			p := DefaultParams(&locations.Location{ID: "70000123", Name: "Test"}, time.Now())
 			require.NoError(t, s.SaveParams(t.Context(), p))
@@ -592,6 +591,7 @@ func TestHandleGenerate_GuestStartsAllowanceWhenShoppingListCookieMissing(t *tes
 	req.AddCookie(&http.Cookie{Name: "some_other_cookie", Value: "present"})
 	rr := httptest.NewRecorder()
 
+	t.Cleanup(s.Wait)
 	s.handleGenerate(rr, req)
 
 	require.Equal(t, http.StatusSeeOther, rr.Code)
@@ -1388,19 +1388,15 @@ func TestKickgeneration_AvoidsRecentlyCookedAndSavedRecipes(t *testing.T) {
 func TestKickgeneration_WritesGeneratorErrorsToStatus(t *testing.T) {
 	t.Parallel()
 	generator := &captureKickgenerationGenerator{err: errors.New("plan exploded")}
-	statuses := newFakeStatusStore()
-	s := newTestServer(t,
-		withTestGenerator(generator),
-		withTestStatusStore(statuses),
-	)
+	s := newTestServer(t, withTestGenerator(generator))
 
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Store"}, time.Now())
 	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser.ID))
 	s.Wait()
 
-	require.EqualError(t, statuses.failure(params.Hash()), "plan exploded")
-	progress, err := statuses.Load(t.Context(), params.Hash())
+	progress, err := s.generationStatuses.Load(t.Context(), params.Hash())
 	require.NoError(t, err)
+	assert.Equal(t, "plan exploded", progress.Failed)
 	assert.Equal(t, status.InitialMessage, progress.Message)
 }
 
@@ -1432,37 +1428,33 @@ func TestKickgeneration_RecordsCompletedShoppingListForUser(t *testing.T) {
 
 func TestKickgeneration_FailsWhenCompletedShoppingListCannotBeRecordedForUser(t *testing.T) {
 	t.Parallel()
-	statuses := newFakeStatusStore()
-	s := newTestServer(t,
-		withTestGenerator(&captureKickgenerationGenerator{}),
-		withTestStatusStore(statuses),
-	)
+	s := newTestServer(t, withTestGenerator(&captureKickgenerationGenerator{}))
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Neighborhood Market"}, time.Now())
 
 	require.NoError(t, s.kickgeneration(t.Context(), params, "missing-user"))
 	s.Wait()
 
-	err := statuses.failure(params.Hash())
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "remember shopping list")
-	assert.ErrorContains(t, err, "user not found")
+	progress, err := s.generationStatuses.Load(t.Context(), params.Hash())
+	require.NoError(t, err)
+	assert.Contains(t, progress.Failed, "remember shopping list")
+	assert.Contains(t, progress.Failed, "user not found")
 }
 
 func TestKickgeneration_WritesShoppingListSaveErrorsToStatus(t *testing.T) {
 	t.Parallel()
 	cacheStore := &failShoppingListCache{ListCache: cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))}
-	statuses := newFakeStatusStore()
 	s := newTestServer(t,
 		withTestCache(cacheStore),
 		withTestGenerator(&captureKickgenerationGenerator{}),
-		withTestStatusStore(statuses),
 	)
 
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Store"}, time.Now())
 	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser.ID))
 	s.Wait()
 
-	require.ErrorContains(t, statuses.failure(params.Hash()), "shopping list save exploded")
+	progress, err := s.generationStatuses.Load(t.Context(), params.Hash())
+	require.NoError(t, err)
+	assert.Contains(t, progress.Failed, "shopping list save exploded")
 }
 
 func TestSpinRendersGenerationProgress(t *testing.T) {
@@ -2000,6 +1992,21 @@ func TestHandleFinalize_RejectsNativePost(t *testing.T) {
 
 	require.Equal(t, http.StatusBadRequest, rr.Code)
 	require.Contains(t, rr.Body.String(), "htmx request required")
+}
+
+func TestHandleFinalize_RejectsIncompleteList(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	require.NoError(t, s.generationStatuses.Start(t.Context(), "list", status.InitialMessage))
+	req := httptest.NewRequest(http.MethodPost, "/recipes/list/finalize", nil)
+	req.Header.Set("HX-Request", "true")
+	req.SetPathValue("hash", "list")
+	rr := httptest.NewRecorder()
+
+	s.handleFinalize(rr, req)
+
+	require.Equal(t, http.StatusInternalServerError, rr.Code)
+	require.Equal(t, "failed to finalize recipes\n", rr.Body.String())
 }
 
 func TestHandleFinalize_MissingParamsReturnsInternalServerError(t *testing.T) {
@@ -2578,7 +2585,7 @@ func TestParamsForAction_DropsOldDismissals(t *testing.T) {
 
 	list, err := s.FromCache(t.Context(), originHash)
 	require.NoError(t, err)
-	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "make it vegetarian", list)
+	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "make it vegetarian", list, nil)
 	if err != nil {
 		t.Fatalf("paramsForAction failed: %v", err)
 	}
@@ -2622,7 +2629,7 @@ func TestParamsForAction_UsesCurrentMenuSelection(t *testing.T) {
 
 	list, err := s.FromCache(t.Context(), originHash)
 	require.NoError(t, err)
-	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "", list)
+	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "", list, nil)
 	if err != nil {
 		t.Fatalf("paramsForAction failed: %v", err)
 	}

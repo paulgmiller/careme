@@ -11,7 +11,9 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -58,6 +60,75 @@ func (fakeProduceScorer) ProduceScore(_ context.Context, loc locations.Location)
 	return &score
 }
 
+// Hold review until both menus have been published so the test cannot race
+// the mock generator's completion.
+type gatedReview struct {
+	*status.Store
+	release <-chan struct{}
+}
+
+func (g gatedReview) RecipeReady(ctx context.Context, id, hash string) error {
+	if g.release != nil {
+		<-g.release
+	}
+	return g.Store.RecipeReady(ctx, id, hash)
+}
+
+func TestWebHideAndRegenerateDuringGeneration(t *testing.T) {
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	srv := newTestServerWithReviewGate(t, gate)
+	defer srv.Close()
+	client := newTestClient(t)
+	location := extractLocationID(t, mustGetBody(t, client, srv.URL+"/locations?zip=90005"))
+	initial := mustStartRecipeGeneration(t, client, srv.URL+"/recipes", url.Values{"location": {location}})
+
+	// Wait for the actual Hide buttons and chef form, before any reviewed recipes.
+	waitForMenu := func(target string, generating bool) string {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			body := mustGetBody(t, client, target)
+			if isGenerationProgress(body) == generating && strings.Contains(body, `id="regenerateForm"`) {
+				return body
+			}
+			require.True(t, time.Now().Before(deadline), "timed out waiting for the chef form")
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+
+	body := waitForMenu(initial, true)
+	hash, original := extractRecipesHash(t, body), hideMealIDs(body)
+	require.Len(t, original, 3)
+	hidden := mustPostFormBodyHTMX(t, client, srv.URL+hideActions.FindStringSubmatch(body)[1], nil)
+	require.Contains(t, hidden, "/recipes/"+original[0]+"/restore?h="+hash)
+	require.True(t, isGenerationProgress(hidden))
+	redirect := mustPostFormRedirectHTMX(t, client, srv.URL+"/recipes/"+hash+"/regenerate", url.Values{"instructions": {"make it vegetarian"}})
+	next := waitForMenu(srv.URL+redirect, true)
+	nextHash, pending := extractRecipesHash(t, next), hideMealIDs(next)
+	require.NotEqual(t, hash, nextHash)
+	require.Len(t, pending, 3)
+	require.NotContains(t, pending, original[0])
+	require.Subset(t, pending, original[1:])
+
+	release()
+	finished := waitForMenu(srv.URL+redirect, false)
+	require.ElementsMatch(t, pending, hideMealIDs(finished))
+	require.Len(t, extractRecipeHashes(t, finished), 3)
+}
+
+var hideActions = regexp.MustCompile(`hx-post="(/recipes/([^/"]+)/hide[?]h=[^"]+)"`)
+
+func hideMealIDs(body string) []string {
+	matches := hideActions.FindAllStringSubmatch(body, -1)
+	ids := make([]string, len(matches))
+	for i, match := range matches {
+		ids[i] = match[2]
+	}
+	return ids
+}
+
 func TestWebEndToEndFlowWithMocks(t *testing.T) {
 	srv := newTestServer(t)
 	defer srv.Close()
@@ -91,7 +162,7 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 	dismissedHashes := recipeHashes[1:3]
 
 	// Step 4: use the menu's Hide actions. Profile Save is independent.
-	hide := regexp.MustCompile(`hx-post="(/recipes/[^/"]+/hide[?]h=[^"]+)"`).FindAllStringSubmatch(recipesBody, -1)
+	hide := hideActions.FindAllStringSubmatch(recipesBody, -1)
 	if len(hide) != len(recipeHashes) {
 		t.Fatalf("expected one Hide action per recipe, got %d", len(hide))
 	}
@@ -220,22 +291,10 @@ func TestWebEndToEndFlowWithMocks(t *testing.T) {
 	if newHash == "" || newHash == regenerateHash {
 		t.Fatalf("expected regeneration redirect with a new hash, got %q", regenerateRedirect)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		body := mustGetBody(t, client, srv.URL+regenerateRedirect)
-		if strings.Contains(body, "Recipe generation did not start.") {
-			t.Fatalf("regeneration redirect %q has no generation status", regenerateRedirect)
-		}
-		if strings.Contains(body, `/recipes/`+newHash+`/regenerate`) {
-			if len(extractRecipeHashes(t, body)) < 2 {
-				t.Fatal("expected regenerated recipes alongside the saved recipe")
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for regenerated recipes at %q", regenerateRedirect)
-		}
-		time.Sleep(100 * time.Millisecond)
+	// The chef form is already usable during generation. Wait for polling to end.
+	_, regenerated := followUntilRecipes(t, client, srv.URL+regenerateRedirect, true)
+	if hashes := extractRecipeHashes(t, regenerated); len(hashes) != 2 || !slices.Contains(hashes, savedHash) {
+		t.Fatalf("expected the saved recipe and one new meal, got %v", hashes)
 	}
 }
 
@@ -324,6 +383,11 @@ func TestHomeRoutesAreExplicit(t *testing.T) {
 
 func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	return newTestServerWithReviewGate(t, nil)
+}
+
+func newTestServerWithReviewGate(t *testing.T, release <-chan struct{}) *httptest.Server {
+	t.Helper()
 
 	cfg := &config.Config{Mocks: config.MockConfig{Enable: true}}
 	mockAuth := auth.Mock(cfg)
@@ -338,7 +402,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 
 	backgroundJobs := postJobs.Background()
 	t.Cleanup(backgroundJobs.Wait)
-	generator := recipes.NewMockGenerator(recipes.IO(cacheStore), critique.NewMock(cacheStore), status.NewStore(cacheStore), backgroundJobs)
+	generator := recipes.NewMockGenerator(recipes.IO(cacheStore), critique.NewMock(cacheStore), gatedReview{status.NewStore(cacheStore), release}, backgroundJobs)
 	centroids := locations.LoadCentroids()
 	locationBackends, err := providerregistry.NewFactory(cfg).NewLocationBackends(centroids)
 	if err != nil {

@@ -25,7 +25,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Test Store"}, time.Now())
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	hash := p.Hash()
-	statuses := s.generationStatuses.(*status.Store)
+	statuses := s.generationStatuses
 	require.NoError(t, statuses.Start(t.Context(), hash, status.InitialMessage))
 	poll := func(fragment bool) string {
 		req := httptest.NewRequest(http.MethodGet, "/recipes?h="+hash+"&help=Welcome", nil)
@@ -43,6 +43,7 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	assert.Contains(t, body, "Hide any meals you don’t want. Choose “Try again, chef” to replace them.")
 	assert.Contains(t, body, `hx-get="" hx-trigger="every 1s"`)
 	assert.Contains(t, body, "animate-spin")
+	assert.NotContains(t, body, `id="regenerateForm"`)
 	message := "Considering 12 out of 30 ingredients\nCarrots & greens <fresh>"
 	require.NoError(t, statuses.Update(t.Context(), hash, message))
 	for _, fragment := range []bool{false, true} {
@@ -60,6 +61,9 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	require.NoError(t, statuses.Plan(t.Context(), hash, plans))
 	body = poll(true)
 	assert.NotContains(t, body, "<!doctype html>")
+	assert.Equal(t, 1, strings.Count(body, `id="instructions" hx-preserve`))
+	assert.Contains(t, body, `hx-post="/recipes/`+hash+`/regenerate"`)
+	assert.NotContains(t, body, `id="finalizeButton"`)
 	assert.Contains(t, body, `id="shopping-recipe-`+plans[0].GenerationID+`"`)
 	assert.Contains(t, body, `id="shopping-recipe-`+plans[1].GenerationID+`"`)
 	assert.NotContains(t, body, `/save"`)
@@ -147,7 +151,7 @@ func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
 	require.NoError(t, s.generationStatuses.Start(t.Context(), p.Hash(), ""))
 	menu, err := s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{Plans: []ai.RecipePlan{{GenerationID: "beans", Cuisine: "French", AnchorIngredient: "beans"}}})
 	require.NoError(t, err)
-	require.NoError(t, s.generationStatuses.(*status.Store).Plan(t.Context(), p.Hash(), menu.Plans))
+	require.NoError(t, s.generationStatuses.Plan(t.Context(), p.Hash(), menu.Plans))
 	rr := httptest.NewRecorder()
 	s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil))
 	require.Equal(t, http.StatusOK, rr.Code)
@@ -325,7 +329,7 @@ func TestParamsForActionReportsAllUnresolvedDismissals(t *testing.T) {
 	hidden := hiddenMeals{"soup": true, "pasta": true, "curry": true}
 	require.NoError(t, s.saveHiddenMeals(ctx, "user", p.Hash(), hidden))
 
-	_, err := s.paramsForAction(ctx, p.Hash(), "user", "", list)
+	_, err := s.paramsForAction(ctx, p.Hash(), "user", "", list, nil)
 	require.EqualError(t, err, `cannot resolve hidden meals for shopping list "`+p.Hash()+`": curry, pasta`)
 }
 
@@ -345,7 +349,7 @@ func TestPlanDismissalSurvivesCompletion(t *testing.T) {
 	require.True(t, views[0].Dismissed)
 	require.False(t, views[0].Pending)
 	require.Equal(t, meal.GenerationID, views[0].GenerationID)
-	next, err := s.paramsForAction(ctx, p.Hash(), "user", "", &list)
+	next, err := s.paramsForAction(ctx, p.Hash(), "user", "", &list, nil)
 	require.NoError(t, err)
 	require.Len(t, next.Dismissed, 1)
 	assert.Equal(t, recipe, next.Dismissed[0])
@@ -389,7 +393,7 @@ func TestHidePlannedMeal(t *testing.T) {
 	meal := ai.RecipePlan{GenerationID: "soup", Cuisine: "Thai", DishFormat: "soup"}
 	plan, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{Plans: []ai.RecipePlan{meal, {GenerationID: "salad", DishFormat: "salad"}}})
 	require.NoError(t, err)
-	statuses := s.generationStatuses.(*status.Store)
+	statuses := s.generationStatuses
 	require.NoError(t, statuses.Start(ctx, hash, ""))
 	require.NoError(t, statuses.Plan(ctx, hash, plan.Plans))
 	hidden := menuAction(t, s, hash, "soup", "hide")
@@ -426,23 +430,71 @@ func TestRegenerateFromSavedPlan(t *testing.T) {
 	plans := []ai.RecipePlan{meal, {GenerationID: "pasta", DishFormat: "pasta"}}
 	_, err := s.saveMenuPlan(ctx, hash, &ai.MenuPlan{ResponseID: "menu", PromptCacheKey: "key", Plans: plans})
 	require.NoError(t, err)
-	require.NoError(t, s.generationStatuses.Start(ctx, hash, ""))
-	require.NoError(t, s.generationStatuses.(*status.Store).Plan(ctx, hash, plans))
+	progress := s.generationStatuses
+	require.NoError(t, progress.Start(ctx, hash, ""))
+	require.NoError(t, progress.Plan(ctx, hash, plans))
+	require.NoError(t, progress.RecipeDraft(ctx, "pasta", "draft"))
+	require.NoError(t, progress.RecipeFailed(ctx, "soup", errors.New("hidden meal failed")))
 	require.NoError(t, s.saveHiddenMeals(ctx, "mock-clerk-user-id", hash, hiddenMeals{meal.GenerationID: true}))
 	req := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/regenerate?instructions=vegetarian", nil)
 	req.SetPathValue("hash", hash)
 	rr := httptest.NewRecorder()
 	s.handleRegenerate(rr, req)
 	require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
+	// Hide the replacement too while the original pasta is still being reviewed.
+	nextURL, err := rr.Result().Location()
+	require.NoError(t, err)
+	first := nextURL.Query().Get("h")
+	nextParams, err := s.ParamsFromCache(ctx, first)
+	require.NoError(t, err)
+	require.Equal(t, plans[1:], nextParams.Pending)
+	assert.Empty(t, nextParams.Saved)
+	assert.Equal(t, ai.ResponseRef{ID: "menu", PromptCacheKey: "key"}, nextParams.previousMenuPlanResponse())
+	assert.Equal(t, []string{"vegetarian", "Passed on soup"}, regenerateInstructions(nextParams))
+	replacement := []ai.RecipePlan{{GenerationID: "rice", DishFormat: "rice"}}
+	require.NoError(t, progress.Plan(ctx, first, replacement))
+	_, err = s.saveMenuPlan(ctx, first, &ai.MenuPlan{ResponseID: "second", Plans: replacement})
+	require.NoError(t, err)
+	require.NoError(t, s.saveHiddenMeals(ctx, "mock-clerk-user-id", first, hiddenMeals{"rice": true}))
+	req = httptest.NewRequest(http.MethodPost, "/recipes/"+first+"/regenerate?instructions=vegetarian", nil)
+	req.SetPathValue("hash", first)
+	rr = httptest.NewRecorder()
+	s.handleRegenerate(rr, req)
+	require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
+	secondURL, err := rr.Result().Location()
+	require.NoError(t, err)
+	second := secondURL.Query().Get("h")
+	require.NotEqual(t, first, second)
+	next, err := s.ParamsFromCache(ctx, second)
+	require.NoError(t, err)
+	require.Equal(t, plans[1:], next.Pending)
+	assert.Equal(t, []string{"vegetarian", "Passed on rice"}, regenerateInstructions(next))
+	pasta := ai.Recipe{Title: "Reviewed pasta", GenerationID: "pasta", OriginHash: hash}
+	require.NoError(t, s.saveRecipe(ctx, pasta))
+	require.NoError(t, progress.RecipeReady(ctx, "pasta", pasta.ComputeHash()))
 	s.Wait()
-	next := generator.LastParams()
-	require.NotNil(t, next)
-	assert.NotEqual(t, hash, next.Hash())
-	assert.Equal(t, ai.ResponseRef{ID: "menu", PromptCacheKey: "key"}, next.previousMenuPlanResponse())
-	assert.Equal(t, []string{"vegetarian", "Passed on soup"}, regenerateInstructions(next))
+	for _, id := range []string{first, second} {
+		list, err := s.FromCache(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, []ai.Recipe{pasta}, list.Recipes)
+	}
 	user, err := s.storage.GetByID("mock-clerk-user-id")
 	require.NoError(t, err)
-	require.Len(t, user.DismissedRecipes, 1)
-	assert.Equal(t, "soup", user.DismissedRecipes[0].Title)
+	require.Len(t, user.DismissedRecipes, 2)
 	assert.Empty(t, user.LastRecipes)
+}
+
+func TestPendingFailurePreventsPartialList(t *testing.T) {
+	ctx := t.Context()
+	s := newTestServer(t, withTestGenerator(&captureKickgenerationGenerator{}))
+	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+	p.Pending = []ai.RecipePlan{{GenerationID: "soup"}}
+	require.NoError(t, s.generationStatuses.RecipeFailed(ctx, "soup", errors.New("review failed")))
+	require.NoError(t, s.kickgeneration(ctx, p, guestUser.ID))
+	s.Wait()
+	progress, err := s.generationStatuses.Load(ctx, p.Hash())
+	require.NoError(t, err)
+	assert.Contains(t, progress.Failed, "meal soup failed: review failed")
+	_, err = s.FromCache(ctx, p.Hash())
+	require.ErrorIs(t, err, cache.ErrNotFound)
 }

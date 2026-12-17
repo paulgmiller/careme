@@ -44,18 +44,10 @@ Regeneration entry:
 - `POST /recipes/{hash}/regenerate`
 - Handler: `handleRegenerate`
 
-`handleRegenerate` calls `paramsForAction(...)`, which:
-1. Loads old `params` from `params/<hash>`.
-2. Loads current `shoppingList` from `shoppinglist/<hash>`.
-3. Loads `hiddenMeals` for `(user_id, hash)`.
-4. Partitions the current recipes into visible and hidden meals, applies new instructions, and carries the latest response id when needed.
-5. Computes a new hash from the updated params.
+The handler loads the completed shopping list when available. During generation it combines the published menu with the original generation IDs in `params.Pending` and the finished recipes in `params.Saved`.
 
-Then:
-1. New params is saved at `params/<new_hash>`.
-2. `kickgeneration(...)` runs again with that new params.
-
-Result:
-- `hiddenMeals` holds the hidden meal IDs for that user and list.
-- A new generation cycle begins when a new `params` object is created and saved.
+- Validate each hidden ID stored for this user and list against this menu. Hidden meals go into `Dismissed` using the reviewed recipe or its planned preview.
+- Carry visible reviewed recipes in `Saved` and visible unfinished plans in `Pending`. Drafts still awaiting review count as unfinished.
+- Save the new parameters and generate one replacement per hidden meal, or one extra meal when none are hidden.
+- Wait for the original workers to publish reviewed recipes for the pending IDs before saving the completed list. A failed pending meal fails the list. Hidden meals never block the new list.
 - Recipe follow-up questions are chained by the latest `response_id` stored on the recipe thread; each answer updates that thread-level response id for the next turn.

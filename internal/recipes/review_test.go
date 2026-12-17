@@ -41,7 +41,7 @@ func TestDraftCardHasDetailsButNoLinksOrAdd(t *testing.T) {
 	s := newTestServer(t)
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
 	require.NoError(t, s.SaveParams(t.Context(), p))
-	progress := s.generationStatuses.(*status.Store)
+	progress := s.generationStatuses
 	require.NoError(t, progress.Start(t.Context(), p.Hash(), "Reviewing"))
 	menu, err := s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{Plans: []ai.RecipePlan{{GenerationID: "italian", Cuisine: "Italian"}}})
 	require.NoError(t, err)

@@ -72,6 +72,7 @@ type shoppingListPageView struct {
 	templates.Page
 	StatusMessage        string
 	Generating           bool
+	HasMenuPlan          bool
 	Location             locations.Location
 	Date                 string
 	DateDisplay          string
@@ -120,6 +121,7 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 		Page:                 templates.NewPage(ctx),
 		StatusMessage:        input.progress.StatusMessage,
 		Generating:           input.progress.Generating,
+		HasMenuPlan:          len(input.progress.Meals) > 0,
 		Location:             *input.params.Location,
 		Date:                 input.params.Date.Format("2006-01-02"),
 		DateDisplay:          input.params.Date.Format("January 2, 2006"),
