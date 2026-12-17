@@ -593,6 +593,7 @@ func TestHandleGenerate_GuestStartsAllowanceWhenShoppingListCookieMissing(t *tes
 	req.AddCookie(&http.Cookie{Name: "some_other_cookie", Value: "present"})
 	rr := httptest.NewRecorder()
 
+	t.Cleanup(s.Wait)
 	s.handleGenerate(rr, req)
 
 	require.Equal(t, http.StatusSeeOther, rr.Code)
