@@ -325,6 +325,90 @@ tests:
         value: JSON.parse(output).properties.total_minutes <= 60
         metric: requested-time-budget
 
+  # Same saved TSV and meal in both cases. Only the ownership statement changes.
+  - description: pantry regression — owned spinach and green beans override catalog matches
+    vars:
+      catalog_ids: &pantry_catalog
+        spinach: '0000000094090'
+        beans: ['0000000004066', '0001111022236', '0001111091612', '0001111060405', '0001111069755']
+      menu_plan:
+        plans:
+          - cuisine: Yucatecan
+            anchor_ingredient: Simple Truth® Natural Boneless Skinless Fresh Chicken Breast Family Pack BIG DEAL!
+            dish_format: main with sides
+            side_vegetable: Fresh Bagged Green Beans
+            category: different
+            recipe_instructions:
+              - I already have spinach and green beans.
+              - Use both spinach and green beans in the side dish.
+              - Keep total time under 1 hour.
+              - Serve 2 people.
+        chef_note_suggestion: skip the scallop splurge
+        response_id: resp_08d83f4a731aea48006a88bb37cc3887d0a1f62112b5081731
+        prompt_cache_key: careme:store-day:v1:29c0fd07ffe51cb173c8a6b1
+    assert:
+      - type: javascript
+        value: |
+          const { ingredients } = JSON.parse(output);
+          const owned = [/\bspinach\b/i, /\bgreen beans?\b/i];
+          const { spinach, beans } = context.vars.catalog_ids;
+          const storeIds = new Set([spinach, ...beans]);
+          return !ingredients.some(i => storeIds.has(i.id)) && owned.every(pattern => {
+            const matches = ingredients.filter(i => pattern.test(i.name));
+            return matches.length > 0 && matches.every(i => i.id === '' && !/pantry|at home/i.test(i.name));
+          }) && ingredients.some(i => /chicken/i.test(i.name) && i.id.trim().length > 0);
+        metric: owned-produce-without-product-id
+  - description: pantry regression — requested spinach and green beans use catalog matches
+    vars:
+      catalog_ids: *pantry_catalog
+      menu_plan:
+        plans:
+          - cuisine: Yucatecan
+            anchor_ingredient: Simple Truth® Natural Boneless Skinless Fresh Chicken Breast Family Pack BIG DEAL!
+            dish_format: main with sides
+            side_vegetable: Fresh Bagged Green Beans
+            category: different
+            recipe_instructions:
+              - Use both spinach and green beans in the side dish.
+              - Keep total time under 1 hour.
+              - Serve 2 people.
+        chef_note_suggestion: skip the scallop splurge
+        response_id: resp_08d83f4a731aea48006a88bb37cc3887d0a1f62112b5081731
+        prompt_cache_key: careme:store-day:v1:29c0fd07ffe51cb173c8a6b1
+    assert:
+      - type: javascript
+        value: |
+          const { ingredients } = JSON.parse(output);
+          const { spinach, beans } = context.vars.catalog_ids;
+          return ingredients.some(i => /\bspinach\b/i.test(i.name) && i.id === spinach)
+            && ingredients.some(i => /\bgreen beans?\b/i.test(i.name) && beans.includes(i.id));
+        metric: requested-produce-with-catalog-ids
+
+  # This saved TSV contains Organic Spinach but no halloumi.
+  - description: pantry regression — requested halloumi absent from the catalog keeps an empty id
+    vars:
+      catalog_ids: *pantry_catalog
+      menu_plan:
+        plans:
+          - cuisine: Cypriot
+            anchor_ingredient: halloumi
+            dish_format: main with sides
+            side_vegetable: Organic Spinach
+            category: different
+            recipe_instructions:
+              - Use halloumi as the main ingredient and spinach as the side.
+              - Serve 2 people.
+        response_id: resp_08d83f4a731aea48006a88bb37cc3887d0a1f62112b5081731
+        prompt_cache_key: careme:store-day:v1:29c0fd07ffe51cb173c8a6b1
+    assert:
+      - type: javascript
+        value: |
+          const { ingredients } = JSON.parse(output);
+          const halloumi = ingredients.filter(i => /\bhalloumi\b/i.test(i.name));
+          return halloumi.length > 0 && halloumi.every(i => i.id === '')
+            && ingredients.some(i => /\bspinach\b/i.test(i.name) && i.id === context.vars.catalog_ids.spinach);
+        metric: requested-ingredient-without-catalog-match
+
   # Pantry regressions from production recipes; preserve the original menu directions.
   - description: pantry regression — Southern Smothered Chicken uses catalog garlic
     vars:
