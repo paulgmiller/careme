@@ -181,6 +181,39 @@ func shoppingMergeHTTPResponse(req *http.Request, output string) *http.Response 
 	}`, shoppingMergeModel, output))), Request: req}
 }
 
+func TestShoppingMergeRequiresSameKnownAisle(t *testing.T) {
+	ingredients := []Ingredient{
+		{ProductID: "counter", Name: "Ground beef", Quantity: "8 oz"},
+		{ProductID: "tray", Name: "Ground beef", Quantity: "12 oz"},
+	}
+	for _, tc := range []struct {
+		name, aisle string
+		wantErr     bool
+	}{
+		{"meat", "beef", false},
+		{"numeric aisle", "353", false},
+		{"missing aisle", "", true},
+		{"blank aisle", " ", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewClient(testAIConfig(config.DefaultRecipeModel), &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return shoppingMergeHTTPResponse(req, `{"items":[{"id":"counter","name":"Ground beef","needed":"20 oz","buy":1.25,"merged_ids":["tray"]}]}`), nil
+			})}, nil)
+			got, err := client.MergeShoppingQuantities(t.Context(), ingredients, []InputIngredient{
+				{ProductID: "counter", AisleNumber: tc.aisle, Size: "lb"},
+				{ProductID: "tray", AisleNumber: tc.aisle, Size: "16 oz"},
+			})
+			if tc.wantErr {
+				require.ErrorContains(t, err, "invalid shopping merge")
+				assert.Nil(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, []ShoppingItem{{ProductID: "counter", Name: "Ground beef", Needed: "20 oz", Buy: new(1.25)}}, got)
+		})
+	}
+}
+
 func TestShoppingMergeAccountsForCombinedProduce(t *testing.T) {
 	ingredients := []Ingredient{
 		{ProductID: "loose", Name: "Carrots", Quantity: "4 ounces"},

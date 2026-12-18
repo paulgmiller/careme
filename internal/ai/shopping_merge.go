@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 
 	openai "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/responses"
@@ -45,8 +46,8 @@ type shoppingIngredientsResponse struct {
 
 const shoppingPurchaseInstructions = `Merge the recipe ingredients using the supplied matching catalog.
 Combine entries with the same nonempty product id into one row. Convert compatible units only when unambiguous; preserve distinct amounts in needed when conversion is uncertain. Combine equivalent pantry foods without ids separately. Always return id="" and buy=null for every pantry row. Never combine pantry amounts with purchases.
-Account for every nonempty ingredient id exactly once, preserving leading zeros and wine ids, even when buy is null. Use the first ingredient name for the selected id. Return merged_ids=[] unless combining interchangeable produce as described below.
-For products in the same fresh-vegetables, fresh-fruit or fresh-herbs catalog aisle (number), combine different ids when they are the same fresh ingredient and differ only by package or brand. Check descriptions for matching variety, form and organic status. Keep distinct forms, different varieties, and uncertain matches separate. Choose one supplied id that covers the total, preferring loose produce sold by weight when quantities are weights. Put the other ids only in that row's merged_ids. Keep all other different ids separate.
+Account for every nonempty ingredient id exactly once, preserving leading zeros and wine ids, even when buy is null. Use the first ingredient name for the selected id. Return merged_ids=[] unless combining interchangeable products as described below.
+Combine different ids only when both products have the same nonempty catalog aisle (number) and are the same ingredient differing only by package or brand. Compare descriptions for variety, form and organic status. For meat, also match cut, bone, skin and lean percentage where applicable. Keep uncertain matches separate. Choose one supplied id that covers the total, preferring products sold by weight when quantities are weights. Put the other ids only in that row's merged_ids.
 For each purchase row, sum only quantities belonging to its id and merged_ids. Calculate buy from that row's needed amount and the selected product's size. Never include quantities from another row, even when names match.
 needed is the combined recipe amount with units, before rounding for purchases. Usage notes such as "divided" do not add quantities. Remove or update approximate count annotations when merging changes their amount.
 buy is a JSON number giving the multiple of the matching catalog product's size to buy. It must have no units or words. For fixed-size products, round up to the smallest whole multiple that covers needed: 40 oz needed with a 16 oz size means needed="40 oz", buy=3; 24 oz needed with a 32 oz size means buy=1. For count-based sizes, 10 eggs needed with a 6-egg size means buy=2.
@@ -118,7 +119,7 @@ func (c *client) MergeShoppingQuantities(ctx context.Context, ingredients []Ingr
 		}
 		for _, id := range item.MergedIDs {
 			aisle := byID[item.ProductID].AisleNumber
-			if !missingIDs[id] || item.ProductID == "" || !freshProduceAisle(aisle) || byID[id].AisleNumber != aisle {
+			if !missingIDs[id] || item.ProductID == "" || strings.TrimSpace(aisle) == "" || byID[id].AisleNumber != aisle {
 				return nil, fmt.Errorf("invalid shopping merge of product %q into %q", id, item.ProductID)
 			}
 			missingIDs[id] = false
@@ -142,8 +143,4 @@ func (c *client) MergeShoppingQuantities(ctx context.Context, ingredients []Ingr
 		}
 	}
 	return items, nil
-}
-
-func freshProduceAisle(aisle string) bool {
-	return aisle == "fresh-vegetables" || aisle == "fresh-fruit" || aisle == "fresh-herbs"
 }

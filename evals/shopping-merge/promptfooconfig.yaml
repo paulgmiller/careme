@@ -160,3 +160,28 @@ tests:
         separate:
           - { id: russet, buy: 1, quantities: [1 lb, 1 pound, 16 oz, 16 ounces] }
           - { id: gold, buy: 0.5, quantities: [8 oz, 8 ounces, 0.5 lb, ½ lb] }
+  - description: Combine identical ground beef sold by weight and in a tray
+    vars:
+      ingredients:
+        - { id: counter, name: Ground beef, quantity: 8 oz }
+        - { id: tray, name: Ground beef, quantity: 12 oz }
+      catalog:
+        - { id: counter, number: beef, description: 90% Lean Ground Beef, size: lb }
+        - { id: tray, number: beef, description: 90% Lean Ground Beef Tray, size: 16 oz }
+      expected:
+        product_id: counter
+        names: [ground beef]
+        buy: [1.25]
+        quantities: [20 oz, 20 ounces, 1.25 lb, 1.25 pounds, 1¼ lb]
+  - description: Keep different chicken cuts separate even when both recipes say chicken
+    vars:
+      ingredients:
+        - { id: breast, name: Chicken, quantity: 1 lb }
+        - { id: thigh, name: Chicken, quantity: 8 oz }
+      catalog:
+        - { id: breast, number: chicken, description: Boneless Skinless Chicken Breast, size: lb }
+        - { id: thigh, number: chicken, description: Boneless Skinless Chicken Thighs, size: lb }
+      expected:
+        separate:
+          - { id: breast, buy: 1, quantities: [1 lb, 1 pound, 16 oz, 16 ounces] }
+          - { id: thigh, buy: 0.5, quantities: [8 oz, 8 ounces, 0.5 lb, ½ lb] }
