@@ -42,9 +42,11 @@ Food Club scopes keys across the whole integration rather than by shopper.
 
 Ingredients without a store product ID appear under “Have at home” and stay
 out of the cart form. Products keep their store aisle or appear under “To buy”
-when no aisle is available. When a product has no `buy` quantity, the shopping
-page displays one unit with an “Estimated quantity” label and sends `buy: 1`
-in the cart form. A known quantity is shown even when package size is missing.
+when no aisle is available. The model can estimate a purchase from typical
+weights or yields, such as garlic cloves sold by the pound or parsley sold by
+the bunch. The page uses that quantity even when the size field is empty.
+Only when `buy` is missing does the page display one unit with an “Estimated
+quantity” label and send `buy: 1` in the cart form.
 These rules apply to saved lists without changing the stored snapshot.
 A list containing only excluded ingredients has no Add to cart form.
 
