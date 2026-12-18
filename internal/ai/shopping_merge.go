@@ -15,7 +15,7 @@ import (
 const shoppingMergeModel = openai.ChatModelGPT6Luna
 
 // ShoppingItem separates the recipe amount from a numeric multiple of catalog size.
-// Buy is nil for pantry items, missing sizes, and uncertain conversions.
+// Buy is nil for pantry items and purchases the model couldn't estimate.
 type ShoppingItem struct {
 	// VariantID comes from the selected catalog product, not the quantity model.
 	VariantID string   `json:"variant_id,omitempty" jsonschema:"-"`
@@ -53,8 +53,9 @@ needed is the combined recipe amount with units, before rounding for purchases. 
 buy is a JSON number giving the multiple of the matching catalog product's size to buy. It must have no units or words. For fixed-size products, round up to the smallest whole multiple that covers needed: 40 oz needed with a 16 oz size means needed="40 oz", buy=3; 24 oz needed with a 32 oz size means buy=1. For count-based sizes, 10 eggs needed with a 6-egg size means buy=2.
 For fixed packages, decide how many packages cover needed even when recipe and catalog units differ. Use a typical weight for the specific food and preparation to estimate volume-to-weight conversions when the package count is clear. For example, a cup of all-purpose flour weighs about 120 g and a one-pound bag contains about 454 g. Keep needed in recipe units. Do not treat fluid ounces as ounces of weight or use one density for all foods.
 For matched wine bottles, always use the bottle count as buy, regardless of the volume printed on the bottle. For example, 1 bottle with size 750 ml means buy=1, and 2 bottles means buy=2.
-For products sold by weight, buy may be fractional: 8 oz needed for a product priced per 1 lb means buy=0.5. A size of "lb" means a price per pound. Divide the entire combined weight in ounces by 16. For example, 6 oz plus 4 oz from two equivalent listings needs 10 oz, so buy=0.625 for the loose lb listing. Only use fractional buying when the catalog indicates sale by weight. Never invent a size or assume weight per clove or bunch.
-Set buy to null for pantry items, missing catalog products, empty sizes, or when conversion uncertainty could change the purchase quantity. Retain needed for all items. Return every item in items.`
+Only use fractional buy for products explicitly priced by weight. A bare "lb" means price per pound. A numeric weight like "2 lb" on a tub, bag or tray is a fixed package: buy at least one whole package even if only a fraction is needed. For loose products priced per pound, divide the total ounces by 16. For example, 6 oz plus 4 oz from two equivalent listings needs 10 oz, so buy=0.625 for the loose lb listing. For counts such as garlic cloves, estimate the total using a typical weight per piece and convert to the catalog weight unit. Keep needed in the original recipe units.
+When size is missing, use an explicit package size in the product description. For fresh produce without a stated size, estimate whole selling units from typical yields, such as bunches of parsley or heads of leaf lettuce. Round up to cover needed. Never invent a package weight.
+Set buy to null for pantry items, missing catalog products, or when there is no reasonable basis to estimate the purchase quantity. Retain needed for all items. Return every item in items.`
 
 // MergeShoppingQuantities returns shopping amounts using a pre-matched catalog.
 func (c *client) MergeShoppingQuantities(ctx context.Context, ingredients []Ingredient, catalog []InputIngredient) ([]ShoppingItem, error) {
@@ -155,8 +156,6 @@ func (merged shoppingIngredientsResponse) validatedItems(ingredients []Ingredien
 			}
 		}
 		if item.Buy != nil {
-			// TODO: Restore the product.Size == "" check after MNFoodClub / TC Farm,
-			// Whole Foods, HEB, and farmers market providers populate Size.
 			if !inCatalog {
 				return nil, fmt.Errorf("shopping buy quantity requires a catalog product for %q", item.Name)
 			}

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"careme/internal/ai"
 	"careme/internal/auth"
@@ -24,7 +25,7 @@ import (
 	"golang.org/x/net/html"
 )
 
-func TestFoodClubCartExcludesItemsWithoutBuy(t *testing.T) {
+func TestFoodClubCartEstimatesOneForUncertainQuantitiesAndExcludesPantry(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/mnfoodclub-stub/v1/cart-transfers", r.URL.Path)
 		assert.Equal(t, "Bearer caremetest-mnfoodclub-stub", r.Header.Get("Authorization"))
@@ -36,11 +37,14 @@ func TestFoodClubCartExcludesItemsWithoutBuy(t *testing.T) {
 			} `json:"items"`
 		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
-		require.Len(t, request.Items, 1)
+		require.Len(t, request.Items, 2)
 		assert.Equal(t, "101", request.Items[0].ProductID)
 		assert.Equal(t, "1005", request.Items[0].VariantID)
 		assert.Equal(t, 2, request.Items[0].Quantity)
-		_, _ = w.Write([]byte(`{"transfer_id":"stub-1","status":"applied","cart_url":"https://test.careme.cooking/mnfoodclub-stub/#stub-1","user_id":"stub-customer","items":[{"product_id":"101","accepted_quantity":2,"rejected_quantity":0}]}`))
+		assert.Equal(t, "202", request.Items[1].ProductID)
+		assert.Equal(t, "2005", request.Items[1].VariantID)
+		assert.Equal(t, 1, request.Items[1].Quantity)
+		_, _ = w.Write([]byte(`{"transfer_id":"stub-1","status":"applied","cart_url":"https://test.careme.cooking/mnfoodclub-stub/#stub-1","user_id":"stub-customer","items":[{"product_id":"101","accepted_quantity":2,"rejected_quantity":0},{"product_id":"202","accepted_quantity":1,"rejected_quantity":0}]}`))
 	}))
 	t.Cleanup(api.Close)
 	client, err := mnfoodclub.NewOrderClient(config.MNFoodClubConfig{OrderAPIURL: api.URL + "/mnfoodclub-stub", OrderAccessToken: "caremetest-mnfoodclub-stub"}, api.Client())
@@ -51,9 +55,14 @@ func TestFoodClubCartExcludesItemsWithoutBuy(t *testing.T) {
 		return mnfoodclub.OrderViewForUser(t.Context(), c, client, input)
 	})
 	matched := ai.ShoppingItem{ProductID: "101", VariantID: "1005", Name: "Sardines", Buy: new(float64(2))}
-	uncertain := ai.ShoppingItem{ProductID: "202", Name: "Garlic", Needed: "6 cloves"}
+	uncertain := ai.ShoppingItem{ProductID: "202", VariantID: "2005", Name: "Garlic", Needed: "6 cloves"}
 	manual := ai.ShoppingItem{Name: `Plain dry breadcrumbs & herbs`, Needed: "¼ cup"}
-	view := shoppingListPageView{Hash: "list", User: &utypes.User{ID: "mock-clerk-user-id"}, Location: locations.Location{ID: mnfoodclub.MNFoodClubLocationID, Chain: "MN Food Club"}, Purchases: []shoppingPurchaseGroup{{Items: prepareShoppingItems([]ai.ShoppingItem{matched, manual, uncertain}, map[string]ai.InputIngredient{})}}}
+	view, err := newShoppingListPageView(t.Context(), shoppingListViewInput{
+		hash: "list", currentUser: &utypes.User{ID: "mock-clerk-user-id"},
+		params:    DefaultParams(&locations.Location{ID: mnfoodclub.MNFoodClubLocationID, Chain: "MN Food Club"}, time.Now()),
+		purchases: []shoppingPurchaseGroup{{Items: prepareShoppingItems([]ai.ShoppingItem{matched, manual, uncertain}, map[string]ai.InputIngredient{})}},
+	})
+	require.NoError(t, err)
 	require.NoError(t, s.populateOrderView(httptest.NewRequest(http.MethodGet, "/recipes?h=list", nil), &view))
 	var body bytes.Buffer
 	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&body, "shopping_order_form", view.Order))
@@ -75,8 +84,10 @@ func TestFoodClubCartExcludesItemsWithoutBuy(t *testing.T) {
 	}
 	var posted ordertypes.TransferRequest
 	require.NoError(t, json.Unmarshal([]byte(form.Get("transfer_request")), &posted))
-	assert.Equal(t, []ai.ShoppingItem{matched}, posted.Items)
-	assert.Len(t, view.Purchases[0].Items, 3, "manual shopping stays on the displayed list")
+	uncertain.Buy = new(1.0)
+	assert.Equal(t, []ai.ShoppingItem{matched, uncertain}, posted.Items)
+	assert.Contains(t, body.String(), "Estimated quantity")
+	assert.Contains(t, body.String(), "Have at home")
 	mux := http.NewServeMux()
 	mnfoodclub.NewOrderHandler(c, auth.DefaultMock(), client).Register(mux)
 	r := httptest.NewRequest(http.MethodPost, view.Order.TransferURL, strings.NewReader(form.Encode()))
@@ -97,7 +108,7 @@ func TestFoodClubCartExcludesItemsWithoutBuy(t *testing.T) {
 	assert.Contains(t, body.String(), "6 cloves")
 }
 
-func TestOrderViewOnlyItemsWithoutBuyHasNoTransferForm(t *testing.T) {
+func TestOrderViewOnlyPantryItemsHasNoTransferForm(t *testing.T) {
 	for _, productID := range []string{"", "  "} {
 		t.Run(productID, func(t *testing.T) {
 			s := newTestServer(t)

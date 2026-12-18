@@ -11,6 +11,9 @@ type shoppingPurchaseItem struct {
 	ai.ShoppingItem
 	Size  string
 	Aisle string
+	// Estimated is true only when the shopping list defaulted a nil Buy to one unit.
+	// Model-supplied quantities can also be approximate.
+	Estimated bool `json:"-"`
 }
 
 // prepareShoppingItems attaches server-owned metadata after quantity merging.
