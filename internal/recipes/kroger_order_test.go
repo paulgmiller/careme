@@ -25,7 +25,10 @@ func TestKrogerOrderFormContainsMergedFoodAndSelectedWine(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70500874", Chain: "QFC", Name: "QFC", Address: "123 Store Street", ZipCode: "98004"}, time.Now())
 	recipe := ai.Recipe{Title: "Dinner", Ingredients: []ai.Ingredient{{ProductID: "food", Name: "Chicken", Quantity: "2 lbs"}}}
 	p.Saved = []ai.Recipe{recipe}
-	food := []shoppingPurchaseGroup{{Aisle: "Meat", Items: []shoppingPurchaseItem{{ProductID: "food", VariantID: "food-upc", Name: `Chicken & "herbs"`, Needed: "2 lbs", Buy: new(float64(2)), Size: "1 lb"}}}}
+	food := []shoppingPurchaseGroup{{Aisle: "Meat", Items: []shoppingPurchaseItem{
+		{ProductID: "food", VariantID: "food-upc", Name: `Chicken & "herbs"`, Needed: "2 lbs", Buy: new(float64(2)), Size: "1 lb"},
+		{ProductID: "pork", VariantID: "pork-upc", Name: "Pork", Needed: "1 cup", Size: "16 oz"},
+	}}}
 	wine := ai.Ingredient{ProductID: "wine", Name: "Red wine", Quantity: "1 bottle"}
 	winePicks := map[string]*ai.WineSelection{recipe.ComputeHash(): {Wines: []ai.Ingredient{wine, {ProductID: "other", Name: "Other wine"}}}}
 	wineCatalog := []ai.InputIngredient{{ProductID: "wine", VariantID: "wine-upc", Description: "Red wine", Size: "750mL"}}
@@ -42,7 +45,6 @@ func TestKrogerOrderFormContainsMergedFoodAndSelectedWine(t *testing.T) {
 	require.NoError(t, s.populateOrderView(httptest.NewRequest("GET", "/recipes", nil), &view))
 	var page bytes.Buffer
 	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&page, "shopping_finalize_controls", view))
-	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&page, "shopping_purchase_section", view))
 	document, err := html.Parse(strings.NewReader(page.String()))
 	require.NoError(t, err)
 	values := map[string]string{}
@@ -62,9 +64,13 @@ func TestKrogerOrderFormContainsMergedFoodAndSelectedWine(t *testing.T) {
 	inspect(document)
 	var posted ordertypes.TransferRequest
 	require.NoError(t, json.Unmarshal([]byte(values["transfer_request"]), &posted))
-	require.Len(t, posted.Items, 2)
+	require.Len(t, posted.Items, 3)
 	assert.Equal(t, food[0].Items[0].ShoppingItem, posted.Items[0])
-	assert.Equal(t, ai.ShoppingItem{ProductID: wine.ProductID, VariantID: "wine-upc", Name: wine.Name, Needed: wine.Quantity, Buy: new(float64(1))}, posted.Items[1])
+	assert.Equal(t, ai.ShoppingItem{ProductID: "pork", VariantID: "pork-upc", Name: "Pork", Needed: "1 cup", Buy: new(1.0)}, posted.Items[1])
+	assert.Contains(t, page.String(), "Buy 1 × 16 oz")
+	assert.Contains(t, page.String(), "Needed: 1 cup")
+	assert.Equal(t, 1, strings.Count(page.String(), "Estimated quantity"))
+	assert.Equal(t, ai.ShoppingItem{ProductID: wine.ProductID, VariantID: "wine-upc", Name: wine.Name, Needed: wine.Quantity, Buy: new(float64(1))}, posted.Items[2])
 	assert.Equal(t, *p.Location, posted.Location)
 	assert.NotContains(t, values, "items")
 	assert.NotContains(t, values, "location")

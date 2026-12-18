@@ -9,8 +9,9 @@ import (
 
 type shoppingPurchaseItem struct {
 	ai.ShoppingItem
-	Size  string
-	Aisle string
+	Size      string
+	Aisle     string
+	Estimated bool `json:"-"`
 }
 
 // prepareShoppingItems attaches server-owned metadata after quantity merging.
