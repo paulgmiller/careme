@@ -384,6 +384,31 @@ tests:
             && ingredients.some(i => /\bgreen beans?\b/i.test(i.name) && beans.includes(i.id));
         metric: requested-produce-with-catalog-ids
 
+  # This saved TSV contains Organic Spinach but no halloumi.
+  - description: pantry regression — requested halloumi absent from the catalog keeps an empty id
+    vars:
+      catalog_ids: *pantry_catalog
+      menu_plan:
+        plans:
+          - cuisine: Cypriot
+            anchor_ingredient: halloumi
+            dish_format: main with sides
+            side_vegetable: Organic Spinach
+            category: different
+            recipe_instructions:
+              - Use halloumi as the main ingredient and spinach as the side.
+              - Serve 2 people.
+        response_id: resp_08d83f4a731aea48006a88bb37cc3887d0a1f62112b5081731
+        prompt_cache_key: careme:store-day:v1:29c0fd07ffe51cb173c8a6b1
+    assert:
+      - type: javascript
+        value: |
+          const { ingredients } = JSON.parse(output);
+          const halloumi = ingredients.filter(i => /\bhalloumi\b/i.test(i.name));
+          return halloumi.length > 0 && halloumi.every(i => i.id === '')
+            && ingredients.some(i => /\bspinach\b/i.test(i.name) && i.id === context.vars.catalog_ids.spinach);
+        metric: requested-ingredient-without-catalog-match
+
   # Pantry regressions from production recipes; preserve the original menu directions.
   - description: pantry regression — Southern Smothered Chicken uses catalog garlic
     vars:
