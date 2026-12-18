@@ -13,6 +13,12 @@ defaultTest:
       metric: shopping-amount
       value: |
         const items = JSON.parse(output);
+        if (context.vars.expected.separate) {
+          const expected = context.vars.expected.separate;
+          return items.length === expected.length && expected.every(row =>
+            items.some(item => item.id === row.id && item.buy === row.buy
+              && row.quantities.includes(item.needed.toLowerCase().trim())));
+        }
         if (items.length !== 1) return { pass: false, score: 0, reason: 'Expected one shopping item' };
         const item = items[0];
         const quantity = item.needed.toLowerCase().trim().replace(/\s+/g, ' ');
@@ -129,3 +135,28 @@ tests:
         names: [all-purpose flour]
         buy: [2]
         quantities: [5 cups]
+  - description: Combine Bellevue organic carrots from loose and bagged listings
+    vars:
+      ingredients:
+        - { id: r5imKw, name: Carrots, quantity: 4 ounces }
+        - { id: J7zcwA, name: Carrots, quantity: 8 ounces }
+      catalog:
+        - { id: r5imKw, number: fresh-vegetables, brand: Produce, description: Organic Loose Carrots, size: lb, regularPrice: 1.99 }
+        - { id: J7zcwA, number: fresh-vegetables, brand: Produce, description: '365 by Whole Foods Market, Organic Carrots, 1 lb Bag', regularPrice: 1.79 }
+      expected:
+        product_id: r5imKw
+        names: [carrots]
+        buy: [0.75]
+        quantities: [12 ounces, 12 oz, 0.75 lb, ¾ lb]
+  - description: Keep different varieties of fresh potatoes separate
+    vars:
+      ingredients:
+        - { id: russet, name: Potatoes, quantity: 1 lb }
+        - { id: gold, name: Potatoes, quantity: 8 oz }
+      catalog:
+        - { id: russet, number: fresh-vegetables, description: Loose Russet Potatoes, size: lb }
+        - { id: gold, number: fresh-vegetables, description: Loose Yukon Gold Potatoes, size: lb }
+      expected:
+        separate:
+          - { id: russet, buy: 1, quantities: [1 lb, 1 pound, 16 oz, 16 ounces] }
+          - { id: gold, buy: 0.5, quantities: [8 oz, 8 ounces, 0.5 lb, ½ lb] }
