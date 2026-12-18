@@ -325,33 +325,66 @@ tests:
         value: JSON.parse(output).properties.total_minutes <= 60
         metric: requested-time-budget
 
-  # Pantry regressions from production recipes; preserve the original menu directions.
-  - description: pantry regression — owned spinach and catalog green beans
+  # Same saved TSV and meal in both cases. Only the ownership statement changes.
+  - description: pantry regression — owned spinach and green beans override catalog matches
     vars:
+      catalog_ids: &pantry_catalog
+        spinach: '0000000094090'
+        beans: ['0000000004066', '0001111022236', '0001111091612', '0001111060405', '0001111069755']
       menu_plan:
         plans:
-          - cuisine: Southern American
-            anchor_ingredient: Foster Farms Fresh & Natural Chicken Thighs Value Pack
+          - cuisine: Yucatecan
+            anchor_ingredient: Simple Truth® Natural Boneless Skinless Fresh Chicken Breast Family Pack BIG DEAL!
             dish_format: main with sides
             side_vegetable: Fresh Bagged Green Beans
-            category: fancy
+            category: different
             recipe_instructions:
-              - I already have spinach and green beans. Use both in the side dish.
+              - I already have spinach and green beans.
+              - Use both spinach and green beans in the side dish.
+              - Keep total time under 1 hour.
               - Serve 2 people.
-              - Keep under 1 hour.
-        chef_note_suggestion: more Pacific seafood
-        response_id: resp_0a4308480e90d07c006a974d45a52887d081b22f10c6dbce07
-        prompt_cache_key: careme:store-day:v1:a3cf9476aa2c785fd1113fde
+        chef_note_suggestion: skip the scallop splurge
+        response_id: resp_08d83f4a731aea48006a88bb37cc3887d0a1f62112b5081731
+        prompt_cache_key: careme:store-day:v1:29c0fd07ffe51cb173c8a6b1
     assert:
       - type: javascript
         value: |
           const { ingredients } = JSON.parse(output);
           const owned = [/\bspinach\b/i, /\bgreen beans?\b/i];
-          return owned.every(pattern => {
+          const { spinach, beans } = context.vars.catalog_ids;
+          const storeIds = new Set([spinach, ...beans]);
+          return !ingredients.some(i => storeIds.has(i.id)) && owned.every(pattern => {
             const matches = ingredients.filter(i => pattern.test(i.name));
             return matches.length > 0 && matches.every(i => i.id === '' && !/pantry|at home/i.test(i.name));
           }) && ingredients.some(i => /chicken/i.test(i.name) && i.id.trim().length > 0);
         metric: owned-produce-without-product-id
+  - description: pantry regression — requested spinach and green beans use catalog matches
+    vars:
+      catalog_ids: *pantry_catalog
+      menu_plan:
+        plans:
+          - cuisine: Yucatecan
+            anchor_ingredient: Simple Truth® Natural Boneless Skinless Fresh Chicken Breast Family Pack BIG DEAL!
+            dish_format: main with sides
+            side_vegetable: Fresh Bagged Green Beans
+            category: different
+            recipe_instructions:
+              - Use both spinach and green beans in the side dish.
+              - Keep total time under 1 hour.
+              - Serve 2 people.
+        chef_note_suggestion: skip the scallop splurge
+        response_id: resp_08d83f4a731aea48006a88bb37cc3887d0a1f62112b5081731
+        prompt_cache_key: careme:store-day:v1:29c0fd07ffe51cb173c8a6b1
+    assert:
+      - type: javascript
+        value: |
+          const { ingredients } = JSON.parse(output);
+          const { spinach, beans } = context.vars.catalog_ids;
+          return ingredients.some(i => /\bspinach\b/i.test(i.name) && i.id === spinach)
+            && ingredients.some(i => /\bgreen beans?\b/i.test(i.name) && beans.includes(i.id));
+        metric: requested-produce-with-catalog-ids
+
+  # Pantry regressions from production recipes; preserve the original menu directions.
   - description: pantry regression — Southern Smothered Chicken uses catalog garlic
     vars:
       menu_plan:
