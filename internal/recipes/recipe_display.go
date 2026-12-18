@@ -126,9 +126,18 @@ func newCookingMethodDisplay(method ai.CookingMethod) cookingMethodDisplay {
 	}
 }
 
+func fromPantry(name string) bool {
+	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(name)), "from your pantry")
+}
+
 func ingredientsForDisplay(base []ai.Ingredient, wineRecommendation *ai.WineSelection) []ai.Ingredient {
 	display := make([]ai.Ingredient, 0, len(base))
-	display = append(display, base...)
+	for _, ingredient := range base {
+		if fromPantry(ingredient.Name) {
+			ingredient.Price = ""
+		}
+		display = append(display, ingredient)
+	}
 	if wineRecommendation == nil || len(wineRecommendation.Wines) == 0 {
 		return display
 	}

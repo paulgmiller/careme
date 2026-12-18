@@ -340,7 +340,11 @@ func (g *generatorService) critiqueAndMaybeRetryRecipe(ctx context.Context, hash
 
 func enrichIngredientsMetadata(ingredients []ai.Ingredient, byProductID map[string]ai.InputIngredient) {
 	for i := range ingredients {
-		ingredient := &ingredients[i] // should we mutate or create new ingredient.
+		ingredient := &ingredients[i]
+		if fromPantry(ingredient.Name) {
+			ingredient.ProductID, ingredient.AisleNumber, ingredient.Price = "", "", ""
+			continue
+		}
 		input, ok := byProductID[strings.TrimSpace(ingredient.ProductID)]
 		if !ok {
 			continue
