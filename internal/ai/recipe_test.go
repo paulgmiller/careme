@@ -254,7 +254,7 @@ func TestSystemMessageRequiresPrepFirstAndTotalTiming(t *testing.T) {
 		"later steps should refer to that component by name without restating its ingredients or their amounts",
 		"set id to the exact ProductId",
 		`Set id to "" when the user says they already have an ingredient, even if it appears in the TSV.`,
-		"Ingredients explicitly requested by the user are also allowed when absent from the TSV",
+		"Choose ingredients from the TSV unless the user already has them or they are common, inexpensive pantry staples.",
 		"Set quantity to the total amount needed across the entire recipe",
 		"Every time a step first uses an ingredient, including a pantry ingredient, state its exact amount in the prose or a bullet.",
 		"When an ingredient is divided among steps, the step amounts must add up to the total quantity in ingredients.",
