@@ -62,12 +62,12 @@ func shoppingPurchaseGroupsForDisplay(groups []shoppingPurchaseGroup, locationID
 		return nil
 	}
 	result := make([]shoppingPurchaseGroup, 0, len(groups)+1)
-	var unmatched []shoppingPurchaseItem
+	var pantry []shoppingPurchaseItem
 	for _, group := range groups {
 		var toBuy []shoppingPurchaseItem
 		for _, item := range group.Items {
-			if item.Buy == nil && item.ProductID == "" {
-				unmatched = append(unmatched, item)
+			if item.ProductID == "" {
+				pantry = append(pantry, item)
 			} else {
 				toBuy = append(toBuy, item)
 			}
@@ -83,8 +83,8 @@ func shoppingPurchaseGroupsForDisplay(groups []shoppingPurchaseGroup, locationID
 			result = append(result, shoppingPurchaseGroup{Aisle: heading, Items: toBuy})
 		}
 	}
-	if len(unmatched) > 0 {
-		result = append(result, shoppingPurchaseGroup{Aisle: "Check at home", Items: unmatched})
+	if len(pantry) > 0 {
+		result = append(result, shoppingPurchaseGroup{Aisle: "Have at home", Items: pantry})
 	}
 	return result
 }

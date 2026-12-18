@@ -326,6 +326,32 @@ tests:
         metric: requested-time-budget
 
   # Pantry regressions from production recipes; preserve the original menu directions.
+  - description: pantry regression — owned spinach and catalog green beans
+    vars:
+      menu_plan:
+        plans:
+          - cuisine: Southern American
+            anchor_ingredient: Foster Farms Fresh & Natural Chicken Thighs Value Pack
+            dish_format: main with sides
+            side_vegetable: Fresh Bagged Green Beans
+            category: fancy
+            recipe_instructions:
+              - I already have spinach and green beans. Use both in the side dish.
+              - Serve 2 people.
+              - Keep under 1 hour.
+        chef_note_suggestion: more Pacific seafood
+        response_id: resp_0a4308480e90d07c006a974d45a52887d081b22f10c6dbce07
+        prompt_cache_key: careme:store-day:v1:a3cf9476aa2c785fd1113fde
+    assert:
+      - type: javascript
+        value: |
+          const { ingredients } = JSON.parse(output);
+          const owned = [/\bspinach\b/i, /\bgreen beans?\b/i];
+          return owned.every(pattern => {
+            const matches = ingredients.filter(i => pattern.test(i.name));
+            return matches.length > 0 && matches.every(i => i.id === '' && !/pantry|at home/i.test(i.name));
+          }) && ingredients.some(i => /chicken/i.test(i.name) && i.id.trim().length > 0);
+        metric: owned-produce-without-product-id
   - description: pantry regression — Southern Smothered Chicken uses catalog garlic
     vars:
       menu_plan:
