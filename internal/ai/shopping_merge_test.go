@@ -62,7 +62,7 @@ func TestMergeShoppingQuantitiesSendsIngredientsAndCatalog(t *testing.T) {
 		}
 		require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
 		assert.Equal(t, "gpt-6-luna", body.Model)
-		assert.Equal(t, "none", body.Reasoning.Effort)
+		assert.Equal(t, "low", body.Reasoning.Effort)
 		assert.Contains(t, body.Instructions, "JSON number")
 		assert.Contains(t, body.Instructions, "conversion is uncertain")
 		assert.Equal(t, "json_schema", body.Text.Format["type"])
@@ -70,7 +70,7 @@ func TestMergeShoppingQuantitiesSendsIngredientsAndCatalog(t *testing.T) {
 		schema := schemaObject(t, body.Text.Format["schema"])
 		assert.Equal(t, []string{"items"}, schemaRequired(t, schema))
 		item := schemaObject(t, schemaObject(t, schemaProperties(t, schema)["items"])["items"])
-		assert.ElementsMatch(t, []string{"id", "name", "needed", "buy"}, schemaRequired(t, item))
+		assert.ElementsMatch(t, []string{"id", "name", "needed", "buy", "merged_ids"}, schemaRequired(t, item))
 		assert.JSONEq(t, `{"anyOf":[{"type":"number"},{"type":"null"}]}`, mustJSON(t, schemaProperties(t, item)["buy"]))
 		assert.NotContains(t, schemaProperties(t, item), "aisle_number")
 		assert.NotContains(t, schemaProperties(t, item), "price")
@@ -108,7 +108,7 @@ func TestMergeShoppingPurchaseResults(t *testing.T) {
 		{name: "pantry", pantry: true, output: `{"items":[{"id":"","name":"Saffron","needed":"1 pinch","buy":null}]}`},
 		{name: "uncertain conversion", output: `{"items":[{"id":"pork","name":"Pork","needed":"1 cup","buy":null}]}`, size: "16 oz"},
 		{name: "unknown product", output: `{"items":[{"id":"invented","name":"Pork","needed":"24 oz","buy":1}]}`, wantErr: "unknown product"},
-		{name: "pantry cannot buy", pantry: true, output: `{"items":[{"id":"","name":"Saffron","needed":"1 pinch","buy":1}]}`, wantErr: "requires a catalog product"},
+		{name: "pantry cannot buy", pantry: true, output: `{"items":[{"id":"","name":"Saffron","needed":"1 pinch","buy":1}]}`, wantErr: `buy quantity for pantry item "Saffron"`},
 		{name: "missing size", output: `{"items":[{"id":"pork","name":"Pork","needed":"24 oz","buy":1}]}`, buy: new(float64(1))},
 		{name: "zero buy", output: `{"items":[{"id":"pork","name":"Pork","needed":"24 oz","buy":0}]}`, size: "16 oz", wantErr: "must be positive"},
 		{name: "negative buy", output: `{"items":[{"id":"pork","name":"Pork","needed":"24 oz","buy":-1}]}`, size: "16 oz", wantErr: "must be positive"},
@@ -130,6 +130,24 @@ func TestMergeShoppingPurchaseResults(t *testing.T) {
 			assert.Equal(t, tc.buy, got[0].Buy)
 		})
 	}
+}
+
+func TestShoppingMergeContinuesAfterPantryItem(t *testing.T) {
+	ingredients := []Ingredient{{Name: "Salt", Quantity: "1 pinch"}, {ProductID: "pork", Name: "Pork", Quantity: "1 lb"}}
+	client := NewClient(testAIConfig(config.DefaultRecipeModel), &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return shoppingMergeHTTPResponse(req, `{"items":[{"id":"","name":"Salt","needed":"1 pinch","buy":null},{"id":"pork","name":"Pork","needed":"1 lb","buy":1}]}`), nil
+	})}, nil)
+
+	got, err := client.MergeShoppingQuantities(t.Context(), ingredients, []InputIngredient{{ProductID: "pork", Size: "lb"}})
+	require.NoError(t, err)
+	assert.Equal(t, []ShoppingItem{
+		{Name: "Salt", Needed: "1 pinch"},
+		{ProductID: "pork", Name: "Pork", Needed: "1 lb", Buy: new(1.0)},
+	}, got)
+
+	got, err = client.MergeShoppingQuantities(t.Context(), ingredients, []InputIngredient{})
+	require.ErrorContains(t, err, "requires a catalog product")
+	assert.Nil(t, got)
 }
 
 func TestMergeShoppingQuantitiesRejectsLostWineID(t *testing.T) {
@@ -179,4 +197,73 @@ func shoppingMergeHTTPResponse(req *http.Request, output string) *http.Response 
 		"output":[{"id":"msg-merge","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":%q,"annotations":[]}]}],
 		"usage":{"input_tokens":1,"input_tokens_details":{"cached_tokens":0},"output_tokens":1,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":2}
 	}`, shoppingMergeModel, output))), Request: req}
+}
+
+func TestShoppingMergeRequiresSameKnownAisle(t *testing.T) {
+	ingredients := []Ingredient{
+		{ProductID: "counter", Name: "Ground beef", Quantity: "8 oz"},
+		{ProductID: "tray", Name: "Ground beef", Quantity: "12 oz"},
+	}
+	for _, tc := range []struct {
+		name, aisle string
+		wantErr     bool
+	}{
+		{"meat", "beef", false},
+		{"numeric aisle", "353", false},
+		{"missing aisle", "", true},
+		{"blank aisle", " ", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewClient(testAIConfig(config.DefaultRecipeModel), &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return shoppingMergeHTTPResponse(req, `{"items":[{"id":"counter","name":"Ground beef","needed":"20 oz","buy":1.25,"merged_ids":["tray"]}]}`), nil
+			})}, nil)
+			got, err := client.MergeShoppingQuantities(t.Context(), ingredients, []InputIngredient{
+				{ProductID: "counter", AisleNumber: tc.aisle, Size: "lb"},
+				{ProductID: "tray", AisleNumber: tc.aisle, Size: "16 oz"},
+			})
+			if tc.wantErr {
+				require.ErrorContains(t, err, `missing aisle for product "counter"`)
+				assert.Nil(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, []ShoppingItem{{ProductID: "counter", Name: "Ground beef", Needed: "20 oz", Buy: new(1.25)}}, got)
+		})
+	}
+}
+
+func TestShoppingMergeAccountsForCombinedProduce(t *testing.T) {
+	ingredients := []Ingredient{
+		{ProductID: "loose", Name: "Carrots", Quantity: "4 ounces"},
+		{ProductID: "bag", Name: "Carrots", Quantity: "8 ounces"},
+	}
+	for _, tc := range []struct {
+		name, aisle, output, wantErr string
+	}{
+		{"loose and bagged", "fresh-vegetables", `{"items":[{"id":"loose","name":"Carrots","needed":"12 ounces","buy":0.75,"merged_ids":["bag"]}]}`, ""},
+		{"omission", "fresh-vegetables", `{"items":[{"id":"loose","merged_ids":[]}]}`, "omitted product"},
+		{"invented", "fresh-vegetables", `{"items":[{"id":"loose","merged_ids":["other"]}]}`, `unknown product "other"`},
+		{"repeated merged id", "fresh-vegetables", `{"items":[{"id":"loose","merged_ids":["bag","bag"]}]}`, `repeated product "bag"`},
+		{"missing source aisle", "", `{"items":[{"id":"loose","merged_ids":["bag"]}]}`, `missing aisle for product "bag"`},
+		{"another aisle", "red-wine", `{"items":[{"id":"loose","merged_ids":["bag"]}]}`, `crossed aisles: product "bag" in "red-wine" into "loose" in "fresh-vegetables"`},
+		{"pantry", "fresh-vegetables", `{"items":[{"id":"","name":"Carrots","merged_ids":["bag","loose"]}]}`, `into pantry item "Carrots"`},
+		{"double count", "fresh-vegetables", `{"items":[{"id":"loose","merged_ids":["bag"]},{"id":"bag","merged_ids":[]}]}`, "repeated product"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewClient(testAIConfig(config.DefaultRecipeModel), &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return shoppingMergeHTTPResponse(req, tc.output), nil
+			})}, nil)
+			got, err := client.MergeShoppingQuantities(t.Context(), ingredients, []InputIngredient{
+				{ProductID: "loose", AisleNumber: "fresh-vegetables", Size: "lb"},
+				{ProductID: "bag", AisleNumber: tc.aisle},
+			})
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				assert.Nil(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, []ShoppingItem{{ProductID: "loose", Name: "Carrots", Needed: "12 ounces", Buy: new(0.75)}}, got)
+		})
+	}
 }
