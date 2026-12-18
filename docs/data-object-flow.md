@@ -44,10 +44,11 @@ Regeneration entry:
 - `POST /recipes/{hash}/regenerate`
 - Handler: `handleRegenerate`
 
-The handler loads the completed shopping list when available. During generation it combines the published menu with the original generation IDs in `params.Pending` and the finished recipes in `params.Saved`.
+The handler loads the completed shopping list when available. Before the menu is published the page shows `params.Pending` and `params.Saved`. After publication the menu contains all cooking meals, including inherited ones. Saved recipes remain separate.
 
 - Validate each hidden ID stored for this user and list against this menu. Hidden meals go into `Dismissed` using the reviewed recipe or its planned preview.
 - Carry visible reviewed recipes in `Saved` and visible unfinished plans in `Pending`. Drafts still awaiting review count as unfinished.
-- Save the new parameters and generate one replacement per hidden meal, or one extra meal when none are hidden.
-- Wait for the original workers to publish reviewed recipes for the pending IDs before saving the completed list. A failed pending meal fails the list. Hidden meals never block the new list.
+- The planner requests one replacement per hidden meal, or one extra meal when none are hidden. Before publishing, append the pending plans. Give failed or timed-out meals fresh generation IDs.
+- Start workers only for IDs absent from `params.Pending`. Wait for the original workers for matching IDs. Hidden meals never block the new list.
+- Explicit retry reruns the planner with the original parameters and shopping hash. It can replace a failed list's menu. Existing worker records, saved parameters and completed shopping lists remain intact.
 - Recipe follow-up questions are chained by the latest `response_id` stored on the recipe thread; each answer updates that thread-level response id for the next turn.

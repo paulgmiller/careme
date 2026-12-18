@@ -402,6 +402,10 @@ var mockRecipes = []ai.Recipe{
 }
 
 func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+	return m.generateRecipes(ctx, p, m.saver.saveMenuPlan)
+}
+
+func (m mock) generateRecipes(ctx context.Context, p *generatorParams, save savePlan) (*ai.ShoppingList, error) {
 	originHash := p.Hash()
 	// Keep the planning stage observable in local mock mode.
 	time.Sleep(100 * time.Millisecond)
@@ -435,12 +439,15 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
 		return nil, err
 	}
-	plan, err := m.saver.saveMenuPlan(ctx, originHash, plan)
+	plan, err := save(ctx, originHash, plan)
 	if err != nil {
 		return nil, fmt.Errorf("save mock menu plan: %w", err)
 	}
 	selectedRecipes := make([]ai.Recipe, 0, len(plan.Plans)+len(p.Saved))
 	for _, meal := range plan.Plans {
+		if p.inherited(meal) {
+			continue
+		}
 		idx := slices.IndexFunc(mockRecipes, func(r ai.Recipe) bool { return r.Title == meal.Cuisine })
 		if idx < 0 {
 			return nil, fmt.Errorf("mock menu plan references unknown recipe %q", meal.Cuisine)

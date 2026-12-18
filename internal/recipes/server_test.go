@@ -1287,7 +1287,7 @@ type captureKickgenerationGenerator struct {
 	shoppingList *ai.ShoppingList
 }
 
-func (c *captureKickgenerationGenerator) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+func (c *captureKickgenerationGenerator) generateRecipes(ctx context.Context, p *generatorParams, _ savePlan) (*ai.ShoppingList, error) {
 	c.mu.Lock()
 	clone := *p
 	clone.LastRecipes = append([]string(nil), p.LastRecipes...)
@@ -1308,7 +1308,7 @@ func (c *captureKickgenerationGenerator) GenerateRecipes(ctx context.Context, p 
 	if c.shoppingList != nil {
 		return c.shoppingList, nil
 	}
-	return &ai.ShoppingList{}, nil
+	return &ai.ShoppingList{Plan: &ai.MenuPlan{Plans: p.Pending}}, nil
 }
 
 func (c *captureKickgenerationGenerator) RegenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
@@ -1491,7 +1491,7 @@ type captureQuestionGenerator struct {
 	regenerateCalls int
 }
 
-func (c *captureQuestionGenerator) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+func (c *captureQuestionGenerator) generateRecipes(ctx context.Context, p *generatorParams, _ savePlan) (*ai.ShoppingList, error) {
 	return &ai.ShoppingList{}, nil
 }
 
@@ -2899,7 +2899,7 @@ type shoppingRaceGenerator struct {
 	generate func(context.Context, *generatorParams) (*ai.ShoppingList, error)
 }
 
-func (f shoppingRaceGenerator) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+func (f shoppingRaceGenerator) generateRecipes(ctx context.Context, p *generatorParams, _ savePlan) (*ai.ShoppingList, error) {
 	return f.generate(ctx, p)
 }
 
