@@ -132,7 +132,7 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 		Recipes:              recipeViews,
 		HasVisibleRecipes:    slices.ContainsFunc(recipeViews, func(v shoppingRecipeView) bool { return !v.Dismissed }),
 		Finalized:            input.purchases != nil,
-		Purchases:            shoppingPurchaseGroupsForDisplay(input.purchases, input.params.Location.ID),
+		Purchases:            shoppingPurchaseGroupsForDisplay(input.purchases),
 		ServerSignedIn:       serverSignedIn,
 		User:                 input.currentUser,
 		AuthReturnTo:         "/recipes?h=" + input.hash,
