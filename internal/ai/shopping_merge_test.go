@@ -108,7 +108,7 @@ func TestMergeShoppingPurchaseResults(t *testing.T) {
 		{name: "pantry", pantry: true, output: `{"items":[{"id":"","name":"Saffron","needed":"1 pinch","buy":null}]}`},
 		{name: "uncertain conversion", output: `{"items":[{"id":"pork","name":"Pork","needed":"1 cup","buy":null}]}`, size: "16 oz"},
 		{name: "unknown product", output: `{"items":[{"id":"invented","name":"Pork","needed":"24 oz","buy":1}]}`, wantErr: "unknown product"},
-		{name: "pantry cannot buy", pantry: true, output: `{"items":[{"id":"","name":"Saffron","needed":"1 pinch","buy":1}]}`, wantErr: "requires a catalog product"},
+		{name: "pantry cannot buy", pantry: true, output: `{"items":[{"id":"","name":"Saffron","needed":"1 pinch","buy":1}]}`, wantErr: `buy quantity for pantry item "Saffron"`},
 		{name: "missing size", output: `{"items":[{"id":"pork","name":"Pork","needed":"24 oz","buy":1}]}`, buy: new(float64(1))},
 		{name: "zero buy", output: `{"items":[{"id":"pork","name":"Pork","needed":"24 oz","buy":0}]}`, size: "16 oz", wantErr: "must be positive"},
 		{name: "negative buy", output: `{"items":[{"id":"pork","name":"Pork","needed":"24 oz","buy":-1}]}`, size: "16 oz", wantErr: "must be positive"},
@@ -130,6 +130,24 @@ func TestMergeShoppingPurchaseResults(t *testing.T) {
 			assert.Equal(t, tc.buy, got[0].Buy)
 		})
 	}
+}
+
+func TestShoppingMergeContinuesAfterPantryItem(t *testing.T) {
+	ingredients := []Ingredient{{Name: "Salt", Quantity: "1 pinch"}, {ProductID: "pork", Name: "Pork", Quantity: "1 lb"}}
+	client := NewClient(testAIConfig(config.DefaultRecipeModel), &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return shoppingMergeHTTPResponse(req, `{"items":[{"id":"","name":"Salt","needed":"1 pinch","buy":null},{"id":"pork","name":"Pork","needed":"1 lb","buy":1}]}`), nil
+	})}, nil)
+
+	got, err := client.MergeShoppingQuantities(t.Context(), ingredients, []InputIngredient{{ProductID: "pork", Size: "lb"}})
+	require.NoError(t, err)
+	assert.Equal(t, []ShoppingItem{
+		{Name: "Salt", Needed: "1 pinch"},
+		{ProductID: "pork", Name: "Pork", Needed: "1 lb", Buy: new(1.0)},
+	}, got)
+
+	got, err = client.MergeShoppingQuantities(t.Context(), ingredients, []InputIngredient{})
+	require.ErrorContains(t, err, "requires a catalog product")
+	assert.Nil(t, got)
 }
 
 func TestMergeShoppingQuantitiesRejectsLostWineID(t *testing.T) {
@@ -204,7 +222,7 @@ func TestShoppingMergeRequiresSameKnownAisle(t *testing.T) {
 				{ProductID: "tray", AisleNumber: tc.aisle, Size: "16 oz"},
 			})
 			if tc.wantErr {
-				require.ErrorContains(t, err, "invalid shopping merge")
+				require.ErrorContains(t, err, `missing aisle for product "counter"`)
 				assert.Nil(t, got)
 				return
 			}
@@ -224,9 +242,11 @@ func TestShoppingMergeAccountsForCombinedProduce(t *testing.T) {
 	}{
 		{"loose and bagged", "fresh-vegetables", `{"items":[{"id":"loose","name":"Carrots","needed":"12 ounces","buy":0.75,"merged_ids":["bag"]}]}`, ""},
 		{"omission", "fresh-vegetables", `{"items":[{"id":"loose","merged_ids":[]}]}`, "omitted product"},
-		{"invented", "fresh-vegetables", `{"items":[{"id":"loose","merged_ids":["other"]}]}`, "invalid shopping merge"},
-		{"another aisle", "red-wine", `{"items":[{"id":"loose","merged_ids":["bag"]}]}`, "invalid shopping merge"},
-		{"pantry", "fresh-vegetables", `{"items":[{"id":"","merged_ids":["bag","loose"]}]}`, "invalid shopping merge"},
+		{"invented", "fresh-vegetables", `{"items":[{"id":"loose","merged_ids":["other"]}]}`, `unknown product "other"`},
+		{"repeated merged id", "fresh-vegetables", `{"items":[{"id":"loose","merged_ids":["bag","bag"]}]}`, `repeated product "bag"`},
+		{"missing source aisle", "", `{"items":[{"id":"loose","merged_ids":["bag"]}]}`, `missing aisle for product "bag"`},
+		{"another aisle", "red-wine", `{"items":[{"id":"loose","merged_ids":["bag"]}]}`, `crossed aisles: product "bag" in "red-wine" into "loose" in "fresh-vegetables"`},
+		{"pantry", "fresh-vegetables", `{"items":[{"id":"","name":"Carrots","merged_ids":["bag","loose"]}]}`, `into pantry item "Carrots"`},
 		{"double count", "fresh-vegetables", `{"items":[{"id":"loose","merged_ids":["bag"]},{"id":"bag","merged_ids":[]}]}`, "repeated product"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

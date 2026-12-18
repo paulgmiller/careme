@@ -63,12 +63,6 @@ func (c *client) MergeShoppingQuantities(ctx context.Context, ingredients []Ingr
 	}
 	products := make([]InputIngredient, len(catalog))
 	byID := make(map[string]InputIngredient, len(catalog))
-	missingIDs := make(map[string]bool, len(ingredients))
-	for _, ingredient := range ingredients {
-		if ingredient.ProductID != "" {
-			missingIDs[ingredient.ProductID] = true
-		}
-	}
 	for i, product := range catalog {
 		product.Grade = nil
 		product.Embedding = nil
@@ -106,29 +100,64 @@ func (c *client) MergeShoppingQuantities(ctx context.Context, ingredients []Ingr
 	if err := json.Unmarshal([]byte(answer), &merged); err != nil {
 		return nil, fmt.Errorf("decode shopping ingredients: %w", err)
 	}
+	return merged.validatedItems(ingredients, byID)
+}
+
+func (merged shoppingIngredientsResponse) validatedItems(ingredients []Ingredient, byID map[string]InputIngredient) ([]ShoppingItem, error) {
+	// Each input product must appear exactly once, as a selected ID or a merged ID.
+	seen := make(map[string]bool, len(ingredients))
+	for _, ingredient := range ingredients {
+		if ingredient.ProductID != "" {
+			seen[ingredient.ProductID] = false
+		}
+	}
+	accountForProduct := func(id string) error {
+		alreadySeen, known := seen[id]
+		if !known {
+			return fmt.Errorf("shopping merge returned unknown product %q", id)
+		}
+		if alreadySeen {
+			return fmt.Errorf("shopping merge repeated product %q", id)
+		}
+		seen[id] = true
+		return nil
+	}
+
 	items := make([]ShoppingItem, 0, len(merged.Items))
 	for _, item := range merged.Items {
-		if _, known := missingIDs[item.ProductID]; item.ProductID != "" && !known {
-			return nil, fmt.Errorf("shopping merge returned unknown product %q", item.ProductID)
-		}
-		if item.ProductID != "" {
-			if !missingIDs[item.ProductID] {
-				return nil, fmt.Errorf("shopping merge repeated product %q", item.ProductID)
+		if item.ProductID == "" {
+			if len(item.MergedIDs) > 0 {
+				return nil, fmt.Errorf("shopping merge cannot merge products %q into pantry item %q", item.MergedIDs, item.Name)
 			}
-			missingIDs[item.ProductID] = false
+			if item.Buy != nil {
+				return nil, fmt.Errorf("shopping merge returned a buy quantity for pantry item %q", item.Name)
+			}
+			items = append(items, item.ShoppingItem)
+			continue
 		}
+		if err := accountForProduct(item.ProductID); err != nil {
+			return nil, err
+		}
+		product, inCatalog := byID[item.ProductID]
 		for _, id := range item.MergedIDs {
-			aisle := byID[item.ProductID].AisleNumber
-			if !missingIDs[id] || item.ProductID == "" || strings.TrimSpace(aisle) == "" || byID[id].AisleNumber != aisle {
-				return nil, fmt.Errorf("invalid shopping merge of product %q into %q", id, item.ProductID)
+			if err := accountForProduct(id); err != nil {
+				return nil, fmt.Errorf("merging into %q: %w", item.ProductID, err)
 			}
-			missingIDs[id] = false
+			if strings.TrimSpace(product.AisleNumber) == "" {
+				return nil, fmt.Errorf("shopping merge missing aisle for product %q", item.ProductID)
+			}
+			aisle := byID[id].AisleNumber
+			if strings.TrimSpace(aisle) == "" {
+				return nil, fmt.Errorf("shopping merge missing aisle for product %q", id)
+			}
+			if aisle != product.AisleNumber {
+				return nil, fmt.Errorf("shopping merge crossed aisles: product %q in %q into %q in %q", id, aisle, item.ProductID, product.AisleNumber)
+			}
 		}
 		if item.Buy != nil {
-			_, ok := byID[item.ProductID]
 			// TODO: Restore the product.Size == "" check after MNFoodClub / TC Farm,
 			// Whole Foods, HEB, and farmers market providers populate Size.
-			if item.ProductID == "" || !ok {
+			if !inCatalog {
 				return nil, fmt.Errorf("shopping buy quantity requires a catalog product for %q", item.Name)
 			}
 			if *item.Buy <= 0 {
@@ -137,8 +166,8 @@ func (c *client) MergeShoppingQuantities(ctx context.Context, ingredients []Ingr
 		}
 		items = append(items, item.ShoppingItem)
 	}
-	for id, missing := range missingIDs {
-		if missing {
+	for id, accountedFor := range seen {
+		if !accountedFor {
 			return nil, fmt.Errorf("shopping merge omitted product %q", id)
 		}
 	}
