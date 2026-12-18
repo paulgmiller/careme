@@ -55,18 +55,18 @@ type shoppingPurchaseGroup struct {
 	Items []shoppingPurchaseItem
 }
 
-// Regroup on display so saved snapshots also separate ingredients without purchase quantities.
+// A missing purchase estimate doesn't mean the shopper owns the ingredient.
 func shoppingPurchaseGroupsForDisplay(groups []shoppingPurchaseGroup) []shoppingPurchaseGroup {
 	if groups == nil {
 		return nil
 	}
 	result := make([]shoppingPurchaseGroup, 0, len(groups)+1)
-	var withoutBuy []shoppingPurchaseItem
+	var unmatched []shoppingPurchaseItem
 	for _, group := range groups {
 		var toBuy []shoppingPurchaseItem
 		for _, item := range group.Items {
-			if item.Buy == nil {
-				withoutBuy = append(withoutBuy, item)
+			if item.Buy == nil && item.ProductID == "" {
+				unmatched = append(unmatched, item)
 			} else {
 				toBuy = append(toBuy, item)
 			}
@@ -79,8 +79,8 @@ func shoppingPurchaseGroupsForDisplay(groups []shoppingPurchaseGroup) []shopping
 			result = append(result, shoppingPurchaseGroup{Aisle: heading, Items: toBuy})
 		}
 	}
-	if len(withoutBuy) > 0 {
-		result = append(result, shoppingPurchaseGroup{Aisle: "Have at home", Items: withoutBuy})
+	if len(unmatched) > 0 {
+		result = append(result, shoppingPurchaseGroup{Aisle: "Check at home", Items: unmatched})
 	}
 	return result
 }
