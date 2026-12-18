@@ -2,6 +2,7 @@ package recipes
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,7 +57,7 @@ type shoppingPurchaseGroup struct {
 }
 
 // A missing purchase estimate doesn't mean the shopper owns the ingredient.
-func shoppingPurchaseGroupsForDisplay(groups []shoppingPurchaseGroup) []shoppingPurchaseGroup {
+func shoppingPurchaseGroupsForDisplay(groups []shoppingPurchaseGroup, locationID string) []shoppingPurchaseGroup {
 	if groups == nil {
 		return nil
 	}
@@ -70,6 +71,9 @@ func shoppingPurchaseGroupsForDisplay(groups []shoppingPurchaseGroup) []shopping
 			} else {
 				toBuy = append(toBuy, item)
 			}
+		}
+		if strings.HasPrefix(locationID, "wholefoods_") {
+			toBuy = combineLooseVegetables(toBuy)
 		}
 		if len(toBuy) > 0 {
 			heading := group.Aisle
@@ -98,4 +102,59 @@ func shoppingPurchasesForDisplay(items []shoppingPurchaseItem) []shoppingPurchas
 		groups[len(groups)-1].Items = append(groups[len(groups)-1].Items, item)
 	}
 	return groups
+}
+
+// Whole Foods recipes can select different listings for the same vegetable.
+// When a loose option exists, use the recipe weights, never rounded package counts.
+func combineLooseVegetables(items []shoppingPurchaseItem) []shoppingPurchaseItem {
+	type vegetable struct {
+		loose   int
+		indexes []int
+		ounces  int
+	}
+	byName := map[string]*vegetable{}
+	for i, item := range items {
+		if item.Aisle != "fresh-vegetables" || (item.Size != "" && item.Size != "lb") {
+			continue
+		}
+		fields := strings.Fields(item.Needed)
+		if len(fields) != 2 || !slices.Contains([]string{"oz", "ounce", "ounces"}, fields[1]) {
+			continue
+		}
+		oz, err := strconv.Atoi(fields[0])
+		if err != nil || oz <= 0 {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(item.Name))
+		v := byName[name]
+		if v == nil {
+			v = &vegetable{loose: -1}
+			byName[name] = v
+		}
+		if item.Size == "lb" {
+			v.loose = i
+		}
+		v.indexes = append(v.indexes, i)
+		v.ounces += oz
+	}
+	skip := make(map[int]bool)
+	for _, v := range byName {
+		if v.loose < 0 || len(v.indexes) < 2 {
+			continue
+		}
+		item := items[v.loose]
+		item.Needed = fmt.Sprintf("%d ounces", v.ounces)
+		item.Buy = new(float64(v.ounces) / 16)
+		items[v.indexes[0]] = item
+		for _, i := range v.indexes[1:] {
+			skip[i] = true
+		}
+	}
+	result := items[:0]
+	for i, item := range items {
+		if !skip[i] {
+			result = append(result, item)
+		}
+	}
+	return result
 }

@@ -2,6 +2,7 @@ package recipes
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,4 +33,23 @@ func TestShoppingViewKeepsCatalogNeedsWithoutBuyInSavedGroups(t *testing.T) {
 	assert.Contains(t, body.String(), "¼ cup")
 	assert.NotContains(t, body.String(), "Other items")
 	assert.NotContains(t, body.String(), "Buy 1 ×")
+}
+
+func TestWholeFoodsShoppingSnapshot(t *testing.T) {
+	_ = newTestServer(t)
+	items := []shoppingPurchaseItem{
+		{ProductID: "loose", Name: "Carrots", Aisle: "fresh-vegetables", Size: "lb", Needed: "4 ounces", Buy: new(0.5)},
+		{ProductID: "bag", Name: "Carrots", Aisle: "fresh-vegetables", Needed: "8 ounces", Buy: new(1.0)},
+	}
+	groups := shoppingPurchasesForDisplay(items)
+	purchases := shoppingPurchaseGroupsForDisplay(groups, "wholefoods_10216")
+	var body bytes.Buffer
+	require.NoError(t, templates.ShoppingList.ExecuteTemplate(&body, "shopping_purchase_section", shoppingListPageView{Purchases: purchases}))
+	html := body.String()
+	assert.Equal(t, 1, strings.Count(html, ">Carrots<"))
+	assert.Contains(t, html, "Needed: 12 ounces")
+	assert.Contains(t, html, "Buy 0.75 × lb")
+	assert.Len(t, shoppingPurchaseGroupsForDisplay(groups, "another-store")[0].Items, 2)
+	items[1].Needed = "2 bunches"
+	assert.Len(t, shoppingPurchaseGroupsForDisplay(shoppingPurchasesForDisplay(items), "wholefoods_10216")[0].Items, 2)
 }
