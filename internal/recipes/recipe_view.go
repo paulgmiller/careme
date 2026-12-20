@@ -50,7 +50,7 @@ type recipePageView struct {
 
 type recipeViewInput struct {
 	questionDraft      string
-	params             *generatorParams
+	params             *GeneratorParams
 	recipe             ai.Recipe
 	saved              bool
 	currentUser        *utypes.User

@@ -191,7 +191,7 @@ func TestAddingRecipeAfterGenerationCompletionPreservesProfile(t *testing.T) {
 	require.NoError(t, s.storage.Update(user))
 	location := &locations.Location{ID: "70000123", Name: "Store"}
 	recipe := ai.Recipe{Title: "Ready dinner"}
-	require.NoError(t, s.recordShoppingListForUser(user.ID, "complete-list", location))
+	require.NoError(t, s.rememberShoppingList(user, "complete-list", location))
 	// A save request loads the current profile after generation completes.
 	user, err := s.storage.GetByID(user.ID)
 	require.NoError(t, err)
@@ -508,7 +508,7 @@ func TestPendingFailurePreventsPartialList(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 	p.Pending = []ai.RecipePlan{{GenerationID: "soup"}}
 	require.NoError(t, s.generationStatuses.RecipeFailed(ctx, "soup", errors.New("review failed")))
-	require.NoError(t, s.kickgeneration(ctx, p, guestUser.ID))
+	require.NoError(t, s.kickgeneration(ctx, p, guestUser))
 	s.Wait()
 	progress, err := s.generationStatuses.Load(ctx, p.Hash())
 	require.NoError(t, err)

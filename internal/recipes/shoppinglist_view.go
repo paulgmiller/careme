@@ -93,7 +93,7 @@ type shoppingListPageView struct {
 
 type shoppingListViewInput struct {
 	purchases            []shoppingPurchaseGroup
-	params               *generatorParams
+	params               *GeneratorParams
 	list                 ai.ShoppingList
 	wineRecommendations  map[string]*ai.WineSelection
 	recipeImages         map[string]bool

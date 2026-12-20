@@ -17,7 +17,7 @@ import (
 )
 
 type wineTestGenerator struct {
-	generator
+	Generator
 	pick func(context.Context, string, ai.Recipe, time.Time) (*ai.WineSelection, error)
 }
 
@@ -25,7 +25,7 @@ func (g wineTestGenerator) pickAWine(ctx context.Context, location string, recip
 	return g.pick(ctx, location, recipe, date)
 }
 
-func finalizedWineTestParams(t *testing.T, s *server) *generatorParams {
+func finalizedWineTestParams(t *testing.T, s *server) *GeneratorParams {
 	t.Helper()
 	p := DefaultParams(&locations.Location{ID: "walmart_123"}, time.Now())
 	p.Saved = []ai.Recipe{{Title: "Dinner", WineStyles: []string{"Red"}, Ingredients: []ai.Ingredient{{ProductID: "food", Name: "Food", Quantity: "1 lb"}}}}
@@ -44,7 +44,7 @@ func TestFinalizePollsWineProducedByAnotherServer(t *testing.T) {
 		recipe.OriginHash = p.Hash()
 		started, release := make(chan struct{}), make(chan struct{})
 		var calls atomic.Int32
-		picker := wineTestGenerator{generator: producer.generator, pick: func(ctx context.Context, _ string, _ ai.Recipe, _ time.Time) (*ai.WineSelection, error) {
+		picker := wineTestGenerator{Generator: producer.generator, pick: func(ctx context.Context, _ string, _ ai.Recipe, _ time.Time) (*ai.WineSelection, error) {
 			calls.Add(1)
 			close(started)
 			select {
@@ -87,7 +87,7 @@ func TestFinalizeProceedsWithoutMissingWineAfterThirtySeconds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestServer(t, withTestCache(cache.NewInMemoryCache()))
 		p := finalizedWineTestParams(t, s)
-		s.generator = wineTestGenerator{generator: s.generator, pick: func(ctx context.Context, _ string, _ ai.Recipe, _ time.Time) (*ai.WineSelection, error) {
+		s.generator = wineTestGenerator{Generator: s.generator, pick: func(ctx context.Context, _ string, _ ai.Recipe, _ time.Time) (*ai.WineSelection, error) {
 			t.Error("finalization must not generate wine")
 			return nil, errors.New("unexpected wine generation")
 		}}
@@ -110,7 +110,7 @@ func TestFinalizeStopsWaitingWhenWineFailsOnAnotherServer(t *testing.T) {
 		recipe := p.Saved[0]
 		recipe.OriginHash = p.Hash()
 		release := make(chan struct{})
-		picker := wineTestGenerator{generator: producer.generator, pick: func(context.Context, string, ai.Recipe, time.Time) (*ai.WineSelection, error) {
+		picker := wineTestGenerator{Generator: producer.generator, pick: func(context.Context, string, ai.Recipe, time.Time) (*ai.WineSelection, error) {
 			<-release
 			return nil, errors.New("failed to parse wine selection: invalid character 'T' looking for beginning of value")
 		}}
@@ -176,7 +176,7 @@ func TestFinalizeEmptyOrFailedWinePicksProceedWithoutWine(t *testing.T) {
 				recipe := p.Saved[0]
 				recipe.OriginHash = p.Hash()
 				calls := 0
-				picker := wineTestGenerator{generator: producer.generator, pick: func(context.Context, string, ai.Recipe, time.Time) (*ai.WineSelection, error) {
+				picker := wineTestGenerator{Generator: producer.generator, pick: func(context.Context, string, ai.Recipe, time.Time) (*ai.WineSelection, error) {
 					calls++
 					if scenario == "generation failure" && calls == 1 {
 						return nil, errors.New("wine generation failed")
