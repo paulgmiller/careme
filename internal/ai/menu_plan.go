@@ -24,6 +24,9 @@ type MenuPlan struct {
 	ChefNoteSuggestion string       `json:"chef_note_suggestion" yaml:"chef_note_suggestion"`
 	ResponseID         string       `json:"response_id,omitempty" yaml:"response_id,omitempty" jsonschema:"-"`
 	PromptCacheKey     string       `json:"prompt_cache_key,omitempty" yaml:"prompt_cache_key,omitempty" jsonschema:"-"`
+
+	// A retry can replace meals under the same list hash while users still have their old IDs hidden.
+	RetiredGenerationIDs []string `json:"retired_generation_ids,omitempty" yaml:"-" jsonschema:"-"`
 }
 
 func (p MenuPlan) ResponseRef() ResponseRef {

@@ -255,6 +255,9 @@ func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructio
 	params.Instructions = instructions
 	params.PriorSavedHashes = lo.Map(baseParams.Saved, func(r ai.Recipe, _ int) string { return r.ComputeHash() })
 	if currentList.Plan != nil {
+		for _, id := range currentList.Plan.RetiredGenerationIDs {
+			delete(unresolvedDismissals, id)
+		}
 		params.PreviousMenuPlanResponseID = currentList.Plan.ResponseID
 		params.PreviousMenuPlanPromptCacheKey = currentList.Plan.PromptCacheKey
 	}
@@ -705,6 +708,8 @@ func (s *server) appendPending(ctx context.Context, hash string, plan *ai.MenuPl
 	for _, meal := range meals {
 		carried := meal.Plan
 		if meal.Error != "" {
+			// The user can hide a carried meal before the new menu is published.
+			plan.RetiredGenerationIDs = append(plan.RetiredGenerationIDs, carried.GenerationID)
 			carried.GenerationID = uuid.NewString()
 			restarted = append(restarted, carried)
 		}

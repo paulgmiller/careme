@@ -579,7 +579,7 @@ func TestRetryFailedListReplansAndRestartsFailedPendingMeal(t *testing.T) {
 		plannedRecipes: []ai.Recipe{{Title: "Chili"}, {Title: "Curry"}, {Title: "Soup"}, {Title: "Pasta"}},
 	}
 	s.generator = newTestGenerator(t, client, nil, fixedStaplesService{}, s.generationStatuses, s.recipeio)
-	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
 	p.PreviousMenuPlanResponseID = "original"
 	p.Dismissed = []ai.Recipe{{Title: "Fish"}}
 	p.Pending = []ai.RecipePlan{{GenerationID: "first-pasta", AnchorIngredient: "Pasta"}, {GenerationID: "soup", AnchorIngredient: "Soup"}, {GenerationID: "salad", AnchorIngredient: "Salad"}}
@@ -602,6 +602,9 @@ func TestRetryFailedListReplansAndRestartsFailedPendingMeal(t *testing.T) {
 	require.Len(t, first.Plans, 4)
 	require.NotEqual(t, "first-pasta", first.Plans[1].GenerationID)
 	require.Equal(t, "soup", first.Plans[2].GenerationID)
+	// Chili will be replaced on retry, but the carried salad keeps its ID.
+	menuAction(t, s, hash, first.Plans[0].GenerationID, "hide")
+	menuAction(t, s, hash, "salad", "hide")
 	require.NoError(t, s.generationStatuses.RecipeFailed(ctx, "soup", errors.New("review failed")))
 	s.Wait()
 	failed, err := s.generationStatuses.Load(ctx, hash)
@@ -638,6 +641,19 @@ func TestRetryFailedListReplansAndRestartsFailedPendingMeal(t *testing.T) {
 	assert.Equal(t, "retry", menu.ResponseID)
 	assert.Equal(t, list.Plan, menu)
 	assert.Len(t, client.generateInstructions, 5)
+	selection, err := s.paramsForAction(ctx, hash, "mock-clerk-user-id", "", list, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []ai.Recipe{salad}, selection.Dismissed)
+	assert.Equal(t, list.Recipes[:3], selection.Saved)
+
+	build := httptest.NewRequest(http.MethodPost, "/recipes/"+hash+"/finalize", nil)
+	build.Header.Set("HX-Request", "true")
+	build.SetPathValue("hash", hash)
+	rr = httptest.NewRecorder()
+	s.handleFinalize(rr, build)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.NotEmpty(t, rr.Header().Get("HX-Redirect"))
+
 	// A late retry cannot replace a completed menu or shopping list.
 	rr = httptest.NewRecorder()
 	s.handleRetryGeneration(rr, req)

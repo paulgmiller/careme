@@ -41,6 +41,19 @@ func (rio recipeio) saveMenuPlan(ctx context.Context, hash string, plan *ai.Menu
 
 // Only an explicit retry of a failed list may replace its published plan.
 func (rio recipeio) replaceMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error) {
+	previous, err := rio.menuPlanFromCache(ctx, hash)
+	if err != nil && !errors.Is(err, cache.ErrNotFound) {
+		return nil, fmt.Errorf("load failed menu for retry: %w", err)
+	}
+	if previous != nil {
+		plan.RetiredGenerationIDs = append(plan.RetiredGenerationIDs, previous.RetiredGenerationIDs...)
+		for _, meal := range previous.Plans {
+			if !contains(plan.Plans, meal.GenerationID) {
+				plan.RetiredGenerationIDs = append(plan.RetiredGenerationIDs, meal.GenerationID)
+			}
+		}
+		plan.RetiredGenerationIDs = lo.Uniq(plan.RetiredGenerationIDs)
+	}
 	return rio.writeMenuPlan(ctx, hash, plan, cache.Unconditional())
 }
 
