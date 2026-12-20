@@ -23,8 +23,8 @@ type locServer interface {
 
 type generator interface {
 	generateRecipes(ctx context.Context, p *generatorParams, save savePlan) (*ai.ShoppingList, error)
-	RegenerateRecipe(ctx context.Context, p *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error)
-	AskQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error)
+	regenerateRecipe(ctx context.Context, p *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error)
+	askQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error)
 }
 
 type ExtGenerator = generator

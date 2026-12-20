@@ -290,7 +290,7 @@ func (s *server) handleQuestion(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
 	defer cancel()
 	previous := ai.ResponseRef{ID: responseID, PromptCacheKey: promptCacheKey}
-	answer, err := s.generator.AskQuestion(ctx, questionForModel, previous)
+	answer, err := s.generator.askQuestion(ctx, questionForModel, previous)
 	if err != nil {
 		httpx.InternalError(ctx, w, err, "failed to answer question", "hash", hash)
 		return
@@ -566,7 +566,7 @@ func (s *server) kickSingleRecipeRegeneration(ctx context.Context, id string, cu
 			return
 		}
 
-		replacement, err := s.generator.RegenerateRecipe(ctx, params, instructions, previous)
+		replacement, err := s.generator.regenerateRecipe(ctx, params, instructions, previous)
 		if err != nil {
 			slog.ErrorContext(ctx, "failed generation", "job", id, "error", err)
 			return

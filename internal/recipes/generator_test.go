@@ -1591,7 +1591,7 @@ func TestRegenerateRecipeRunsCompletionWithoutPersisting(t *testing.T) {
 				}
 				return nil
 			})
-			got, err := g.RegenerateRecipe(t.Context(), p, []string{"make it vegetarian"}, ai.ResponseRef{ID: "previous"})
+			got, err := g.regenerateRecipe(t.Context(), p, []string{"make it vegetarian"}, ai.ResponseRef{ID: "previous"})
 			if failCompletion {
 				require.ErrorIs(t, err, failure)
 				assert.Nil(t, got)
@@ -1609,7 +1609,7 @@ func TestMockRegenerationLeavesPersistenceToController(t *testing.T) {
 	saver := &captureRecipeSaver{}
 	generator := NewMockGenerator(saver, &captureCritiqueService{}, noopstatuswriter{}, noopRecipeImages{})
 	p := DefaultParams(&locations.Location{ID: "70100023", Name: "Store"}, time.Now())
-	recipe, err := generator.RegenerateRecipe(t.Context(), p, []string{"make it vegetarian"}, ai.ResponseRef{ID: "previous"})
+	recipe, err := generator.regenerateRecipe(t.Context(), p, []string{"make it vegetarian"}, ai.ResponseRef{ID: "previous"})
 	require.NoError(t, err)
 	require.NotNil(t, recipe)
 	assert.Empty(t, saver.recipes)

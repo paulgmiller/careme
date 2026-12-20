@@ -1311,12 +1311,12 @@ func (c *captureKickgenerationGenerator) generateRecipes(ctx context.Context, p 
 	return &ai.ShoppingList{Plan: &ai.MenuPlan{Plans: p.Pending}}, nil
 }
 
-func (c *captureKickgenerationGenerator) RegenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
-	panic("unexpected call to RegenerateRecipe")
+func (c *captureKickgenerationGenerator) regenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
+	panic("unexpected call to regenerateRecipe")
 }
 
-func (c *captureKickgenerationGenerator) AskQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error) {
-	panic("unexpected call to AskQuestion")
+func (c *captureKickgenerationGenerator) askQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error) {
+	panic("unexpected call to askQuestion")
 }
 
 func (c *captureKickgenerationGenerator) GenerateRecipeImage(ctx context.Context, recipe ai.Recipe) (*ai.GeneratedImage, error) {
@@ -1495,7 +1495,7 @@ func (c *captureQuestionGenerator) generateRecipes(ctx context.Context, p *gener
 	return &ai.ShoppingList{}, nil
 }
 
-func (c *captureQuestionGenerator) RegenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
+func (c *captureQuestionGenerator) regenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
 	c.regenerateCalls++
 	c.lastResponse = previous
 	recipe := ai.Recipe{
@@ -1508,7 +1508,7 @@ func (c *captureQuestionGenerator) RegenerateRecipe(ctx context.Context, params 
 	return &recipe, nil
 }
 
-func (c *captureQuestionGenerator) AskQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error) {
+func (c *captureQuestionGenerator) askQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error) {
 	c.lastQuestion = question
 	c.lastResponseID = previous.ID
 	c.lastResponse = previous

@@ -728,8 +728,8 @@ func (s *server) generateShoppingList(ctx context.Context, p *generatorParams, s
 	if err != nil || len(p.Pending) == 0 {
 		return list, err
 	}
-	inherited := lo.Filter(list.Plan.Plans, func(plan ai.RecipePlan, _ int) bool { return p.inherited(plan) })
-	recipes, err := parallelism.MapWithErrors(inherited, func(plan ai.RecipePlan) (*ai.Recipe, error) {
+	plansToReuse := lo.Filter(list.Plan.Plans, func(plan ai.RecipePlan, _ int) bool { return contains(p.Pending, plan.GenerationID) })
+	recipes, err := parallelism.MapWithErrors(plansToReuse, func(plan ai.RecipePlan) (*ai.Recipe, error) {
 		hash, err := s.generationStatuses.WaitOnGeneration(ctx, plan.GenerationID)
 		if err != nil {
 			return nil, err

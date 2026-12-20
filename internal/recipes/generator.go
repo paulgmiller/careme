@@ -108,8 +108,8 @@ func NewGenerator(aiClient aiClient, critiquer recipeCritiquer, staples staplesS
 
 type savePlan func(context.Context, string, *ai.MenuPlan) (*ai.MenuPlan, error)
 
-func (p *generatorParams) inherited(plan ai.RecipePlan) bool {
-	return slices.ContainsFunc(p.Pending, func(m ai.RecipePlan) bool { return m.GenerationID == plan.GenerationID })
+func contains(pending []ai.RecipePlan, id string) bool {
+	return slices.ContainsFunc(pending, func(m ai.RecipePlan) bool { return m.GenerationID == id })
 }
 
 func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
@@ -159,7 +159,7 @@ func (g *generatorService) generateRecipes(ctx context.Context, p *generatorPara
 	g.writeStatus(ctx, hash, menuPlan.String())
 
 	ingMap := inputIngredientMap(ingredients)
-	newPlans := lo.Filter(menuPlan.Plans, func(plan ai.RecipePlan, _ int) bool { return !p.inherited(plan) })
+	newPlans := lo.Filter(menuPlan.Plans, func(plan ai.RecipePlan, _ int) bool { return !contains(p.Pending, plan.GenerationID) })
 	results, err := parallelism.MapWithErrors(newPlans, func(plan ai.RecipePlan) (_ *ai.Recipe, workerErr error) {
 		defer func() {
 			if workerErr != nil {
@@ -263,7 +263,7 @@ func (g *generatorService) replacementMenuPlan(ctx context.Context, p *generator
 	return plan, nil
 }
 
-func (g *generatorService) RegenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
+func (g *generatorService) regenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
 	r, err := g.aiClient.Regenerate(ctx, instructions, previous)
 	if err != nil {
 		return nil, err
@@ -277,7 +277,7 @@ func (g *generatorService) RegenerateRecipe(ctx context.Context, params *generat
 }
 
 // generator not prociding a lot of value here. Should sever just hold an ai client?
-func (g *generatorService) AskQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error) {
+func (g *generatorService) askQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error) {
 	return g.aiClient.AskQuestion(ctx, question, previous)
 }
 

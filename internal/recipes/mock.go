@@ -445,7 +445,7 @@ func (m mock) generateRecipes(ctx context.Context, p *generatorParams, save save
 	}
 	selectedRecipes := make([]ai.Recipe, 0, len(plan.Plans)+len(p.Saved))
 	for _, meal := range plan.Plans {
-		if p.inherited(meal) {
+		if contains(p.Pending, meal.GenerationID) {
 			continue
 		}
 		idx := slices.IndexFunc(mockRecipes, func(r ai.Recipe) bool { return r.Title == meal.Cuisine })
@@ -485,7 +485,7 @@ func (m mock) generateRecipes(ctx context.Context, p *generatorParams, save save
 	}, nil
 }
 
-func (m mock) RegenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
+func (m mock) regenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
 	_ = ctx
 	_ = instructions
 	_ = previous
@@ -499,7 +499,7 @@ func (m mock) RegenerateRecipe(ctx context.Context, params *generatorParams, ins
 	return &recipe, nil
 }
 
-func (m mock) AskQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error) {
+func (m mock) askQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error) {
 	_ = previous
 	return &ai.QuestionResponse{
 		Answer:     fmt.Sprintf("Mock answer: %s", question),
