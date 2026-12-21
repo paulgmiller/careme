@@ -112,11 +112,11 @@ func contains(pending []ai.RecipePlan, id string) bool {
 	return slices.ContainsFunc(pending, func(m ai.RecipePlan) bool { return m.GenerationID == id })
 }
 
-func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+func (g *generatorService) GenerateRecipes(ctx context.Context, p *GeneratorParams) (*ai.ShoppingList, error) {
 	return g.generateRecipes(ctx, p, g.saver.saveMenuPlan)
 }
 
-func (g *generatorService) generateRecipes(ctx context.Context, p *generatorParams, save savePlan) (*ai.ShoppingList, error) {
+func (g *generatorService) generateRecipes(ctx context.Context, p *GeneratorParams, save savePlan) (*ai.ShoppingList, error) {
 	hash := p.Hash()
 	start := time.Now()
 
@@ -213,11 +213,11 @@ func (g *generatorService) generateRecipes(ctx context.Context, p *generatorPara
 	}, nil
 }
 
-func (p *generatorParams) isRegeneration() bool {
+func (p *GeneratorParams) isRegeneration() bool {
 	return len(p.Dismissed) > 0 || len(p.Saved) > 0 || strings.TrimSpace(p.previousMenuPlanResponse().ID) != ""
 }
 
-func (g *generatorService) initialMenuPlan(ctx context.Context, hash string, p *generatorParams, catalog []ai.InputIngredient) (*ai.MenuPlan, error) {
+func (g *generatorService) initialMenuPlan(ctx context.Context, hash string, p *GeneratorParams, catalog []ai.InputIngredient) (*ai.MenuPlan, error) {
 	ingredients := lo.Filter(catalog, func(ing ai.InputIngredient, _ int) bool {
 		return ing.Grade.GetScore() > producescore.IngredientGradeCutoff
 	})
@@ -242,7 +242,7 @@ func (g *generatorService) initialMenuPlan(ctx context.Context, hash string, p *
 	return g.aiClient.CreateMenuPlan(ctx, p.Location, ingredients, menuPlanInstructions, p.Date, p.LastRecipes, 3)
 }
 
-func (g *generatorService) replacementMenuPlan(ctx context.Context, p *generatorParams) (*ai.MenuPlan, error) {
+func (g *generatorService) replacementMenuPlan(ctx context.Context, p *GeneratorParams) (*ai.MenuPlan, error) {
 	if strings.TrimSpace(p.previousMenuPlanResponse().ID) == "" {
 		return nil, fmt.Errorf("missing previous menu plan response ID for menu")
 	}
@@ -263,7 +263,7 @@ func (g *generatorService) replacementMenuPlan(ctx context.Context, p *generator
 	return plan, nil
 }
 
-func (g *generatorService) regenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
+func (g *generatorService) regenerateRecipe(ctx context.Context, params *GeneratorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
 	r, err := g.aiClient.Regenerate(ctx, instructions, previous)
 	if err != nil {
 		return nil, err
@@ -293,7 +293,7 @@ func newlySaved(saved []ai.Recipe, priorSavedHashes []string) []string {
 	return lo.Uniq(titles)
 }
 
-func regenerateInstructions(p *generatorParams) []string {
+func regenerateInstructions(p *GeneratorParams) []string {
 	instructions := make([]string, 0, 1+len(p.Dismissed)+len(p.Saved))
 	if trimmed := strings.TrimSpace(p.Instructions); trimmed != "" {
 		instructions = append(instructions, trimmed)

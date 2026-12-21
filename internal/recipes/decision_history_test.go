@@ -48,7 +48,7 @@ func TestAugmentParamsRecipeCooldowns(t *testing.T) {
 		{Title: "Dismissed boundary", Hash: "boundary", CreatedAt: now.Add(-8 * 24 * time.Hour)},
 		{Title: "Dismissed old", Hash: "old", CreatedAt: now.Add(-8 * 24 * time.Hour)},
 	}
-	p := &generatorParams{}
+	p := &GeneratorParams{}
 	augmentParamsFromUserAt(t.Context(), user, s.FeedbackIO, p, now)
 	assert.ElementsMatch(t, []string{"Saved recently", "Cooked recently", "Dismissed recently"}, p.LastRecipes)
 	assert.Equal(t, user.Directive, p.Directive)
@@ -85,9 +85,9 @@ func TestRecipeActionsRecordDecisions(t *testing.T) {
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 				rr := httptest.NewRecorder()
 				if action == "save" {
-					s.handleSaveRecipe(rr, req)
+					s.setProfileRecipe(true)(rr, req)
 				} else {
-					s.handleDismissRecipe(rr, req)
+					s.setProfileRecipe(false)(rr, req)
 				}
 				if fail {
 					assert.Equal(t, http.StatusInternalServerError, rr.Code)
@@ -107,7 +107,7 @@ func TestRecipeActionsRecordDecisions(t *testing.T) {
 					require.Len(t, user.DismissedRecipes, 1)
 					assert.Equal(t, recipe.Title, user.DismissedRecipes[0].Title)
 				}
-				params := &generatorParams{}
+				params := &GeneratorParams{}
 				AugmentParamsFromUser(t.Context(), *user, s.FeedbackIO, params)
 				assert.Equal(t, []string{recipe.Title}, params.LastRecipes)
 			}

@@ -127,7 +127,7 @@ func (rio recipeio) FromCache(ctx context.Context, hash string) (*ai.ShoppingLis
 	return &list, nil
 }
 
-func (rio recipeio) ParamsFromCache(ctx context.Context, hash string) (*generatorParams, error) {
+func (rio recipeio) ParamsFromCache(ctx context.Context, hash string) (*GeneratorParams, error) {
 	primaryKey := paramsCachePrefix + hash
 	// have to convert legacy hashes because each recipe stored an origin hash and we didn't rewrite them
 	paramsReader, err := rio.Cache.Get(ctx, primaryKey)
@@ -140,7 +140,7 @@ func (rio recipeio) ParamsFromCache(ctx context.Context, hash string) (*generato
 		}
 	}()
 
-	var params generatorParams
+	var params GeneratorParams
 	if err := json.NewDecoder(paramsReader).Decode(&params); err != nil {
 		return nil, fmt.Errorf("failed to decode params: %w", err)
 	}
@@ -191,7 +191,7 @@ func (rio recipeio) saveRecipe(ctx context.Context, r ai.Recipe) error {
 
 var ErrAlreadyExists = errors.New("already exists")
 
-func (rio recipeio) SaveParams(ctx context.Context, p *generatorParams) error {
+func (rio recipeio) SaveParams(ctx context.Context, p *GeneratorParams) error {
 	paramsJSON := lo.Must(json.Marshal(p))
 	if err := rio.Cache.Put(ctx, paramsCachePrefix+p.Hash(), string(paramsJSON), cache.IfNoneMatch()); err != nil {
 		if errors.Is(err, cache.ErrAlreadyExists) {
@@ -203,7 +203,7 @@ func (rio recipeio) SaveParams(ctx context.Context, p *generatorParams) error {
 	return nil
 }
 
-func (rio recipeio) ParamsExist(ctx context.Context, p *generatorParams) (bool, error) {
+func (rio recipeio) ParamsExist(ctx context.Context, p *GeneratorParams) (bool, error) {
 	return rio.Cache.Exists(ctx, paramsCachePrefix+p.Hash())
 }
 

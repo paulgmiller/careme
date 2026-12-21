@@ -67,7 +67,7 @@ func (f shoppingMergerFunc) MergeShoppingQuantities(ctx context.Context, ingredi
 	return f(ctx, ingredients, catalog)
 }
 
-func prepareShoppingFinalize(t *testing.T, s *server, p *generatorParams, recipes ...ai.Recipe) string {
+func prepareShoppingFinalize(t *testing.T, s *server, p *GeneratorParams, recipes ...ai.Recipe) string {
 	t.Helper()
 	p.Location.Name = "Store"
 	require.NoError(t, s.storage.Update(&utypes.User{ID: "mock-clerk-user-id", Email: []string{"chef@example.com"}, ShoppingDay: time.Saturday.String()}))
@@ -175,7 +175,7 @@ func TestFinalizedShoppingInputsIgnorePantryAndUseSavedStoreAndDate(t *testing.T
 	otherDate.Date = p.Date.AddDate(0, 0, 1)
 	otherStore := *p
 	otherStore.Location = &locations.Location{ID: "walmart_999"}
-	for _, other := range []generatorParams{otherDate, otherStore} {
+	for _, other := range []GeneratorParams{otherDate, otherStore} {
 		require.NoError(t, s.SaveParams(t.Context(), &other))
 		_, catalog, err = s.finalizedShoppingInputs(t.Context(), other.Hash())
 		require.NoError(t, err)

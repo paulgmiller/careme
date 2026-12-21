@@ -143,7 +143,7 @@ func serveAdminMealPlanPage(t *testing.T, rio recipeio, method, target string) *
 	return rr
 }
 
-func testAdminMealPlanParams(locationID, locationName string, date time.Time) *generatorParams {
+func testAdminMealPlanParams(locationID, locationName string, date time.Time) *GeneratorParams {
 	return DefaultParams(&locations.Location{
 		ID:   locationID,
 		Name: locationName,

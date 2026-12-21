@@ -87,7 +87,7 @@ func runServer(cfg *config.Config, addr string) error {
 		return fmt.Errorf("failed to create location server: %w", err)
 	}
 
-	var generator recipes.ExtGenerator
+	var generator recipes.Generator
 	var imageProvider recipes.ImageGen
 	var marketExtractor farmersmarket.IngredientExtractor
 	var shoppingMerger recipes.ShoppingQuantityMerger
@@ -157,7 +157,7 @@ func runServer(cfg *config.Config, addr string) error {
 	if err := providers.RegisterOrders(appRoutes, providerregistry.OrderOptions{Cache: cache, Auth: authClient}); err != nil {
 		return fmt.Errorf("register ordering: %w", err)
 	}
-	recipeHandler, err := recipes.NewHandler(cfg, userStorage, generator, locationStorage, cache, recipes.NewImageStore(imageCache), imageProvider, authClient, shoppingMerger, providers.NewOrderViewBuilder(cache))
+	recipeHandler, err := recipes.NewHandler(userStorage, generator, locationStorage, cache, recipes.NewImageStore(imageCache), imageProvider, authClient, shoppingMerger, providers.NewOrderViewBuilder(cache))
 	if err != nil {
 		return fmt.Errorf("create recipe handler: %w", err)
 	}

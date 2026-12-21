@@ -98,7 +98,7 @@ func (s *server) handleRegenerate(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "failed to prepare regeneration", "step", "save params for regeneration", "hash", newHash)
 		return
 	}
-	if err := s.kickgeneration(ctx, p, currentUser.ID); err != nil {
+	if err := s.kickgeneration(ctx, p, currentUser); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", newHash)
 		return
 	}
@@ -115,7 +115,7 @@ func shoppingListArgs(args map[string]string) string {
 	return "/recipes?" + values.Encode()
 }
 
-func recordMenuHistory(user *utypes.User, p *generatorParams) {
+func recordMenuHistory(user *utypes.User, p *GeneratorParams) {
 	for _, recipe := range p.Saved {
 		user.RecordRecipe(userRecipe(recipe), true)
 	}
@@ -240,7 +240,7 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 }
 
 // Resolve the current menu in display order, including any unfinished dismissals.
-func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructions string, currentList *ai.ShoppingList, pending []ai.RecipePlan) (*generatorParams, error) {
+func (io recipeio) paramsForAction(ctx context.Context, hash, userID, instructions string, currentList *ai.ShoppingList, pending []ai.RecipePlan) (*GeneratorParams, error) {
 	baseParams, err := io.ParamsFromCache(ctx, hash)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load recipe parameters: %w", err)
@@ -445,7 +445,7 @@ func (s *server) showRecipes(w http.ResponseWriter, r *http.Request, hashParam s
 	s.renderShoppingList(w, r, p, slist, currentUser, shoppingProgress{Fragment: isShoppingPoll(r)})
 }
 
-func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *generatorParams, slist *ai.ShoppingList, currentUser *utypes.User, progress shoppingProgress) {
+func (s *server) renderShoppingList(w http.ResponseWriter, r *http.Request, p *GeneratorParams, slist *ai.ShoppingList, currentUser *utypes.User, progress shoppingProgress) {
 	ctx := r.Context()
 	hashParam := r.URL.Query().Get(queryArgHash)
 	finishedRecipes := make(map[string]ai.Recipe, len(slist.Recipes)+len(progress.Finished))
@@ -525,7 +525,7 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 	return view, err
 }
 
-func generationReturnTo(r *http.Request, p *generatorParams) string {
+func generationReturnTo(r *http.Request, p *GeneratorParams) string {
 	target, ok := httpx.LocalReferrer(r)
 	if !ok {
 		// Browser privacy settings can omit Referer. Without a local page to
@@ -601,7 +601,7 @@ func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 
 	hash := p.Hash()
 
-	if err := s.kickgeneration(ctx, p, currentUser.ID); err != nil {
+	if err := s.kickgeneration(ctx, p, currentUser); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
 		return
 	}
@@ -621,11 +621,6 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 	} else if !errors.Is(err, cache.ErrNotFound) {
 		httpx.InternalError(ctx, w, err, "failed to retry recipe generation", "step", "check recipe list before retry", "hash", hash)
 		return
-	}
-
-	userID, ok := s.clerk.GetUserIDFromRequest(r)
-	if !ok {
-		userID = guestUser.ID
 	}
 
 	p, err := s.ParamsFromCache(ctx, hash)
@@ -652,7 +647,15 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 		}
 		save = s.replaceMenuPlan
 	}
-	if err := s.startGeneration(ctx, p, userID, save); err != nil {
+	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
+	if errors.Is(err, auth.ErrNoSession) {
+		currentUser = guestUser
+	} else if err != nil {
+		httpx.InternalError(ctx, w, err, "unable to load account")
+		return
+	}
+
+	if err := s.startGeneration(ctx, p, currentUser, save); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
 		return
 	}
@@ -676,11 +679,11 @@ func (s *server) setFavoriteStore(ctx context.Context, currentUser *utypes.User,
 	slog.InfoContext(ctx, "set favorite store from recipe generation", "user_id", currentUser.ID, "location_id", currentUser.FavoriteStore)
 }
 
-func AugmentParamsFromUser(ctx context.Context, user utypes.User, fio feedback.FeedbackIO, p *generatorParams) {
+func AugmentParamsFromUser(ctx context.Context, user utypes.User, fio feedback.FeedbackIO, p *GeneratorParams) {
 	augmentParamsFromUserAt(ctx, user, fio, p, time.Now())
 }
 
-func augmentParamsFromUserAt(ctx context.Context, user utypes.User, fio feedback.FeedbackIO, p *generatorParams, now time.Time) {
+func augmentParamsFromUserAt(ctx context.Context, user utypes.User, fio feedback.FeedbackIO, p *GeneratorParams, now time.Time) {
 	cookedCandidates := lo.Filter(user.LastRecipes, func(r utypes.Recipe, _ int) bool {
 		return r.CreatedAt.After(now.Add(-utypes.CookedCooldownWindow))
 	})
@@ -723,7 +726,7 @@ func (s *server) appendPending(ctx context.Context, hash string, plan *ai.MenuPl
 	return nil
 }
 
-func (s *server) generateShoppingList(ctx context.Context, p *generatorParams, save savePlan) (*ai.ShoppingList, error) {
+func (s *server) mergeShoppingList(ctx context.Context, p *GeneratorParams, save savePlan) (*ai.ShoppingList, error) {
 	list, err := s.generator.generateRecipes(ctx, p, func(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error) {
 		if err := s.appendPending(ctx, hash, plan, p.Pending); err != nil {
 			return nil, err
@@ -748,11 +751,11 @@ func (s *server) generateShoppingList(ctx context.Context, p *generatorParams, s
 	return list, nil
 }
 
-func (s *server) kickgeneration(ctx context.Context, p *generatorParams, userID string) error {
-	return s.startGeneration(ctx, p, userID, s.saveMenuPlan)
+func (s *server) kickgeneration(ctx context.Context, p *GeneratorParams, user *utypes.User) error {
+	return s.startGeneration(ctx, p, user, s.saveMenuPlan)
 }
 
-func (s *server) startGeneration(ctx context.Context, p *generatorParams, userID string, save savePlan) error {
+func (s *server) startGeneration(ctx context.Context, p *GeneratorParams, user *utypes.User, save savePlan) error {
 	hash := p.Hash()
 	if err := s.generationStatuses.Start(ctx, hash, status.InitialMessage); err != nil {
 		return fmt.Errorf("start generation status %w", err)
@@ -760,7 +763,7 @@ func (s *server) startGeneration(ctx context.Context, p *generatorParams, userID
 	ctx = context.WithoutCancel(ctx)
 	s.wg.Go(func() {
 		slog.InfoContext(ctx, "generating cached recipes", "params", p.String(), "hash", hash)
-		shoppingList, err := s.generateShoppingList(ctx, p, save)
+		shoppingList, err := s.mergeShoppingList(ctx, p, save)
 		if err != nil {
 			slog.ErrorContext(ctx, "generate error", "error", err)
 			if statusErr := s.generationStatuses.Fail(ctx, hash, err); statusErr != nil {
@@ -776,8 +779,8 @@ func (s *server) startGeneration(ctx context.Context, p *generatorParams, userID
 			}
 			return
 		}
-		if err := s.recordShoppingListForUser(userID, hash, p.Location); err != nil {
-			slog.ErrorContext(ctx, "failed to remember generated shopping list", "user_id", userID, "hash", hash, "error", err)
+		if err := s.rememberShoppingList(user, hash, p.Location); err != nil {
+			slog.ErrorContext(ctx, "failed to remember generated shopping list", "user_id", user.ID, "hash", hash, "error", err)
 			if statusErr := s.generationStatuses.Fail(ctx, hash, err); statusErr != nil {
 				slog.ErrorContext(ctx, "failed to record shopping list history failure", "hash", hash, "error", statusErr)
 			}
@@ -785,26 +788,6 @@ func (s *server) startGeneration(ctx context.Context, p *generatorParams, userID
 		}
 	})
 	return nil
-}
-
-func (s *server) recordShoppingListForUser(userID, hash string, location *locations.Location) error {
-	if userID == guestUser.ID {
-		return nil
-	}
-	if strings.TrimSpace(userID) == "" {
-		return fmt.Errorf("remember shopping list: user ID is required")
-	}
-	if location == nil {
-		return fmt.Errorf("remember shopping list: location is required")
-	}
-
-	// TODO: Use storage ETags to compare-and-swap and retry this entire
-	// read-modify-write operation so concurrent user updates are not lost.
-	currentUser, err := s.storage.GetByID(userID)
-	if err != nil {
-		return fmt.Errorf("remember shopping list: %w", err)
-	}
-	return s.rememberShoppingList(currentUser, hash, location)
 }
 
 func (s *server) rememberShoppingList(currentUser *utypes.User, hash string, location *locations.Location) error {
@@ -819,7 +802,7 @@ func (s *server) rememberShoppingList(currentUser *utypes.User, hash string, loc
 	return nil
 }
 
-func shoppingListIsOlderThanFreshIngredientsWindow(ctx context.Context, p *generatorParams) bool {
+func shoppingListIsOlderThanFreshIngredientsWindow(ctx context.Context, p *GeneratorParams) bool {
 	today, err := locations.StoreTime(ctx, nowFn(), p.Location)
 	if err != nil {
 		return false

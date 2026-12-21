@@ -401,11 +401,11 @@ var mockRecipes = []ai.Recipe{
 	},
 }
 
-func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+func (m mock) GenerateRecipes(ctx context.Context, p *GeneratorParams) (*ai.ShoppingList, error) {
 	return m.generateRecipes(ctx, p, m.saver.saveMenuPlan)
 }
 
-func (m mock) generateRecipes(ctx context.Context, p *generatorParams, save savePlan) (*ai.ShoppingList, error) {
+func (m mock) generateRecipes(ctx context.Context, p *GeneratorParams, save savePlan) (*ai.ShoppingList, error) {
 	originHash := p.Hash()
 	// Keep the planning stage observable in local mock mode.
 	time.Sleep(100 * time.Millisecond)
@@ -485,7 +485,7 @@ func (m mock) generateRecipes(ctx context.Context, p *generatorParams, save save
 	}, nil
 }
 
-func (m mock) regenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
+func (m mock) regenerateRecipe(ctx context.Context, params *GeneratorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
 	_ = ctx
 	_ = instructions
 	_ = previous

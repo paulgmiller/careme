@@ -17,14 +17,12 @@ import (
 	"github.com/samber/lo"
 )
 
-const (
-	legacyRecipeHashSeed      = "recipe"
-	legacyIngredientsHashSeed = "ingredients"
-)
+const legacyRecipeHashSeed = "recipe"
 
 var nowFn = time.Now
 
-type generatorParams struct {
+// GeneratorParams describes a menu generation or regeneration request.
+type GeneratorParams struct {
 	Location     *locations.Location `json:"location,omitempty"`
 	Date         time.Time           `json:"date"`
 	Instructions string              `json:"instructions,omitempty"`
@@ -43,27 +41,24 @@ type generatorParams struct {
 	PreviousMenuPlanPromptCacheKey string   `json:"previous_menu_plan_prompt_cache_key,omitempty"`
 }
 
-func (g *generatorParams) previousMenuPlanResponse() ai.ResponseRef {
+func (g *GeneratorParams) previousMenuPlanResponse() ai.ResponseRef {
 	return ai.ResponseRef{
 		ID:             g.PreviousMenuPlanResponseID,
 		PromptCacheKey: g.PreviousMenuPlanPromptCacheKey,
 	}
 }
 
-// exist for mail's interface be careful please.
-type GeneratorParams = generatorParams
-
-func DefaultParams(l *locations.Location, date time.Time) *generatorParams {
-	return &generatorParams{Date: date, Location: l}
+func DefaultParams(l *locations.Location, date time.Time) *GeneratorParams {
+	return &GeneratorParams{Date: date, Location: l}
 }
 
-func (g *generatorParams) String() string {
+func (g *GeneratorParams) String() string {
 	return fmt.Sprintf("%s on %s", g.Location.ID, g.Date.Format("2006-01-02"))
 }
 
 // Hash this is how we find shoppinglists and params
 // intentionally not including ResponseID to preserve old hashes
-func (g *generatorParams) Hash() string {
+func (g *GeneratorParams) Hash() string {
 	fnv := cachekey.HashForStore(g.Location.ID, g.Date)
 	lo.Must(io.WriteString(fnv, g.Instructions)) // rethink this? if they're all in convo should we have one id and ability to walk back?
 	lo.Must(io.WriteString(fnv, g.Directive))
@@ -79,7 +74,7 @@ func (g *generatorParams) Hash() string {
 	return base64.RawURLEncoding.EncodeToString(fnv.Sum(nil))
 }
 
-func (g *generatorParams) LocationHash() string {
+func (g *GeneratorParams) LocationHash() string {
 	return cachekey.ForStore(g.Location.ID, g.Date)
 }
 
@@ -95,7 +90,7 @@ func legacyHashToCurrent(hash string, seed string) (string, bool) {
 	return base64.RawURLEncoding.EncodeToString(decoded[len(seedBytes):]), true
 }
 
-func parseGenerationForm(ctx context.Context, r *http.Request, ls locServer) (*generatorParams, error) {
+func parseGenerationForm(ctx context.Context, r *http.Request, ls locationByID) (*GeneratorParams, error) {
 	loc := r.FormValue("location")
 	if loc == "" {
 		return nil, errors.New("must provide location id")
