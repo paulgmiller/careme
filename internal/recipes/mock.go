@@ -406,25 +406,34 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 	// Keep the planning stage observable in local mock mode.
 	time.Sleep(100 * time.Millisecond)
 
-	// Select 3 random recipes from the pool of 20
-	// Create a new random generator with current time as seed
+	// Only generate new meals, just like the production planner.
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
-	toGenerate := 3 - len(p.Saved)
+	toGenerate := 3
+	if p.isRegeneration() {
+		toGenerate = max(len(p.Dismissed), 1)
+	}
 	plan := &ai.MenuPlan{}
 	categories := []ai.MealCategory{ai.MealCategoryHealthy, ai.MealCategoryFancy, ai.MealCategoryLocal, ai.MealCategoryDifferent}
 	seen := map[string]bool{}
 	for _, recipe := range append(p.Saved, p.Dismissed...) {
-		seen[recipe.ComputeHash()] = true
+		seen[recipe.Title] = true
+	}
+	// Mock plans store the recipe title in Cuisine, even before review.
+	for _, meal := range p.Pending {
+		seen[meal.Cuisine] = true
 	}
 	for _, i := range rng.Perm(len(mockRecipes)) {
 		if len(plan.Plans) >= toGenerate {
 			break
 		}
 		recipe := mockRecipes[i]
-		if seen[recipe.ComputeHash()] {
+		if seen[recipe.Title] {
 			continue
 		}
-		plan.Plans = append(plan.Plans, ai.RecipePlan{Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
+		plan.Plans = append(plan.Plans, ai.RecipePlan{GenerationID: uuid.NewString(), Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
+	}
+	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
+		return nil, err
 	}
 	plan, err := m.saver.saveMenuPlan(ctx, originHash, plan)
 	if err != nil {
@@ -439,15 +448,12 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 		recipe := mockRecipes[idx]
 		recipe.OriginHash = originHash
 		recipe.ResponseID = uuid.NewString()
+		recipe.GenerationID = meal.GenerationID
 		recipe.PlanCategory = meal.Category
 		slog.InfoContext(ctx, "adding", "title", recipe.Title)
 		selectedRecipes = append(selectedRecipes, recipe)
 	}
-	selectedRecipes = append(selectedRecipes, p.Saved...)
-	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
-		return nil, err
-	}
-	for i, recipe := range selectedRecipes {
+	for _, recipe := range selectedRecipes {
 		if err := m.saver.saveRecipe(ctx, recipe); err != nil {
 			return nil, err
 		}
@@ -456,19 +462,18 @@ func (m mock) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.Shop
 				return nil, err
 			}
 		}
-		if i < len(plan.Plans) {
-			if err := m.postJobs.RecipeReady(ctx, recipe, p.Location.ID, p.Date); err != nil {
-				return nil, err
-			}
-			time.Sleep(100 * time.Millisecond)
-			if err := m.statuses.RecipeReady(ctx, originHash, i, recipe.ComputeHash()); err != nil {
-				return nil, err
-			}
+
+		if err := m.postJobs.RecipeReady(ctx, recipe, p.Location.ID, p.Date); err != nil {
+			return nil, err
+		}
+		time.Sleep(100 * time.Millisecond)
+		if err := m.statuses.RecipeReady(ctx, recipe.GenerationID, recipe.ComputeHash()); err != nil {
+			return nil, err
 		}
 	}
 
 	return &ai.ShoppingList{
-		Recipes: selectedRecipes,
+		Recipes: append(selectedRecipes, p.Saved...),
 		Plan:    plan,
 	}, nil
 }

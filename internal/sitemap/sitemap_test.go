@@ -22,6 +22,17 @@ import (
 
 const testPublicOrigin = "https://example.careme.test"
 
+var expectedBaseURLs = []string{
+	testPublicOrigin + "/about",
+	testPublicOrigin + "/c/fancy",
+	testPublicOrigin + "/c/thanksgiving",
+	testPublicOrigin + "/c/christmas",
+	testPublicOrigin + "/c/budget",
+	testPublicOrigin + "/c/vegetarian",
+	testPublicOrigin + "/c/mediterranean",
+	testPublicOrigin + "/c/low-carb",
+}
+
 type sitemapLocationLookup struct{}
 
 func (sitemapLocationLookup) GetLocationByID(_ context.Context, locationID string) (*locations.Location, error) {
@@ -67,7 +78,7 @@ func TestHandleSitemapReturnsXMLWithFeedbackRecipeHashes(t *testing.T) {
 		t.Fatalf("expected valid XML sitemap, got error: %v\nbody: %s", err, rr.Body.String())
 	}
 
-	expectedCount := len(hashes) + 7 // recipe URLs + about + six campaigns; advertised pages need cached params
+	expectedCount := len(hashes) + len(expectedBaseURLs) // advertised pages need cached params
 	if len(parsed.URLs) != expectedCount {
 		t.Fatalf("expected %d sitemap urls, got %d", expectedCount, len(parsed.URLs))
 	}
@@ -103,16 +114,7 @@ func TestHandleSitemapIncludesAdvertisedGeneratedRecipePages(t *testing.T) {
 		t.Fatalf("expected valid XML sitemap, got error: %v\nbody: %s", err, rr.Body.String())
 	}
 
-	expectedURLs := []string{
-		testPublicOrigin + "/about",
-		testPublicOrigin + "/c/fancy",
-		testPublicOrigin + "/c/thanksgiving",
-		testPublicOrigin + "/c/budget",
-		testPublicOrigin + "/c/vegetarian",
-		testPublicOrigin + "/c/mediterranean",
-		testPublicOrigin + "/c/low-carb",
-	}
-	expectedURLs = append(expectedURLs, expectedAdvertisedURLs...)
+	expectedURLs := append(expectedBaseURLs, expectedAdvertisedURLs...)
 
 	if len(parsed.URLs) != len(expectedURLs) {
 		t.Fatalf("expected %d sitemap urls, got %d: %s", len(expectedURLs), len(parsed.URLs), rr.Body.String())
@@ -191,9 +193,9 @@ func TestHandleSitemapIncludesRecipePagesWithFeedback(t *testing.T) {
 		t.Fatalf("expected valid XML sitemap, got error: %v\nbody: %s", err, rr.Body.String())
 	}
 
-	expectedCount := 8
+	expectedCount := len(expectedBaseURLs) + 1
 	if len(parsed.URLs) != expectedCount {
-		t.Fatalf("expected %d URLs (about + six campaigns + feedback-backed recipe), got %d", expectedCount, len(parsed.URLs))
+		t.Fatalf("expected %d URLs (about + campaigns + feedback-backed recipe), got %d", expectedCount, len(parsed.URLs))
 	}
 	if !containsSitemapURL(parsed.URLs, testPublicOrigin+"/recipe/"+recipeHash) {
 		t.Fatalf("missing feedback-backed recipe URL in sitemap body: %s", rr.Body.String())
@@ -225,9 +227,9 @@ func TestHandleSitemapIncludesFeedbackWithoutCachedRecipe(t *testing.T) {
 	if err := xml.Unmarshal(rr.Body.Bytes(), &parsed); err != nil {
 		t.Fatalf("expected valid XML sitemap, got error: %v\nbody: %s", err, rr.Body.String())
 	}
-	expectedCount := 8
+	expectedCount := len(expectedBaseURLs) + 1
 	if len(parsed.URLs) != expectedCount {
-		t.Fatalf("expected %d URLs (about + six campaigns + feedback-backed recipe), got %d", expectedCount, len(parsed.URLs))
+		t.Fatalf("expected %d URLs (about + campaigns + feedback-backed recipe), got %d", expectedCount, len(parsed.URLs))
 	}
 	if !containsSitemapURL(parsed.URLs, testPublicOrigin+"/about") {
 		t.Fatalf("missing expected static URL %q in sitemap body: %s", testPublicOrigin+"/about", rr.Body.String())
@@ -261,9 +263,9 @@ func TestHandleSitemap_IgnoresNonFeedbackKeys(t *testing.T) {
 	if err := xml.Unmarshal(rr.Body.Bytes(), &parsed); err != nil {
 		t.Fatalf("expected valid XML sitemap, got error: %v\nbody: %s", err, rr.Body.String())
 	}
-	expectedCount := 7
+	expectedCount := len(expectedBaseURLs)
 	if len(parsed.URLs) != expectedCount {
-		t.Fatalf("expected %d URLs (about + six campaigns) with no feedback or advertised params, got %d", expectedCount, len(parsed.URLs))
+		t.Fatalf("expected %d URLs (about + campaigns) with no feedback or advertised params, got %d", expectedCount, len(parsed.URLs))
 	}
 	if !containsSitemapURL(parsed.URLs, testPublicOrigin+"/about") {
 		t.Fatalf("missing expected static URL %q in sitemap body: %s", testPublicOrigin+"/about", rr.Body.String())

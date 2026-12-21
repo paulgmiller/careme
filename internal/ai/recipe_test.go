@@ -42,6 +42,7 @@ func TestRecipeComputeHash(t *testing.T) {
 		t.Fatalf("Hash changed by json marshalling: %s", hash1)
 	}
 
+	recipe.GenerationID = "plan"
 	recipe.PlanCategory = MealCategoryFancy
 	recipe.OriginHash = "somehashvalue"
 	recipe.ParentHash = "parenthashvalue"

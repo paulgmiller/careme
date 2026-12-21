@@ -417,13 +417,7 @@ func (s *Storage) SetRecipeSaved(user *utypes.User, recipe utypes.Recipe, saved 
 	if strings.TrimSpace(recipe.Hash) == "" {
 		return fmt.Errorf("recipe hash is required")
 	}
-	user.LastRecipes = slices.DeleteFunc(user.LastRecipes, func(r utypes.Recipe) bool { return r.Hash == recipe.Hash })
-	user.DismissedRecipes = slices.DeleteFunc(user.DismissedRecipes, func(r utypes.Recipe) bool { return r.Hash == recipe.Hash })
-	if saved {
-		user.LastRecipes = append(user.LastRecipes, recipe)
-	} else {
-		user.DismissedRecipes = append(user.DismissedRecipes, recipe)
-	}
+	user.RecordRecipe(recipe, saved)
 	return s.Update(user)
 }
 

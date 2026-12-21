@@ -45,6 +45,18 @@ type User struct {
 	ShoppingLists    []ShoppingList `json:"shopping_lists,omitempty"`
 }
 
+// RecordRecipe updates the profile in memory so a whole menu can be saved in one write.
+func (u *User) RecordRecipe(recipe Recipe, saved bool) {
+	matches := func(r Recipe) bool { return r.Hash == recipe.Hash }
+	u.LastRecipes = slices.DeleteFunc(u.LastRecipes, matches)
+	u.DismissedRecipes = slices.DeleteFunc(u.DismissedRecipes, matches)
+	if saved {
+		u.LastRecipes = append(u.LastRecipes, recipe)
+	} else {
+		u.DismissedRecipes = append(u.DismissedRecipes, recipe)
+	}
+}
+
 // need to take a look up to location cache?
 func (u User) Validate() error {
 	if u.PartnerID == u.ID && u.ID != "" {

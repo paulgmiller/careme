@@ -29,14 +29,14 @@ func (c progressAIClient) GenerateRecipe(ctx context.Context, instructions []str
 
 type notifyingProgress struct {
 	*status.Store
-	ready chan int
+	ready chan string
 }
 
-func (p notifyingProgress) RecipeReady(ctx context.Context, hash string, index int, recipeHash string) error {
-	if err := p.Store.RecipeReady(ctx, hash, index, recipeHash); err != nil {
+func (p notifyingProgress) RecipeReady(ctx context.Context, id, recipeHash string) error {
+	if err := p.Store.RecipeReady(ctx, id, recipeHash); err != nil {
 		return err
 	}
-	p.ready <- index
+	p.ready <- id
 	return nil
 }
 
@@ -54,7 +54,7 @@ func TestGenerationPublishesRecipesBeforeReviewInPlanOrder(t *testing.T) {
 			if replacement {
 				p.PreviousMenuPlanResponseID = "previous-menu"
 			}
-			progress := notifyingProgress{Store: status.NewStore(c), ready: make(chan int, 4)}
+			progress := notifyingProgress{Store: status.NewStore(c), ready: make(chan string, 4)}
 			require.NoError(t, progress.Start(t.Context(), p.Hash(), ""))
 			releaseReview := make(chan struct{})
 			reviewStarted := make(chan struct{})
@@ -89,18 +89,18 @@ func TestGenerationPublishesRecipesBeforeReviewInPlanOrder(t *testing.T) {
 				t.Fatal("review did not start")
 			}
 			require.Eventually(t, func() bool {
-				got, err := progress.Load(t.Context(), p.Hash())
-				return err == nil && len(got.Slots) == 2 && got.Slots[0].RecipeHash != "" && got.Slots[1].RecipeHash != ""
+				got, err := progress.Meals(t.Context(), client.menuPlan.Plans)
+				return err == nil && len(got) == 2 && got[0].RecipeHash != "" && got[1].RecipeHash != ""
 			}, 5*time.Second, time.Millisecond)
-			got, err := progress.Load(t.Context(), p.Hash())
+			got, err := progress.Meals(t.Context(), client.menuPlan.Plans)
 			require.NoError(t, err)
-			require.Len(t, got.Slots, 2)
-			slow, err := rio.SingleFromCache(t.Context(), got.Slots[0].RecipeHash)
+			require.Len(t, got, 2)
+			slow, err := rio.SingleFromCache(t.Context(), got[0].RecipeHash)
 			require.NoError(t, err)
 			assert.Equal(t, "Slow", slow.Title, "recipe is visible during review")
-			assert.False(t, got.Slots[0].Reviewed)
-			assert.Equal(t, "Slow", got.Slots[0].Plan.Cuisine)
-			recipe, err := rio.SingleFromCache(t.Context(), got.Slots[1].RecipeHash)
+			assert.False(t, got[0].Reviewed)
+			assert.Equal(t, "Slow", got[0].Plan.Cuisine)
+			recipe, err := rio.SingleFromCache(t.Context(), got[1].RecipeHash)
 			require.NoError(t, err)
 			assert.Equal(t, "Fast", recipe.Title)
 			select {
@@ -120,10 +120,10 @@ func TestGenerationPublishesRecipesBeforeReviewInPlanOrder(t *testing.T) {
 				require.NoError(t, <-done)
 				assert.Len(t, progress.ready, 2, "unchanged recipes should each be published once")
 				assert.Equal(t, "Slow", (<-images).Title)
-				final, err := progress.Load(t.Context(), p.Hash())
+				final, err := progress.Meals(t.Context(), client.menuPlan.Plans)
 				require.NoError(t, err)
-				assert.True(t, final.Slots[0].Reviewed)
-				assert.True(t, final.Slots[1].Reviewed)
+				assert.True(t, final[0].Reviewed)
+				assert.True(t, final[1].Reviewed)
 			})
 		})
 	}
@@ -141,7 +141,7 @@ func (p failingProgress) Plan(context.Context, string, []ai.RecipePlan) error {
 	return nil
 }
 
-func (p failingProgress) RecipeReady(context.Context, string, int, string) error {
+func (p failingProgress) RecipeReady(context.Context, string, string) error {
 	return errors.New("progress storage unavailable")
 }
 
@@ -151,17 +151,17 @@ func TestGenerationHandlesProgressWriteFailures(t *testing.T) {
 		t.Run(map[bool]string{true: "plan", false: "ready recipe"}[failPlan], func(t *testing.T) {
 			p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
 			client := &captureGenerateAIClient{shoppingList: &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Dinner"}}}}
-			generator := newTestGenerator(t, client, &captureCritiqueService{}, fixedStaplesService{}, failingProgress{failPlan: failPlan}, noopRecipeSaver{})
+			rio := IO(cache.NewInMemoryCache())
+			generator := newTestGenerator(t, client, &captureCritiqueService{}, fixedStaplesService{}, failingProgress{failPlan: failPlan}, rio)
 			list, err := generator.GenerateRecipes(t.Context(), p)
+			require.ErrorContains(t, err, "progress storage unavailable")
+			assert.Nil(t, list)
+			_, err = rio.menuPlanFromCache(t.Context(), p.Hash())
 			if failPlan {
-				require.ErrorContains(t, err, "progress storage unavailable")
-				assert.Nil(t, list)
-				return
+				require.ErrorIs(t, err, cache.ErrNotFound)
+			} else {
+				require.NoError(t, err)
 			}
-			require.NoError(t, err)
-			require.NotNil(t, list)
-			require.Len(t, list.Recipes, 1)
-			assert.Equal(t, "Dinner", list.Recipes[0].Title)
 		})
 	}
 }
@@ -210,9 +210,8 @@ func TestBackgroundGenerationIgnoresInteractiveStatusTimeout(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "Recipe generation timed out.", progress.Failed)
 		assert.Equal(t, "Existing interactive progress", progress.Message)
-		assert.Empty(t, progress.Slots, "background generation must leave interactive progress alone")
 		w := httptest.NewRecorder()
-		formatShoppingListHTMLForTest(ctx, p, *saved, true, recipeSelection{}, w)
+		formatShoppingListHTMLForTest(ctx, p, *saved, true, hiddenMeals{}, w)
 		assert.Contains(t, assertHTTPSuccess(t, w), recipe.Title)
 	})
 }

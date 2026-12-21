@@ -3,6 +3,7 @@ const { test, expect } = require('./fixtures');
 const campaigns = [
   ['fancy', 'Make dinner an occasion.'],
   ['thanksgiving', 'Bring everyone to the Thanksgiving table.'],
+  ['christmas', 'Gather around the Christmas table.'],
   ['budget', 'Good dinners. Smaller grocery bills.'],
   ['vegetarian', 'Vegetarian dinners worth gathering for.'],
   ['mediterranean', 'Bring Mediterranean flavor to your weeknight.'],
@@ -25,7 +26,15 @@ for (const [slug, title] of campaigns) {
         const searchForm = page.locator('form').filter({ has: page.getByLabel('ZIP code') });
         await expect(searchForm).toHaveAttribute('action', campaignPath + '/plan');
 
-        const takesGuests = slug === 'fancy' || slug === 'thanksgiving';
+        const holiday = { thanksgiving: 'Thanksgiving', christmas: 'Christmas' }[slug];
+        const takesGuests = slug === 'fancy' || holiday;
+        if (slug === 'christmas') {
+          const image = page.locator('img[src$="/christmas.webp"]');
+          await expect(image).toHaveAttribute('src', /^\/static\/[^/]+\/christmas\.webp$/);
+          const response = await page.request.get(new URL(await image.getAttribute('src'), startURL).href);
+          expect(response.status()).toBe(200);
+          expect(response.headers()['content-type']).toBe('image/webp');
+        }
         if (takesGuests) await page.getByLabel('How many people are coming?').fill('12');
         if (search === 'ZIP code') {
           await page.getByLabel('ZIP code').fill('90005');
@@ -47,8 +56,8 @@ for (const [slug, title] of campaigns) {
         const instructions = url.searchParams.get('instructions');
         expect(instructions).toBeTruthy();
         if (takesGuests) expect(instructions).toContain('Cook for 12 people.');
-        if (slug === 'thanksgiving') {
-          expect(instructions).toContain('one cohesive Thanksgiving dinner');
+        if (holiday) {
+          expect(instructions).toContain(`one cohesive ${holiday} dinner`);
           expect(instructions).toContain('Create 6 recipes');
           expect(instructions).toContain('Size the menu as one shared meal');
           expect(instructions).toContain('a concrete yield with portion sizes or total quantities');

@@ -39,19 +39,15 @@ for (const { scenario, title, polls, canHide } of scenarios) {
 
       const recipeLink = card.getByRole('link', { name: 'Braised beans', exact: true });
       await expect(recipeLink).toHaveAttribute('href', /^\/recipe\/[^/]+$/);
-      const recipePath = await recipeLink.getAttribute('href');
-      const add = card.getByRole('button', { name: 'Add', exact: true });
-      await expect(add).toBeVisible();
-      await expect(add).toHaveAttribute('hx-post', recipePath + '/save');
       await expect(card.getByRole('button', { name: 'Details', exact: true })).toBeVisible();
 
       const hide = card.getByRole('button', { name: 'Hide', exact: true, includeHidden: true });
       if (canHide) {
         await expect(hide).toBeVisible();
-        await expect(hide).toHaveAttribute('hx-post', recipePath + '/dismiss');
+        await expect(hide).toHaveAttribute('hx-post', /^\/recipes\/[^/]+\/hide\?h=.+$/);
       } else {
         await expect(hide).toHaveCount(0);
-        await expect(card.locator('[hx-post$="/dismiss"]')).toHaveCount(0);
+        await expect(card.locator('[hx-post*="/hide?"]')).toHaveCount(0);
       }
     });
   });

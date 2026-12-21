@@ -76,11 +76,10 @@ func TestRedirectToHashWithHelpKeepsHelpAsQueryOnly(t *testing.T) {
 func TestNotFoundRecentGenerationAttemptShowsShoppingProgress(t *testing.T) {
 	t.Parallel()
 	generator := &captureKickgenerationGenerator{called: make(chan struct{}, 1)}
-	statuses := newFakeStatusStore()
-	s := newTestServer(t, withTestGenerator(generator), withTestStatusStore(statuses))
+	s := newTestServer(t, withTestGenerator(generator))
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Test"}, time.Now())
 	require.NoError(t, s.SaveParams(t.Context(), p))
-	statuses.setProgress(p.Hash(), "Planning your meals…")
+	require.NoError(t, s.generationStatuses.Start(t.Context(), p.Hash(), "Planning your meals…"))
 
 	req := httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil)
 	req.Header.Set("HX-Request", "true")
@@ -119,17 +118,17 @@ func TestNotFoundReportedErrorOrUnknownGenerationShowsExpectedPage(t *testing.T)
 		},
 		{name: "status missing", wantRetry: true, setup: func(testing.TB, *server, string) {}},
 		{
-			name:     "untimed legacy progress",
+			name:     "generation in progress",
 			wantText: "Planning your meals…",
 			setup: func(t testing.TB, s *server, hash string) {
-				s.generationStatuses.(*fakeStatusStore).setProgress(hash, "Planning your meals…")
+				require.NoError(t, s.generationStatuses.Start(t.Context(), hash, "Planning your meals…"))
 			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := newTestServer(t, withTestStatusStore(newFakeStatusStore()))
+			s := newTestServer(t)
 			t.Cleanup(s.wg.Wait)
 			p := DefaultParams(&locations.Location{ID: "70000123", Name: "Test"}, time.Now())
 			require.NoError(t, s.SaveParams(t.Context(), p))
@@ -317,7 +316,7 @@ func TestRecipeGenerationRequiresPOST(t *testing.T) {
 	}
 }
 
-func TestHandleRecipes_UsesSelectionForSavedAndDismissedRenderState(t *testing.T) {
+func TestHandleRecipes_ShowsHiddenAndVisibleMeals(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t, withTestCache(cacheStore))
@@ -327,15 +326,14 @@ func TestHandleRecipes_UsesSelectionForSavedAndDismissedRenderState(t *testing.T
 	require.NoError(t, s.SaveParams(t.Context(), p))
 
 	savedRecipe := ai.Recipe{Title: "Saved Recipe", Description: "Saved"}
-	dismissedRecipe := ai.Recipe{Title: "Dismissed Recipe", Description: "Dismissed"}
+	dismissedRecipe := ai.Recipe{GenerationID: "hidden", Title: "Dismissed Recipe", Description: "Dismissed"}
 	saveRecipesForOrigin(t, s, originHash, savedRecipe, dismissedRecipe)
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{
 		Recipes: []ai.Recipe{savedRecipe, dismissedRecipe},
 	}, originHash))
 
-	require.NoError(t, s.saveRecipeSelection(t.Context(), "mock-clerk-user-id", originHash, recipeSelection{
-		SavedHashes:     []string{savedRecipe.ComputeHash()},
-		DismissedHashes: []string{dismissedRecipe.ComputeHash()},
+	require.NoError(t, s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenMeals{
+		dismissedRecipe.GenerationID: true,
 	}))
 
 	req := httptest.NewRequest(http.MethodGet, "/recipes?h="+url.QueryEscape(originHash), nil)
@@ -345,13 +343,13 @@ func TestHandleRecipes_UsesSelectionForSavedAndDismissedRenderState(t *testing.T
 
 	require.Equal(t, http.StatusOK, rr.Code)
 	body := rr.Body.String()
-	require.Contains(t, body, `✓ Added`)
+	require.NotContains(t, body, `✓ Added`)
 	require.Contains(t, body, `Restore`)
 	require.Contains(t, body, `/recipes/`+originHash+`/finalize`)
 	require.NotContains(t, body, `Add at least one recipe`)
 }
 
-func TestHandleRecipes_GuestSeesSaveButtonButNotHideButton(t *testing.T) {
+func TestHandleRecipes_GuestSeesBuildWithoutMenuSelection(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t, withTestCache(cacheStore), withTestClerk(noSessionAuth{}))
@@ -372,8 +370,8 @@ func TestHandleRecipes_GuestSeesSaveButtonButNotHideButton(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code)
 	assert.Empty(t, rr.Result().Cookies(), "viewing recipes must not initialize the guest allowance")
 	body := rr.Body.String()
-	require.Contains(t, body, `hx-post="/recipe/`+recipe.ComputeHash()+`/save"`)
-	require.Contains(t, body, `Add`)
+	require.NotContains(t, body, `/save"`)
+	require.Contains(t, body, `/finalize"`)
 	require.NotContains(t, body, `Hide`)
 }
 
@@ -593,6 +591,7 @@ func TestHandleGenerate_GuestStartsAllowanceWhenShoppingListCookieMissing(t *tes
 	req.AddCookie(&http.Cookie{Name: "some_other_cookie", Value: "present"})
 	rr := httptest.NewRecorder()
 
+	t.Cleanup(s.Wait)
 	s.handleGenerate(rr, req)
 
 	require.Equal(t, http.StatusSeeOther, rr.Code)
@@ -1389,19 +1388,15 @@ func TestKickgeneration_AvoidsRecentlyCookedAndSavedRecipes(t *testing.T) {
 func TestKickgeneration_WritesGeneratorErrorsToStatus(t *testing.T) {
 	t.Parallel()
 	generator := &captureKickgenerationGenerator{err: errors.New("plan exploded")}
-	statuses := newFakeStatusStore()
-	s := newTestServer(t,
-		withTestGenerator(generator),
-		withTestStatusStore(statuses),
-	)
+	s := newTestServer(t, withTestGenerator(generator))
 
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Store"}, time.Now())
 	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser.ID))
 	s.Wait()
 
-	require.EqualError(t, statuses.failure(params.Hash()), "plan exploded")
-	progress, err := statuses.Load(t.Context(), params.Hash())
+	progress, err := s.generationStatuses.Load(t.Context(), params.Hash())
 	require.NoError(t, err)
+	assert.Equal(t, "plan exploded", progress.Failed)
 	assert.Equal(t, status.InitialMessage, progress.Message)
 }
 
@@ -1433,37 +1428,33 @@ func TestKickgeneration_RecordsCompletedShoppingListForUser(t *testing.T) {
 
 func TestKickgeneration_FailsWhenCompletedShoppingListCannotBeRecordedForUser(t *testing.T) {
 	t.Parallel()
-	statuses := newFakeStatusStore()
-	s := newTestServer(t,
-		withTestGenerator(&captureKickgenerationGenerator{}),
-		withTestStatusStore(statuses),
-	)
+	s := newTestServer(t, withTestGenerator(&captureKickgenerationGenerator{}))
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Neighborhood Market"}, time.Now())
 
 	require.NoError(t, s.kickgeneration(t.Context(), params, "missing-user"))
 	s.Wait()
 
-	err := statuses.failure(params.Hash())
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "remember shopping list")
-	assert.ErrorContains(t, err, "user not found")
+	progress, err := s.generationStatuses.Load(t.Context(), params.Hash())
+	require.NoError(t, err)
+	assert.Contains(t, progress.Failed, "remember shopping list")
+	assert.Contains(t, progress.Failed, "user not found")
 }
 
 func TestKickgeneration_WritesShoppingListSaveErrorsToStatus(t *testing.T) {
 	t.Parallel()
 	cacheStore := &failShoppingListCache{ListCache: cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))}
-	statuses := newFakeStatusStore()
 	s := newTestServer(t,
 		withTestCache(cacheStore),
 		withTestGenerator(&captureKickgenerationGenerator{}),
-		withTestStatusStore(statuses),
 	)
 
 	params := DefaultParams(&locations.Location{ID: "70001001", Name: "Store"}, time.Now())
 	require.NoError(t, s.kickgeneration(t.Context(), params, guestUser.ID))
 	s.Wait()
 
-	require.ErrorContains(t, statuses.failure(params.Hash()), "shopping list save exploded")
+	progress, err := s.generationStatuses.Load(t.Context(), params.Hash())
+	require.NoError(t, err)
+	assert.Contains(t, progress.Failed, "shopping list save exploded")
 }
 
 func TestSpinRendersGenerationProgress(t *testing.T) {
@@ -1747,79 +1738,7 @@ func TestHandleRecipeImage_ServesCachedImageWithoutGenerator(t *testing.T) {
 	}
 }
 
-func TestHandleSaveRecipe_SavesRecipeToUserProfile(t *testing.T) {
-	t.Parallel()
-	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
-	storage := users.NewStorage(cacheStore)
-	s := newTestServer(t,
-		withTestCache(cacheStore),
-		withTestStorage(storage),
-	)
-
-	recipe := ai.Recipe{
-		Title:       "Save Me",
-		Description: "Recipe to save",
-		ResponseID:  "resp-123",
-	}
-	p := DefaultParams(&locations.Location{ID: "70004001", Name: "Store"}, time.Now())
-	originHash := p.Hash()
-	if err := s.SaveParams(t.Context(), p); err != nil {
-		t.Fatalf("failed to save params: %v", err)
-	}
-	recipeHash := recipe.ComputeHash()
-	saveRecipesForOrigin(t, s, originHash, recipe)
-	if err := s.SaveShoppingList(t.Context(), &ai.ShoppingList{
-		Recipes: []ai.Recipe{recipe},
-	}, originHash); err != nil {
-		t.Fatalf("failed to save shopping list: %v", err)
-	}
-
-	form := url.Values{"h": {originHash}}
-	req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/save", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("HX-Request", "true")
-	req.SetPathValue("hash", recipeHash)
-	rr := httptest.NewRecorder()
-
-	s.handleSaveRecipe(rr, req)
-	s.Wait()
-
-	if rr.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d", http.StatusOK, rr.Code)
-	}
-	require.JSONEq(t, `{"careme:saved-recipes-changed":{},"careme:recipe-saved":{}}`, rr.Header().Get("HX-Trigger"))
-	require.Contains(t, rr.Body.String(), `id="shopping-recipe-`+strings.TrimRight(recipeHash, "=")+`"`)
-	require.Contains(t, rr.Body.String(), `✓ Added`)
-	require.Contains(t, rr.Body.String(), `Hide`)
-	require.Contains(t, rr.Body.String(), `/dismiss"`)
-	require.NotContains(t, rr.Body.String(), `/save"`)
-	if !strings.Contains(rr.Body.String(), `id="shopping-finalize-controls"`) || !strings.Contains(rr.Body.String(), `hx-swap-oob="outerHTML"`) {
-		t.Fatalf("expected finalize controls oob response, got body: %s", rr.Body.String())
-	}
-	if !strings.Contains(rr.Body.String(), `/recipes/`+originHash+`/finalize`) {
-		t.Fatalf("expected finalize button to become enabled after save, got body: %s", rr.Body.String())
-	}
-
-	user, err := storage.GetByID("mock-clerk-user-id")
-	if err != nil {
-		t.Fatalf("failed to load user: %v", err)
-	}
-	if len(user.LastRecipes) != 1 {
-		t.Fatalf("expected one saved recipe, got %d", len(user.LastRecipes))
-	}
-	if user.LastRecipes[0].Hash != recipeHash {
-		t.Fatalf("expected saved hash %q, got %q", recipeHash, user.LastRecipes[0].Hash)
-	}
-	selection, err := s.loadRecipeSelection(t.Context(), "mock-clerk-user-id", originHash)
-	if err != nil {
-		t.Fatalf("failed to load selection: %v", err)
-	}
-	if len(selection.SavedHashes) != 1 || selection.SavedHashes[0] != recipeHash {
-		t.Fatalf("expected saved selection with hash %q, got %#v", recipeHash, selection.SavedHashes)
-	}
-}
-
-func TestHandleSaveRecipe_NoSessionReturnsToShoppingList(t *testing.T) {
+func TestHandleSaveRecipe_NoSessionReturnsToRecipe(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t, withTestCache(cacheStore), withTestClerk(noSessionAuth{}))
@@ -1834,27 +1753,9 @@ func TestHandleSaveRecipe_NoSessionReturnsToShoppingList(t *testing.T) {
 	s.handleSaveRecipe(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code)
-	if got, want := rr.Header().Get("HX-Redirect"), auth.AccountRequiredPath(auth.AccountRequiredAddRecipe, "/recipes?h=shopping-hash"); got != want {
+	if got, want := rr.Header().Get("HX-Redirect"), auth.AccountRequiredPath(auth.AccountRequiredAddRecipe, "/recipe/hash"); got != want {
 		t.Fatalf("expected HX-Redirect %q, got %q", want, got)
 	}
-}
-
-func TestHandleSaveRecipe_NoSessionFromRecipePageReturnsToShoppingList(t *testing.T) {
-	t.Parallel()
-	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
-	s := newTestServer(t, withTestCache(cacheStore), withTestClerk(noSessionAuth{}))
-
-	form := url.Values{"h": {"origin-hash"}, "source": {"recipe"}}
-	req := httptest.NewRequest(http.MethodPost, "/recipe/recipe-hash/save", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("HX-Request", "true")
-	req.SetPathValue("hash", "recipe-hash")
-	rr := httptest.NewRecorder()
-
-	s.handleSaveRecipe(rr, req)
-
-	require.Equal(t, http.StatusOK, rr.Code)
-	require.Equal(t, auth.AccountRequiredPath(auth.AccountRequiredAddRecipe, "/recipes?h=origin-hash"), rr.Header().Get("HX-Redirect"))
 }
 
 func TestHandleRecipes_ReturnAfterSignInDoesNotSaveRecipe(t *testing.T) {
@@ -1867,13 +1768,13 @@ func TestHandleRecipes_ReturnAfterSignInDoesNotSaveRecipe(t *testing.T) {
 	)
 
 	recipe := ai.Recipe{
-		Title:       "Save After Login",
-		Description: "Recipe to save after login",
-		ResponseID:  "resp-save-after-login",
+		GenerationID: "dinner",
+		Title:        "Save After Login",
+		Description:  "Recipe to save after login",
+		ResponseID:   "resp-save-after-login",
 	}
 	params := DefaultParams(&locations.Location{ID: "70004001", Name: "Store"}, time.Now())
 	hash := params.Hash()
-	recipeHash := recipe.ComputeHash()
 	require.NoError(t, s.SaveParams(t.Context(), params))
 	saveRecipesForOrigin(t, s, hash, recipe)
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, hash))
@@ -1884,123 +1785,15 @@ func TestHandleRecipes_ReturnAfterSignInDoesNotSaveRecipe(t *testing.T) {
 	s.handleRecipes(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code)
-	selection, err := s.loadRecipeSelection(t.Context(), "mock-clerk-user-id", hash)
+	hiddenIDs, err := s.loadHiddenMeals(t.Context(), "mock-clerk-user-id", hash)
 	require.NoError(t, err)
-	require.Empty(t, selection.SavedHashes)
+	require.Empty(t, hiddenIDs)
 	user, err := storage.GetByID("mock-clerk-user-id")
 	require.NoError(t, err)
 	require.Empty(t, user.LastRecipes)
 	body := rr.Body.String()
-	require.Contains(t, body, `hx-post="/recipe/`+recipeHash+`/save"`)
-	require.Contains(t, body, "\n    Add\n")
+	require.Contains(t, body, `hx-post="/recipes/`+recipe.GenerationID+`/hide?h=`)
 	require.Contains(t, body, `.get("conversion")`)
-}
-
-func TestHandleSaveRecipe_UsesRequestHashForSelectionKey(t *testing.T) {
-	t.Parallel()
-	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
-	storage := users.NewStorage(cacheStore)
-	s := newTestServer(t,
-		withTestCache(cacheStore),
-		withTestStorage(storage),
-	)
-
-	recipe := ai.Recipe{
-		Title:       "Save Me",
-		Description: "Recipe to save",
-		ResponseID:  "resp-123",
-	}
-	currentParams := DefaultParams(&locations.Location{ID: "70004001", Name: "Store"}, time.Now())
-	currentHash := currentParams.Hash()
-	if err := s.SaveParams(t.Context(), currentParams); err != nil {
-		t.Fatalf("failed to save params: %v", err)
-	}
-	recipeHash := recipe.ComputeHash()
-	saveRecipesForOrigin(t, s, "stale-origin-hash", recipe)
-	if err := s.SaveShoppingList(t.Context(), &ai.ShoppingList{
-		Recipes: []ai.Recipe{recipe},
-	}, currentHash); err != nil {
-		t.Fatalf("failed to save shopping list: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/save?h="+currentHash, nil)
-	req.Header.Set("HX-Request", "true")
-	req.SetPathValue("hash", recipeHash)
-	rr := httptest.NewRecorder()
-
-	s.handleSaveRecipe(rr, req)
-	s.Wait()
-
-	if rr.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d", http.StatusOK, rr.Code)
-	}
-	currentSelection, err := s.loadRecipeSelection(t.Context(), "mock-clerk-user-id", currentHash)
-	if err != nil {
-		t.Fatalf("failed to load current hash selection: %v", err)
-	}
-	if len(currentSelection.SavedHashes) != 1 || currentSelection.SavedHashes[0] != recipeHash {
-		t.Fatalf("expected saved selection under current hash, got %#v", currentSelection.SavedHashes)
-	}
-	staleSelection, err := s.loadRecipeSelection(t.Context(), "mock-clerk-user-id", "stale-origin-hash")
-	if err != nil {
-		t.Fatalf("failed to load stale hash selection: %v", err)
-	}
-	if !staleSelection.empty() {
-		t.Fatalf("expected no selection under stale origin hash, got %#v", staleSelection)
-	}
-}
-
-func TestHandleSaveRecipe_RestoresDismissedRecipeCard(t *testing.T) {
-	t.Parallel()
-	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
-	storage := users.NewStorage(cacheStore)
-	s := newTestServer(t,
-		withTestCache(cacheStore),
-		withTestStorage(storage),
-	)
-
-	recipe := ai.Recipe{
-		Title:        "Recovered Recipe",
-		Description:  "Recipe to recover",
-		Ingredients:  []ai.Ingredient{{Name: "ingredient1", Quantity: "1 cup", Price: "2.00"}},
-		Instructions: []string{"Step 1"},
-		Health:       "Healthy",
-		DrinkPairing: "Water",
-	}
-	p := DefaultParams(&locations.Location{ID: "70004001", Name: "Store"}, time.Now())
-	originHash := p.Hash()
-	require.NoError(t, s.SaveParams(t.Context(), p))
-	recipeHash := recipe.ComputeHash()
-	saveRecipesForOrigin(t, s, originHash, recipe)
-	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, originHash))
-	require.NoError(t, s.saveRecipeSelection(t.Context(), "mock-clerk-user-id", originHash, recipeSelection{
-		DismissedHashes: []string{recipeHash},
-	}))
-
-	form := url.Values{"h": {originHash}}
-	req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/save", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("HX-Request", "true")
-	req.SetPathValue("hash", recipeHash)
-	rr := httptest.NewRecorder()
-
-	s.handleSaveRecipe(rr, req)
-	s.Wait()
-
-	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.Contains(t, rr.Body.String(), `id="shopping-recipe-`+strings.TrimRight(recipeHash, "=")+`"`)
-	require.Contains(t, rr.Body.String(), `Recipe to recover`)
-	require.Contains(t, rr.Body.String(), `Details`)
-	require.Contains(t, rr.Body.String(), `✓ Added`)
-	require.Contains(t, rr.Body.String(), `Hide`)
-	require.Contains(t, rr.Body.String(), `/dismiss"`)
-	require.NotContains(t, rr.Body.String(), `Set aside for this round.`)
-	require.NotContains(t, rr.Body.String(), `/save"`)
-
-	selection, err := s.loadRecipeSelection(t.Context(), "mock-clerk-user-id", originHash)
-	require.NoError(t, err)
-	require.Equal(t, []string{recipeHash}, selection.SavedHashes)
-	require.Empty(t, selection.DismissedHashes)
 }
 
 func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
@@ -2013,6 +1806,7 @@ func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	)
 
 	recipe := ai.Recipe{
+		GenerationID: "dinner",
 		Title:        "Single Recipe",
 		Description:  "Recipe to save from detail page",
 		Ingredients:  []ai.Ingredient{{Name: "ingredient1", Quantity: "1 cup", Price: "2.00"}},
@@ -2027,7 +1821,8 @@ func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	saveRecipesForOrigin(t, s, originHash, recipe)
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, originHash))
 
-	form := url.Values{"h": {originHash}, "source": {"recipe"}}
+	require.NoError(t, s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenMeals{recipe.GenerationID: true}))
+	form := url.Values{"h": {originHash}}
 	req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/save", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
@@ -2040,11 +1835,14 @@ func TestHandleSaveRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	require.Contains(t, rr.Body.String(), `class="recipe-save-action"`)
 	require.Contains(t, rr.Body.String(), `Dismiss`)
+	require.JSONEq(t, `{"careme:saved-recipes-changed":{},"careme:recipe-saved":{}}`, rr.Header().Get("HX-Trigger"))
+	hidden, err := s.loadHiddenMeals(t.Context(), "mock-clerk-user-id", originHash)
+	require.NoError(t, err)
+	assert.True(t, hidden[recipe.GenerationID], "standalone Save must not restore the menu card")
 	require.NotContains(t, rr.Body.String(), `id="recipe-image-panel"`)
 	require.NotContains(t, rr.Body.String(), `hx-swap-oob="innerHTML:#recipe-image-panel"`)
 	require.NotContains(t, rr.Body.String(), `/recipe/`+recipeHash+`/image`)
 	require.Contains(t, rr.Body.String(), `/dismiss"`)
-	require.Contains(t, rr.Body.String(), `"source":"recipe"`)
 	require.NotContains(t, rr.Body.String(), `id="shopping-recipe-`+strings.TrimRight(recipeHash, "=")+`"`)
 	require.NotContains(t, rr.Body.String(), `Recipe to save from detail page`)
 	require.NotContains(t, rr.Body.String(), `id="shopping-finalize-controls"`)
@@ -2087,8 +1885,7 @@ func TestHandleSaveRecipeDoesNotStartExtras(t *testing.T) {
 	s.handleSaveRecipe(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.Contains(t, rr.Body.String(), `id="shopping-recipe-`+strings.TrimRight(recipeHash, "=")+`"`)
-	require.Contains(t, rr.Body.String(), `✓ Added`)
+	require.Contains(t, rr.Body.String(), `class="recipe-save-action"`)
 	require.Contains(t, rr.Body.String(), `/dismiss"`)
 
 	s.Wait()
@@ -2100,100 +1897,6 @@ func TestHandleSaveRecipeDoesNotStartExtras(t *testing.T) {
 	exists, err := s.images.Exists(t.Context(), recipeHash)
 	require.NoError(t, err)
 	assert.False(t, exists)
-}
-
-func TestHandleDismissRecipe_RemovesRecipeFromUserProfile(t *testing.T) {
-	t.Parallel()
-	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
-	storage := users.NewStorage(cacheStore)
-	s := newTestServer(t,
-		withTestCache(cacheStore),
-		withTestStorage(storage),
-	)
-
-	recipe := ai.Recipe{
-		Title:       "Dismiss Recipe",
-		Description: "Recipe to dismiss",
-		ResponseID:  "resp-123",
-	}
-	p := DefaultParams(&locations.Location{ID: "70004001", Name: "Store"}, time.Now())
-	p.Saved = []ai.Recipe{recipe}
-	originHash := p.Hash()
-	if err := s.SaveParams(t.Context(), p); err != nil {
-		t.Fatalf("failed to save params: %v", err)
-	}
-	recipeHash := recipe.ComputeHash()
-	saveRecipesForOrigin(t, s, originHash, recipe)
-	if err := s.SaveShoppingList(t.Context(), &ai.ShoppingList{
-		Recipes: []ai.Recipe{recipe},
-	}, originHash); err != nil {
-		t.Fatalf("failed to save shopping list: %v", err)
-	}
-
-	user := &utypes.User{
-		ID:          "mock-clerk-user-id",
-		Email:       []string{"you@careme.cooking"},
-		CreatedAt:   time.Now(),
-		ShoppingDay: "Saturday",
-		LastRecipes: []utypes.Recipe{
-			{
-				Title:     "Keep Recipe",
-				Hash:      "keep-hash",
-				CreatedAt: time.Now().Add(-1 * time.Hour),
-			},
-			{
-				Title:     "Dismiss Recipe",
-				Hash:      recipeHash,
-				CreatedAt: time.Now(),
-			},
-		},
-	}
-	if err := storage.Update(user); err != nil {
-		t.Fatalf("failed to create user: %v", err)
-	}
-
-	form := url.Values{"h": {originHash}}
-	req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/dismiss", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("HX-Request", "true")
-	req.SetPathValue("hash", recipeHash)
-	rr := httptest.NewRecorder()
-
-	s.handleDismissRecipe(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d", http.StatusOK, rr.Code)
-	}
-	require.Empty(t, rr.Header().Get("HX-Trigger"))
-	require.Contains(t, rr.Body.String(), `id="shopping-recipe-`+strings.TrimRight(recipeHash, "=")+`"`)
-	require.Contains(t, rr.Body.String(), `/save"`)
-	require.Contains(t, rr.Body.String(), `Restore`)
-	require.NotContains(t, rr.Body.String(), `Dismissed`)
-	require.NotContains(t, rr.Body.String(), `Hide`)
-	require.NotContains(t, rr.Body.String(), `✓ Added`)
-	require.NotContains(t, rr.Body.String(), `Recipe to dismiss`)
-	require.NotContains(t, rr.Body.String(), `Details`)
-	if !strings.Contains(rr.Body.String(), `id="shopping-finalize-controls"`) || !strings.Contains(rr.Body.String(), `hx-swap-oob="outerHTML"`) {
-		t.Fatalf("expected finalize controls oob response, got body: %s", rr.Body.String())
-	}
-
-	updated, err := storage.GetByID("mock-clerk-user-id")
-	if err != nil {
-		t.Fatalf("failed to load user: %v", err)
-	}
-	if len(updated.LastRecipes) != 1 {
-		t.Fatalf("expected one recipe after dismiss, got %d", len(updated.LastRecipes))
-	}
-	if updated.LastRecipes[0].Hash != "keep-hash" {
-		t.Fatalf("expected remaining hash keep-hash, got %q", updated.LastRecipes[0].Hash)
-	}
-	selection, err := s.loadRecipeSelection(t.Context(), "mock-clerk-user-id", originHash)
-	if err != nil {
-		t.Fatalf("failed to load selection: %v", err)
-	}
-	if len(selection.DismissedHashes) != 1 || selection.DismissedHashes[0] != recipeHash {
-		t.Fatalf("expected dismissed selection with hash %q, got %#v", recipeHash, selection.DismissedHashes)
-	}
 }
 
 func TestHandleDismissRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
@@ -2232,7 +1935,7 @@ func TestHandleDismissRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	}
 	require.NoError(t, storage.Update(user))
 
-	form := url.Values{"h": {originHash}, "source": {"recipe"}}
+	form := url.Values{"h": {originHash}}
 	req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/dismiss", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
@@ -2245,7 +1948,6 @@ func TestHandleDismissRecipe_FromRecipePageReturnsSaveAction(t *testing.T) {
 	require.Contains(t, rr.Body.String(), `class="recipe-save-action"`)
 	require.Contains(t, rr.Body.String(), `Save`)
 	require.Contains(t, rr.Body.String(), `/save"`)
-	require.Contains(t, rr.Body.String(), `"source":"recipe"`)
 	require.NotContains(t, rr.Body.String(), `id="shopping-recipe-`+strings.TrimRight(recipeHash, "=")+`"`)
 	require.NotContains(t, rr.Body.String(), `Recipe to dismiss from detail page`)
 	require.NotContains(t, rr.Body.String(), `id="shopping-finalize-controls"`)
@@ -2258,15 +1960,14 @@ func TestHandleDismissRecipe_NoSession(t *testing.T) {
 	s := newTestServer(t, withTestCache(cacheStore), withTestClerk(noSessionAuth{}))
 
 	for _, tc := range []struct {
-		source, listHash string
-		status           int
-		redirect         string
+		listHash string
+		status   int
+		redirect string
 	}{
-		{"recipe", "list+hash", http.StatusUnauthorized, signInPath("/recipe/hash")},
-		{"", "list+hash", http.StatusUnauthorized, signInPath("/recipes?h=list%2Bhash")},
-		{"", "", http.StatusBadRequest, ""},
+		{"list+hash", http.StatusUnauthorized, signInPath("/recipe/hash")},
+		{"", http.StatusBadRequest, ""},
 	} {
-		form := url.Values{"source": {tc.source}, "h": {tc.listHash}}
+		form := url.Values{"h": {tc.listHash}}
 		req := httptest.NewRequest(http.MethodPost, "/recipe/hash/dismiss", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("HX-Request", "true")
@@ -2293,6 +1994,36 @@ func TestHandleFinalize_RejectsNativePost(t *testing.T) {
 	require.Contains(t, rr.Body.String(), "htmx request required")
 }
 
+func TestHandleFinalize_RejectsIncompleteList(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	require.NoError(t, s.generationStatuses.Start(t.Context(), "list", status.InitialMessage))
+	req := httptest.NewRequest(http.MethodPost, "/recipes/list/finalize", nil)
+	req.Header.Set("HX-Request", "true")
+	req.SetPathValue("hash", "list")
+	rr := httptest.NewRecorder()
+
+	s.handleFinalize(rr, req)
+
+	require.Equal(t, http.StatusInternalServerError, rr.Code)
+	require.Equal(t, "failed to finalize recipes\n", rr.Body.String())
+}
+
+func TestHandleFinalize_MissingParamsReturnsInternalServerError(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{}, "list"))
+	req := httptest.NewRequest(http.MethodPost, "/recipes/list/finalize", nil)
+	req.Header.Set("HX-Request", "true")
+	req.SetPathValue("hash", "list")
+	rr := httptest.NewRecorder()
+
+	s.handleFinalize(rr, req)
+
+	require.Equal(t, http.StatusInternalServerError, rr.Code)
+	require.Equal(t, "failed to finalize recipes\n", rr.Body.String())
+}
+
 func TestHandleFinalize_NoSessionReturnsToShoppingListControls(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t, withTestClerk(noSessionAuth{}))
@@ -2305,76 +2036,6 @@ func TestHandleFinalize_NoSessionReturnsToShoppingListControls(t *testing.T) {
 
 	require.Equal(t, http.StatusUnauthorized, rr.Code)
 	require.Equal(t, signInPath("/recipes?h=list%2Bhash#shopping-finalize-controls"), rr.Header().Get("HX-Redirect"))
-}
-
-func TestHandleDismissRecipe_UsesRequestHashForSelectionKey(t *testing.T) {
-	t.Parallel()
-	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
-	storage := users.NewStorage(cacheStore)
-	s := newTestServer(t,
-		withTestCache(cacheStore),
-		withTestStorage(storage),
-	)
-
-	recipe := ai.Recipe{
-		Title:       "Dismiss Recipe",
-		Description: "Recipe to dismiss",
-		ResponseID:  "resp-123",
-	}
-	currentParams := DefaultParams(&locations.Location{ID: "70004001", Name: "Store"}, time.Now())
-	currentHash := currentParams.Hash()
-	if err := s.SaveParams(t.Context(), currentParams); err != nil {
-		t.Fatalf("failed to save params: %v", err)
-	}
-	recipeHash := recipe.ComputeHash()
-	saveRecipesForOrigin(t, s, "stale-origin-hash", recipe)
-	if err := s.SaveShoppingList(t.Context(), &ai.ShoppingList{
-		Recipes: []ai.Recipe{recipe},
-	}, currentHash); err != nil {
-		t.Fatalf("failed to save shopping list: %v", err)
-	}
-
-	user := &utypes.User{
-		ID:          "mock-clerk-user-id",
-		Email:       []string{"you@careme.cooking"},
-		CreatedAt:   time.Now(),
-		ShoppingDay: "Saturday",
-		LastRecipes: []utypes.Recipe{
-			{
-				Title:     "Dismiss Recipe",
-				Hash:      recipeHash,
-				CreatedAt: time.Now(),
-			},
-		},
-	}
-	if err := storage.Update(user); err != nil {
-		t.Fatalf("failed to create user: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodPost, "/recipe/"+recipeHash+"/dismiss?h="+currentHash, nil)
-	req.Header.Set("HX-Request", "true")
-	req.SetPathValue("hash", recipeHash)
-	rr := httptest.NewRecorder()
-
-	s.handleDismissRecipe(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d", http.StatusOK, rr.Code)
-	}
-	currentSelection, err := s.loadRecipeSelection(t.Context(), "mock-clerk-user-id", currentHash)
-	if err != nil {
-		t.Fatalf("failed to load current hash selection: %v", err)
-	}
-	if len(currentSelection.DismissedHashes) != 1 || currentSelection.DismissedHashes[0] != recipeHash {
-		t.Fatalf("expected dismissed selection under current hash, got %#v", currentSelection.DismissedHashes)
-	}
-	staleSelection, err := s.loadRecipeSelection(t.Context(), "mock-clerk-user-id", "stale-origin-hash")
-	if err != nil {
-		t.Fatalf("failed to load stale hash selection: %v", err)
-	}
-	if !staleSelection.empty() {
-		t.Fatalf("expected no selection under stale origin hash, got %#v", staleSelection)
-	}
 }
 
 func TestHandleRegenerate_UsesServerSideSelectionAndRedirects(t *testing.T) {
@@ -2398,7 +2059,8 @@ func TestHandleRegenerate_UsesServerSideSelectionAndRedirects(t *testing.T) {
 	}
 
 	savedRecipe := ai.Recipe{Title: "Saved Recipe", Description: "Saved", ResponseID: "resp-saved"}
-	dismissedRecipe := ai.Recipe{Title: "Dismissed Recipe", Description: "Dismissed", ResponseID: "resp-dismissed"}
+	dismissedRecipe := ai.Recipe{GenerationID: "hidden", Title: "Dismissed Recipe", Description: "Dismissed", ResponseID: "resp-dismissed"}
+	require.NoError(t, storage.SetRecipeSaved(currentUser, userRecipe(dismissedRecipe), true))
 	saveRecipesForOrigin(t, s, originHash, savedRecipe, dismissedRecipe)
 	shoppingList := &ai.ShoppingList{
 		Recipes: []ai.Recipe{savedRecipe, dismissedRecipe},
@@ -2408,12 +2070,11 @@ func TestHandleRegenerate_UsesServerSideSelectionAndRedirects(t *testing.T) {
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
 
-	selection := recipeSelection{
-		SavedHashes:     []string{savedRecipe.ComputeHash()},
-		DismissedHashes: []string{dismissedRecipe.ComputeHash()},
+	hiddenIDs := hiddenMeals{
+		dismissedRecipe.GenerationID: true,
 	}
-	if err := s.saveRecipeSelection(t.Context(), "mock-clerk-user-id", originHash, selection); err != nil {
-		t.Fatalf("failed to save selection: %v", err)
+	if err := s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenIDs); err != nil {
+		t.Fatalf("failed to save hidden meals: %v", err)
 	}
 
 	form := url.Values{"instructions": {"make it vegetarian"}}
@@ -2459,6 +2120,13 @@ func TestHandleRegenerate_UsesServerSideSelectionAndRedirects(t *testing.T) {
 	}
 	require.Equal(t, currentUser.Directive, updatedParams.Directive)
 	require.Equal(t, newHash, updatedParams.Hash())
+	s.Wait()
+	profile, err := storage.GetByID(currentUser.ID)
+	require.NoError(t, err)
+	require.Len(t, profile.LastRecipes, 1)
+	require.Equal(t, savedRecipe.ComputeHash(), profile.LastRecipes[0].Hash)
+	require.Len(t, profile.DismissedRecipes, 1)
+	require.Equal(t, dismissedRecipe.ComputeHash(), profile.DismissedRecipes[0].Hash)
 	if len(updatedParams.Saved) != 1 || updatedParams.Saved[0].ComputeHash() != savedRecipe.ComputeHash() {
 		t.Fatalf("expected saved recipe selection to persist in params, got %#v", updatedParams.Saved)
 	}
@@ -2539,9 +2207,9 @@ func TestHandleRegenerate_GuestUsesRemainingGenerationAndRedirects(t *testing.T)
 	require.Equal(t, "make it vegetarian", captured.Instructions)
 	require.Equal(t, "resp-menu-original", captured.PreviousMenuPlanResponseID)
 	require.Equal(t, "careme:store-day:v1:test", captured.PreviousMenuPlanPromptCacheKey)
-	require.Empty(t, captured.Saved)
-	require.Len(t, captured.Dismissed, 1)
-	require.Equal(t, recipe.ComputeHash(), captured.Dismissed[0].ComputeHash())
+	require.Empty(t, captured.Dismissed)
+	require.Len(t, captured.Saved, 1)
+	require.Equal(t, recipe.ComputeHash(), captured.Saved[0].ComputeHash())
 	require.Empty(t, captured.LastRecipes)
 }
 
@@ -2572,7 +2240,7 @@ func TestHandleRegenerate_GuestStartsAllowanceWhenCookieMissing(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70001001", Name: "Test Store"}, time.Now())
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{
-		Recipes: []ai.Recipe{{Title: "Original dinner"}},
+		Recipes: []ai.Recipe{{Title: "Original dinner"}}, Plan: &ai.MenuPlan{ResponseID: "menu"},
 	}, p.Hash()))
 
 	req := httptest.NewRequest(http.MethodPost, "/recipes/"+p.Hash()+"/regenerate", nil)
@@ -2689,7 +2357,7 @@ func TestHandleRecipes_ReturnFromSignInPreservesChefNoteWithoutRegenerating(t *t
 	}
 }
 
-func TestHandleRegenerate_PassesPriorSavedHashesAndDismissesUnsavedRecipesToGenerator(t *testing.T) {
+func TestHandleRegenerate_PassesPriorSavedHashesAndKeepsVisibleRecipes(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	storage := users.NewStorage(cacheStore)
@@ -2720,12 +2388,6 @@ func TestHandleRegenerate_PassesPriorSavedHashesAndDismissesUnsavedRecipesToGene
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
 
-	if err := s.saveRecipeSelection(t.Context(), "mock-clerk-user-id", originHash, recipeSelection{
-		SavedHashes: []string{alreadySaved.ComputeHash(), newlySaved.ComputeHash()},
-	}); err != nil {
-		t.Fatalf("failed to save selection: %v", err)
-	}
-
 	form := url.Values{"instructions": {"make it faster"}}
 	req := httptest.NewRequest(http.MethodPost, "/recipes/"+originHash+"/regenerate", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -2753,12 +2415,13 @@ func TestHandleRegenerate_PassesPriorSavedHashesAndDismissesUnsavedRecipesToGene
 	if got := captured.PreviousMenuPlanResponseID; got != "resp-menu-old" {
 		t.Fatalf("expected previous menu plan response id %q, got %q", "resp-menu-old", got)
 	}
-	if len(captured.Saved) != 2 {
-		t.Fatalf("expected both current saved recipes, got %#v", captured.Saved)
-	}
-	if len(captured.Dismissed) != 1 || captured.Dismissed[0].ComputeHash() != available.ComputeHash() {
-		t.Fatalf("expected only unsaved current recipes to be dismissed, got %#v", captured.Dismissed)
-	}
+	require.Equal(t, []ai.Recipe{alreadySaved, newlySaved, available}, captured.Saved)
+	require.Empty(t, captured.Dismissed)
+	s.Wait()
+	profile, err := storage.GetByID("mock-clerk-user-id")
+	require.NoError(t, err)
+	require.Len(t, profile.LastRecipes, 3)
+	require.Empty(t, profile.DismissedRecipes)
 }
 
 func TestHandleRegenerate_AllRecipesSavedDoesNotCarryBaseDismissed(t *testing.T) {
@@ -2785,7 +2448,7 @@ func TestHandleRegenerate_AllRecipesSavedDoesNotCarryBaseDismissed(t *testing.T)
 
 	saveRecipesForOrigin(t, s, originHash, savedRecipe, staleDismissedRecipe)
 	if err := s.SaveShoppingList(t.Context(), &ai.ShoppingList{
-		Recipes: []ai.Recipe{savedRecipe},
+		Recipes: []ai.Recipe{savedRecipe}, Plan: &ai.MenuPlan{ResponseID: "menu"},
 	}, originHash); err != nil {
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
@@ -2839,7 +2502,7 @@ func TestHandleFinalize_UsesServerSideSelection(t *testing.T) {
 	}
 
 	savedRecipe := ai.Recipe{Title: "Saved Recipe", Description: "Saved", ResponseID: "resp-saved"}
-	dismissedRecipe := ai.Recipe{Title: "Dismissed Recipe", Description: "Dismissed", ResponseID: "resp-dismissed"}
+	dismissedRecipe := ai.Recipe{GenerationID: "hidden", Title: "Dismissed Recipe", Description: "Dismissed", ResponseID: "resp-dismissed"}
 	saveRecipesForOrigin(t, s, originHash, savedRecipe, dismissedRecipe)
 	require.NoError(t, s.saveWine(t.Context(), savedRecipe.ComputeHash(), &ai.WineSelection{Wines: []ai.Ingredient{}}))
 	shoppingList := &ai.ShoppingList{
@@ -2850,12 +2513,11 @@ func TestHandleFinalize_UsesServerSideSelection(t *testing.T) {
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
 
-	selection := recipeSelection{
-		SavedHashes:     []string{savedRecipe.ComputeHash()},
-		DismissedHashes: []string{dismissedRecipe.ComputeHash()},
+	hiddenIDs := hiddenMeals{
+		dismissedRecipe.GenerationID: true,
 	}
-	if err := s.saveRecipeSelection(t.Context(), "mock-clerk-user-id", originHash, selection); err != nil {
-		t.Fatalf("failed to save selection: %v", err)
+	if err := s.saveHiddenMeals(t.Context(), "mock-clerk-user-id", originHash, hiddenIDs); err != nil {
+		t.Fatalf("failed to save hidden meals: %v", err)
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/recipes/"+originHash+"/finalize", nil)
@@ -2881,6 +2543,14 @@ func TestHandleFinalize_UsesServerSideSelection(t *testing.T) {
 		t.Fatalf("expected redirect hash in %q", location)
 	}
 
+	again := finalizeShoppingRequest(s, originHash)
+	require.Equal(t, location, again.Header().Get("HX-Redirect"))
+	profile, err := storage.GetByID("mock-clerk-user-id")
+	require.NoError(t, err)
+	require.Len(t, profile.LastRecipes, 1)
+	require.Equal(t, savedRecipe.ComputeHash(), profile.LastRecipes[0].Hash)
+	require.Len(t, profile.DismissedRecipes, 1)
+	require.Equal(t, dismissedRecipe.ComputeHash(), profile.DismissedRecipes[0].Hash)
 	finalList, err := s.FromCache(t.Context(), finalHash)
 	if err != nil {
 		t.Fatalf("failed to load finalized list: %v", err)
@@ -2893,7 +2563,7 @@ func TestHandleFinalize_UsesServerSideSelection(t *testing.T) {
 	}
 }
 
-func TestParamsForAction_PreservesBaseSavedSelectionAndDropsBaseDismissedWhenSelectionCacheEmpty(t *testing.T) {
+func TestParamsForAction_DropsOldDismissals(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t, withTestCache(cacheStore))
@@ -2913,7 +2583,9 @@ func TestParamsForAction_PreservesBaseSavedSelectionAndDropsBaseDismissedWhenSel
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
 
-	updated, err := paramsForAction(t.Context(), originHash, "user-1", "make it vegetarian", s.recipeio)
+	list, err := s.FromCache(t.Context(), originHash)
+	require.NoError(t, err)
+	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "make it vegetarian", list, nil)
 	if err != nil {
 		t.Fatalf("paramsForAction failed: %v", err)
 	}
@@ -2921,7 +2593,7 @@ func TestParamsForAction_PreservesBaseSavedSelectionAndDropsBaseDismissedWhenSel
 	if updated.Instructions != "make it vegetarian" {
 		t.Fatalf("expected instructions to update, got %q", updated.Instructions)
 	}
-	if len(updated.Saved) != 1 || updated.Saved[0].ComputeHash() != savedRecipe.ComputeHash() {
+	if len(updated.Saved) != 2 || updated.Saved[0].ComputeHash() != savedRecipe.ComputeHash() {
 		t.Fatalf("expected saved recipes from params to persist, got %#v", updated.Saved)
 	}
 	if len(updated.Dismissed) != 0 {
@@ -2929,12 +2601,12 @@ func TestParamsForAction_PreservesBaseSavedSelectionAndDropsBaseDismissedWhenSel
 	}
 }
 
-func TestParamsForAction_MergesSelectionAndRemovesOppositeRecipes(t *testing.T) {
+func TestParamsForAction_UsesCurrentMenuSelection(t *testing.T) {
 	t.Parallel()
 	cacheStore := cache.NewFileCache(filepath.Join(t.TempDir(), "cache"))
 	s := newTestServer(t, withTestCache(cacheStore))
 
-	savedRecipe := ai.Recipe{Title: "Saved Recipe", Description: "Saved"}
+	savedRecipe := ai.Recipe{GenerationID: "hidden", Title: "Saved Recipe", Description: "Saved"}
 	dismissedRecipe := ai.Recipe{Title: "Dismissed Recipe", Description: "Dismissed"}
 	p := DefaultParams(&locations.Location{ID: "70004001", Name: "Store"}, time.Now())
 	p.Saved = []ai.Recipe{savedRecipe}
@@ -2949,14 +2621,15 @@ func TestParamsForAction_MergesSelectionAndRemovesOppositeRecipes(t *testing.T) 
 		t.Fatalf("failed to save shopping list: %v", err)
 	}
 
-	if err := s.saveRecipeSelection(t.Context(), "user-1", originHash, recipeSelection{
-		SavedHashes:     []string{dismissedRecipe.ComputeHash()},
-		DismissedHashes: []string{savedRecipe.ComputeHash()},
+	if err := s.saveHiddenMeals(t.Context(), "user-1", originHash, hiddenMeals{
+		savedRecipe.GenerationID: true,
 	}); err != nil {
-		t.Fatalf("failed to save selection: %v", err)
+		t.Fatalf("failed to save hidden meals: %v", err)
 	}
 
-	updated, err := paramsForAction(t.Context(), originHash, "user-1", "", s.recipeio)
+	list, err := s.FromCache(t.Context(), originHash)
+	require.NoError(t, err)
+	updated, err := s.paramsForAction(t.Context(), originHash, "user-1", "", list, nil)
 	if err != nil {
 		t.Fatalf("paramsForAction failed: %v", err)
 	}

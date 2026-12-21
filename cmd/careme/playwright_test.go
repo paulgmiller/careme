@@ -43,8 +43,8 @@ func TestPlaywrightServer(t *testing.T) {
 	}
 	var srv *httptest.Server
 	var path string
-	if scenario == "journey" {
-		srv, path = newTestServer(t), "/"
+	if scenario == "journey" || scenario == "pending-menu" {
+		srv, path = newTestServer(t, scenario), "/"
 	} else {
 		srv, path = newShoppingPollServer(t, scenario)
 	}
@@ -97,16 +97,15 @@ func newShoppingPollServer(t *testing.T, name string) (*httptest.Server, string)
 	cfg := &config.Config{Mocks: config.MockConfig{Enable: true}}
 	cfg.Clerk.PublishableKey = "pk_test_shopping"
 	store := cache.NewInMemoryCache()
-	mux := newPlaywrightHandler(t, cfg, store, shoppingSessionAuth{auth.Mock(cfg), scenario.freshOnPoll > 0})
+	mux := newPlaywrightHandler(t, cfg, store, shoppingSessionAuth{auth.Mock(cfg), scenario.freshOnPoll > 0}, name)
 	params := recipes.DefaultParams(&locations.Location{ID: "70000123", Name: "Test Store"}, time.Now())
 	hash := params.Hash()
-	recipe := ai.Recipe{Title: "Braised beans", Instructions: []string{"Simmer the beans."}, OriginHash: hash}
+	mealID := status.ID(hash, "beans")
+	recipe := ai.Recipe{GenerationID: mealID, Title: "Braised beans", Instructions: []string{"Simmer the beans."}, OriginHash: hash}
 	recipeStore := recipes.IO(store)
 	require.NoError(t, recipeStore.SaveParams(t.Context(), params))
-	require.NoError(t, recipeStore.SaveRecipe(t.Context(), recipe))
 	generation := status.NewStore(store)
 	require.NoError(t, generation.Start(t.Context(), hash, status.InitialMessage))
-	require.NoError(t, generation.Plan(t.Context(), hash, []ai.RecipePlan{{DishFormat: "stew"}}))
 
 	var polls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +116,7 @@ func newShoppingPollServer(t *testing.T, name string) (*httptest.Server, string)
 				var err error
 				switch {
 				case poll < scenario.completeOnPoll:
-					err = generation.RecipeReady(r.Context(), hash, 0, recipe.ComputeHash())
+					err = generation.Update(r.Context(), hash, "Preparing recipes")
 				case poll == scenario.completeOnPoll:
 					err = recipeStore.SaveShoppingList(r.Context(), &ai.ShoppingList{Recipes: []ai.Recipe{recipe}}, hash)
 				}
@@ -158,17 +157,27 @@ func (fakeProduceScorer) ProduceScore(_ context.Context, loc locations.Location)
 	return &score
 }
 
-func newTestServer(t *testing.T) *httptest.Server {
+func newTestServer(t *testing.T, scenario string) *httptest.Server {
 	t.Helper()
 
 	cfg := &config.Config{Mocks: config.MockConfig{Enable: true}}
-	return httptest.NewServer(newPlaywrightHandler(t, cfg, cache.NewInMemoryCache(), auth.Mock(cfg)))
+	return httptest.NewServer(newPlaywrightHandler(t, cfg, cache.NewInMemoryCache(), auth.Mock(cfg), scenario))
 }
 
 // The redirected GET must see generation in progress even if CI delays navigation.
 type browserGenerationStatus struct {
 	*status.Store
 	progressPageServed <-chan struct{}
+	reviewReleased     <-chan struct{}
+}
+
+func (s browserGenerationStatus) RecipeReady(ctx context.Context, id, hash string) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.reviewReleased:
+		return s.Store.RecipeReady(ctx, id, hash)
+	}
 }
 
 func (s browserGenerationStatus) Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error {
@@ -180,7 +189,7 @@ func (s browserGenerationStatus) Plan(ctx context.Context, hash string, plans []
 	}
 }
 
-func newPlaywrightHandler(t *testing.T, cfg *config.Config, cacheStore cache.ListCache, mockAuth auth.AuthClient) http.Handler {
+func newPlaywrightHandler(t *testing.T, cfg *config.Config, cacheStore cache.ListCache, mockAuth auth.AuthClient, scenario string) http.Handler {
 	t.Helper()
 	err := templates.Init(cfg) // initialize templates so they don't hit the file system during tests
 	if err != nil {
@@ -194,7 +203,9 @@ func newPlaywrightHandler(t *testing.T, cfg *config.Config, cacheStore cache.Lis
 	t.Cleanup(backgroundJobs.Wait)
 	progressPageServed := make(chan struct{})
 	releaseGenerator := sync.OnceFunc(func() { close(progressPageServed) })
-	progress := browserGenerationStatus{status.NewStore(cacheStore), progressPageServed}
+	reviewReleased := make(chan struct{})
+	releaseReview := sync.OnceFunc(func() { close(reviewReleased) })
+	progress := browserGenerationStatus{status.NewStore(cacheStore), progressPageServed, reviewReleased}
 	generator := recipes.NewMockGenerator(recipes.IO(cacheStore), critique.NewMock(cacheStore), progress, backgroundJobs)
 	centroids := locations.LoadCentroids()
 	locationBackends, err := providerregistry.NewFactory(cfg).NewLocationBackends(centroids)
@@ -235,6 +246,15 @@ func newPlaywrightHandler(t *testing.T, cfg *config.Config, cacheStore cache.Lis
 	infraRoutes.Handle("/ready", ro)
 
 	t.Cleanup(releaseGenerator)
+	t.Cleanup(releaseReview)
+	if scenario == "pending-menu" {
+		rootMux.HandleFunc("POST /test/release-review", func(w http.ResponseWriter, r *http.Request) {
+			releaseReview()
+			w.WriteHeader(http.StatusNoContent)
+		})
+	} else {
+		releaseReview()
+	}
 	handler := rootMiddleware(mockAuth, rootMux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.ServeHTTP(w, r)

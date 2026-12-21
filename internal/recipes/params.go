@@ -30,11 +30,12 @@ type generatorParams struct {
 	Instructions string              `json:"instructions,omitempty"`
 	Directive    string              `json:"directive,omitempty"` // this is the new one that will be used. Can remove GenerationPrompt after a while.
 	LastRecipes  []string            `json:"-"`                   // this doesn't get populated until after save.
-	// UserID         string      `json:"user_id,omitempty"`
-	// ideally this would be a section and we'd fetch titles and other things as needed
-	// as is this records a selectio at the time of a regeneration
+	// Saved contains finished recipes retained on the menu. Visible pending meals are excluded.
 	Saved     []ai.Recipe `json:"saved_recipes,omitempty"`
 	Dismissed []ai.Recipe `json:"dismissed_recipes,omitempty"`
+
+	// Pending meals continue under their original generation IDs until review finishes.
+	Pending []ai.RecipePlan `json:"pending,omitempty"`
 
 	// regeneration-only context from the origin params; not hashed
 	PriorSavedHashes               []string `json:"-"`
@@ -71,6 +72,9 @@ func (g *generatorParams) Hash() string {
 	}
 	for _, dismissed := range g.Dismissed {
 		lo.Must(io.WriteString(fnv, "dismissed"+dismissed.ComputeHash()))
+	}
+	for _, meal := range g.Pending {
+		lo.Must(io.WriteString(fnv, "pending"+meal.GenerationID))
 	}
 	return base64.RawURLEncoding.EncodeToString(fnv.Sum(nil))
 }
