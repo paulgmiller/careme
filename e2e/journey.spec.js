@@ -86,7 +86,6 @@ test('plan meals, shop for one recipe, and cook it', async ({ page, context, sta
 
   await test.step('Ask about the recipe and save a rating and cooking note', async () => {
     await cards.getByRole('link', { name: saved.title, exact: true }).click();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Dismiss', exact: true })).toBeVisible();
     const question = 'Can I use skirt steak instead?';
     await page.getByLabel('Ask Careme').fill(question);

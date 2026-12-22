@@ -141,19 +141,37 @@ func TestShoppingProgressReadinessAndCompletion(t *testing.T) {
 	s.Wait()
 }
 
-func TestShoppingProgressKeepsSavedRecipesDuringReplacement(t *testing.T) {
+func TestShoppingProgressKeepsSavedAndPendingRecipesDuringReplacement(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	saved := ai.Recipe{GenerationID: "saved", Title: "Already added", CookTime: "25 min", Instructions: []string{"Cook."}}
 	p := DefaultParams(&locations.Location{ID: "70000123", Name: "Store"}, time.Now())
 	p.Saved = []ai.Recipe{saved}
+	p.Pending = []ai.RecipePlan{{GenerationID: "soup", DishFormat: "Soup"}, {GenerationID: "fish", DishFormat: "Fish"}}
+	require.NoError(t, s.generationStatuses.Start(t.Context(), "original", ""))
+	require.NoError(t, s.generationStatuses.Plan(t.Context(), "original", p.Pending))
 	require.NoError(t, s.SaveParams(t.Context(), p))
 	require.NoError(t, s.generationStatuses.Start(t.Context(), p.Hash(), ""))
+	rr := httptest.NewRecorder()
+	s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil))
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), saved.Title)
+	assert.Contains(t, rr.Body.String(), "/recipes/soup/hide")
+	assert.Contains(t, rr.Body.String(), "/recipes/fish/hide")
+	assert.NotContains(t, rr.Body.String(), `id="regenerateForm"`)
+
 	menu, err := s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{Plans: []ai.RecipePlan{{GenerationID: "beans", Cuisine: "French", AnchorIngredient: "beans"}}})
 	require.NoError(t, err)
 	require.NoError(t, s.generationStatuses.Plan(t.Context(), p.Hash(), menu.Plans))
-	rr := httptest.NewRecorder()
-	s.handleRecipes(rr, httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil))
+	req := httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Target", "shopping-content")
+	rr = httptest.NewRecorder()
+	s.handleRecipes(rr, req)
+	assert.Contains(t, rr.Body.String(), `id="regenerateForm"`)
+	for _, id := range []string{"beans", "soup", "fish"} {
+		assert.Equal(t, 1, strings.Count(rr.Body.String(), "/recipes/"+id+"/hide"))
+	}
 	require.Equal(t, http.StatusOK, rr.Code)
 	assert.Contains(t, rr.Body.String(), saved.Title)
 	assert.Contains(t, rr.Body.String(), "25 min")
@@ -173,7 +191,7 @@ func TestAddingRecipeAfterGenerationCompletionPreservesProfile(t *testing.T) {
 	require.NoError(t, s.storage.Update(user))
 	location := &locations.Location{ID: "70000123", Name: "Store"}
 	recipe := ai.Recipe{Title: "Ready dinner"}
-	require.NoError(t, s.recordShoppingListForUser(user.ID, "complete-list", location))
+	require.NoError(t, s.rememberShoppingList(user, "complete-list", location))
 	// A save request loads the current profile after generation completes.
 	user, err := s.storage.GetByID(user.ID)
 	require.NoError(t, err)
@@ -490,7 +508,7 @@ func TestPendingFailurePreventsPartialList(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
 	p.Pending = []ai.RecipePlan{{GenerationID: "soup"}}
 	require.NoError(t, s.generationStatuses.RecipeFailed(ctx, "soup", errors.New("review failed")))
-	require.NoError(t, s.kickgeneration(ctx, p, guestUser.ID))
+	require.NoError(t, s.kickgeneration(ctx, p, guestUser))
 	s.Wait()
 	progress, err := s.generationStatuses.Load(ctx, p.Hash())
 	require.NoError(t, err)

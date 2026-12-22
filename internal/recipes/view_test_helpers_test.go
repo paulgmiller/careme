@@ -35,7 +35,7 @@ func assertHTTPSuccess(t *testing.T, w *httptest.ResponseRecorder) string {
 	return w.Body.String()
 }
 
-func formatShoppingListHTMLForTest(ctx context.Context, p *generatorParams, l ai.ShoppingList, signedIn bool, hiddenIDs hiddenMeals, w *httptest.ResponseRecorder) {
+func formatShoppingListHTMLForTest(ctx context.Context, p *GeneratorParams, l ai.ShoppingList, signedIn bool, hiddenIDs hiddenMeals, w *httptest.ResponseRecorder) {
 	writeShoppingListPage(ctx, w, shoppingListViewInput{
 		params:              p,
 		list:                l,

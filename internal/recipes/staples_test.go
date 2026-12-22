@@ -115,7 +115,7 @@ func TestRoutingStaplesProvider_SelectsProviderByLocationID(t *testing.T) {
 	krogerBackend := &stubStaplesProvider{ids: map[string]bool{"70100023": true}}
 	wholeFoodsProvider := &stubStaplesProvider{ids: map[string]bool{"wholefoods_10216": true}}
 	provider := routingStaplesProvider{
-		backends: []backendStaplesProvider{krogerBackend, wholeFoodsProvider},
+		backends: []StaplesBackend{krogerBackend, wholeFoodsProvider},
 	}
 
 	if _, err := provider.FetchStaples(t.Context(), "70100023"); err != nil {
@@ -136,7 +136,7 @@ func TestRoutingStaplesProvider_SelectsProviderByLocationID(t *testing.T) {
 func TestRoutingStaplesProvider_RejectsUnsupportedLocationBackend(t *testing.T) {
 	t.Parallel()
 	provider := routingStaplesProvider{
-		backends: []backendStaplesProvider{
+		backends: []StaplesBackend{
 			&stubStaplesProvider{ids: map[string]bool{"70100023": true}},
 			&stubStaplesProvider{ids: map[string]bool{"wholefoods_10216": true}},
 		},
@@ -162,7 +162,7 @@ func TestRoutingStaplesProvider_FetchWines_SelectsProviderByLocationID(t *testin
 		ingredients: []ai.InputIngredient{{ProductID: "2", Description: "Whole Foods Red"}},
 	}
 	provider := routingStaplesProvider{
-		backends: []backendStaplesProvider{krogerBackend, wholeFoodsProvider},
+		backends: []StaplesBackend{krogerBackend, wholeFoodsProvider},
 	}
 
 	got, err := provider.FetchWines(t.Context(), "wholefoods_10216", []string{"Pinot Noir"})
@@ -187,7 +187,7 @@ func TestRoutingStaplesProvider_DoesNotDedupeIngredients(t *testing.T) {
 		},
 	}
 	provider := routingStaplesProvider{
-		backends: []backendStaplesProvider{backend},
+		backends: []StaplesBackend{backend},
 	}
 
 	got, err := provider.FetchStaples(t.Context(), "70100023")
@@ -281,7 +281,7 @@ func TestFetchStaples_UsesProviderAndCachesWholeFoodsResults(t *testing.T) {
 		grader:   &stubIngredientGrader{},
 	}
 
-	params := &generatorParams{
+	params := &GeneratorParams{
 		Location: &locations.Location{ID: "wholefoods_10216", Name: "Westlake"},
 		Date:     time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC),
 	}
@@ -323,7 +323,7 @@ func TestFetchStaples_GradesCachedIngredientsBeforeReturning(t *testing.T) {
 		},
 	}
 
-	params := &generatorParams{
+	params := &GeneratorParams{
 		Location: &locations.Location{ID: "70100023", Name: "Test Store"},
 		Date:     time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC),
 	}
