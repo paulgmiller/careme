@@ -27,6 +27,33 @@ jobs:
       - name: Run Go tests
         run: ./task.sh test
 
+  e2e:
+    name: Playwright
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-go
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Install Playwright and Chromium
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+      - name: Run browser tests
+        run: ./task.sh e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-results
+          path: e2e/test-results/
+          if-no-files-found: ignore
+
   vet:
     name: vet
     runs-on: ubuntu-latest
@@ -143,7 +170,7 @@ jobs:
 
   publish:
     name: publish (${{ matrix.name }})
-    needs: [verify, vet, format, lint, statements, crap, js-lint, k8s-lint]
+    needs: [verify, e2e, vet, format, lint, statements, crap, js-lint, k8s-lint]
     runs-on: ubuntu-latest
     permissions:
       contents: read
