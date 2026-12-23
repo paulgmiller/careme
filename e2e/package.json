@@ -5,6 +5,7 @@
     "@playwright/test": "1.65.2"
   },
   "scripts": {
+    "pretest": "go build -o ../bin/ ../cmd/careme",
     "test": "playwright test"
   }
 }

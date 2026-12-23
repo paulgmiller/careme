@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -99,8 +100,18 @@ func runServer(cfg *config.Config, addr string) error {
 			recipes.NewRecipeImageGenerator(recipes.NewImageStore(imageCache), recipes.NewMockImageGen()),
 			recipes.NewMockWineGenerator(cache),
 		}
-		generator = recipes.NewMockGenerator(recipes.IO(cache), mc,
-			status.NewStore(cache), postJobs) // no background for post jobs
+		mock := recipes.NewMockGenerator(recipes.IO(cache), mc, status.NewStore(cache), postJobs)
+		if cfg.Mocks.WaitForReview {
+			release := make(chan struct{})
+			mock.ReviewGate = release
+			go func() {
+				// A keypress or EOF releases both original and regenerated menus.
+				var b [1]byte
+				_, _ = os.Stdin.Read(b[:])
+				close(release)
+			}()
+		}
+		generator = mock
 		marketExtractor = farmersmarket.MockExtractor{}
 		shoppingMerger = recipes.SimpleShoppingQuantityMerger{}
 
@@ -205,10 +216,18 @@ func runServer(cfg *config.Config, addr string) error {
 	// no logging for readyiness too noisy.
 	rootMux.Handle("/ready", ro)
 
-	return serve(addr, rootMiddleware(authClient, rootMux), waiters)
+	var drainDelay time.Duration
+	if !cfg.Mocks.Enable {
+		drainDelay = 5 * time.Second // Allow ingress to update before shutdown.
+	}
+	return serve(addr, rootMiddleware(authClient, rootMux), waiters, drainDelay)
 }
 
-func serve(addr string, handler http.Handler, waiters []waiter) error {
+func serve(addr string, handler http.Handler, waiters []waiter, drainDelay time.Duration) error {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
 	server := &http.Server{
 		Addr:    addr,
 		Handler: handler,
@@ -219,8 +238,8 @@ func serve(addr string, handler http.Handler, waiters []waiter) error {
 
 	// Start the server in a goroutine
 	go func() {
-		slog.Info("Serving Careme", "address", addr)
-		serverErrors <- server.ListenAndServe()
+		slog.Info("Serving Careme", "address", listener.Addr().String())
+		serverErrors <- server.Serve(listener)
 	}()
 
 	// Channel to listen for interrupt or terminate signals
@@ -237,13 +256,13 @@ func serve(addr string, handler http.Handler, waiters []waiter) error {
 		return nil
 	case sig := <-shutdown:
 		slog.Info("Shutdown signal received", "signal", sig)
+		time.Sleep(drainDelay)
 		return gracefulShutdown(server, waiters...)
 	}
 }
 
 func gracefulShutdown(svr *http.Server, waiters ...waiter) error {
 	// Give outstanding requests 25 seconds to complete (kubernetes has 30 second grace period)
-	time.Sleep(5 * time.Second) // buffer to allow ingress ot update. only needed in prod
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 

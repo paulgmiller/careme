@@ -155,13 +155,6 @@ func TestDismissOnPreparedShoppingList(t *testing.T) {
 	soup := ai.Recipe{GenerationID: "soup", Title: "Cabbage soup", Ingredients: []ai.Ingredient{{ProductID: "cabbage", Name: "Green cabbage", Quantity: "1 head"}}}
 	fish := ai.Recipe{GenerationID: "fish", Title: "Lemon rockfish", Ingredients: []ai.Ingredient{{ProductID: "fish", Name: "Rockfish", Quantity: "1 lb"}}}
 	original := prepareShoppingFinalize(t, s, p, soup, fish)
-	s.shoppingMerger = shoppingMergerFunc(func(ctx context.Context, ingredients []ai.Ingredient, catalog []ai.InputIngredient) ([]ai.ShoppingItem, error) {
-		items, err := (SimpleShoppingQuantityMerger{}).MergeShoppingQuantities(ctx, ingredients, catalog)
-		for i := range items {
-			items[i].Buy = new(float64(1))
-		}
-		return items, err
-	})
 	var orderItems []ai.ShoppingItem
 	s.orderView = orderViewBuilderFunc(func(input ordertypes.OrderViewInput) (*ordertypes.OrderView, error) {
 		orderItems = input.Items

@@ -1,8 +1,11 @@
 package recipes
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"careme/internal/ai"
@@ -84,6 +87,15 @@ func TestMockGenerateRecipes_ReturnsRandomRecipes(t *testing.T) {
 
 	if len(uniqueResults) < 2 {
 		t.Errorf("expected at least 2 different recipe combinations out of 10 runs, got %d", len(uniqueResults))
+	}
+}
+
+func TestMockRecipesHaveCartItems(t *testing.T) {
+	t.Parallel()
+	for _, recipe := range mockRecipes {
+		require.True(t, slices.ContainsFunc(recipe.Ingredients, func(i ai.Ingredient) bool {
+			return i.ProductID != ""
+		}), "%s has no purchasable ingredient", recipe.Title)
 	}
 }
 
@@ -169,4 +181,25 @@ func TestMockUsesStoredMenu(t *testing.T) {
 	require.Len(t, list.Recipes, 1)
 	require.Equal(t, mockRecipes[7].Title, list.Recipes[0].Title)
 	require.Equal(t, ai.MealCategoryLocal, list.Recipes[0].PlanCategory)
+}
+
+func TestMockReviewCanBeCanceled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := cache.NewInMemoryCache()
+		m := NewMockGenerator(IO(c), critique.NewMock(c), noopstatuswriter{}, noopRecipeImages{})
+		m.ReviewGate = make(chan struct{})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		params := DefaultParams(&locations.Location{ID: "70000002"}, time.Now())
+		done := make(chan error, 1)
+		go func() {
+			_, err := m.GenerateRecipes(ctx, params)
+			done <- err
+		}()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Empty(t, done)
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+	})
 }

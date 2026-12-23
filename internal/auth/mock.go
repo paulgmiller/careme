@@ -38,6 +38,9 @@ func (c *mockClient) GetUserEmail(ctx context.Context, clerkUserID string) (stri
 }
 
 func (c *mockClient) GetUserIDFromRequest(r *http.Request) (string, bool) {
+	if r.Header.Get("X-Mock-Guest") == "1" {
+		return "", false
+	}
 	return "mock-clerk-user-id", true
 }
 

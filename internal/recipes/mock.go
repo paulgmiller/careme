@@ -19,6 +19,8 @@ type mock struct {
 	critiquer mockRecipeCritiquer
 	statuses  statusWriter
 	postJobs  postRecipe
+	// ReviewGate optionally holds all mock reviews until the channel closes.
+	ReviewGate <-chan struct{}
 }
 
 type mockRecipeCritiquer interface {
@@ -55,7 +57,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Sticky sauce trash style",
 		Properties:  ai.RecipeProperties{TotalMinutes: 35, Servings: 4, EstimatedCostDollars: 510, CaloriesPerServing: 620, CookingMethods: []ai.CookingMethod{ai.CookingMethodOven}},
 		Ingredients: []ai.Ingredient{
-			{Name: "dough", Quantity: "1 lb", Price: "$5"},
+			{ProductID: "mock-dough", Name: "dough", Quantity: "1 lb", Price: "$5"},
 			{Name: "Tomato Sauce", Quantity: "8 oz", Price: "$1"},
 			{Name: "Glue", Quantity: "1 oz", Price: "$500"},
 			{Name: "Cheese", Quantity: "1/2 lb", Price: "$4"},
@@ -72,7 +74,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Simple marinated grilled chicken",
 		Properties:  ai.RecipeProperties{TotalMinutes: 145, Servings: 4, EstimatedCostDollars: 16, CaloriesPerServing: 430, CookingMethods: []ai.CookingMethod{ai.CookingMethodGrill}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Chicken Breast", Quantity: "2 lbs", Price: "$8"},
+			{ProductID: "mock-chicken-breast", Name: "Chicken Breast", Quantity: "2 lbs", Price: "$8"},
 			{Name: "Olive Oil", Quantity: "1/4 cup", Price: "$3"},
 			{Name: "Salt", Quantity: "1 tsp", Price: "$1"},
 			{Name: "Marinade", Quantity: "1/2 cup", Price: "$4"},
@@ -88,7 +90,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Classic Italian pasta dish",
 		Properties:  ai.RecipeProperties{TotalMinutes: 30, Servings: 4, EstimatedCostDollars: 16, CaloriesPerServing: 680, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Spaghetti", Quantity: "1 lb", Price: "$2"},
+			{ProductID: "mock-spaghetti", Name: "Spaghetti", Quantity: "1 lb", Price: "$2"},
 			{Name: "Bacon", Quantity: "8 oz", Price: "$6"},
 			{Name: "Eggs", Quantity: "4", Price: "$3"},
 			{Name: "Parmesan Cheese", Quantity: "1 cup", Price: "$5"},
@@ -105,7 +107,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Seasoned ground beef tacos",
 		Properties:  ai.RecipeProperties{TotalMinutes: 35, Servings: 4, EstimatedCostDollars: 17, CaloriesPerServing: 590, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop, ai.CookingMethodOven}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Ground Beef", Quantity: "1 lb", Price: "$7"},
+			{ProductID: "mock-ground-beef", Name: "Ground Beef", Quantity: "1 lb", Price: "$7"},
 			{Name: "Taco Shells", Quantity: "12", Price: "$3"},
 			{Name: "Lettuce", Quantity: "1 head", Price: "$2"},
 			{Name: "Cheese", Quantity: "8 oz", Price: "$4"},
@@ -123,7 +125,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Classic Caesar salad with homemade dressing",
 		Properties:  ai.RecipeProperties{TotalMinutes: 20, Servings: 4, EstimatedCostDollars: 16, CaloriesPerServing: 410, CookingMethods: []ai.CookingMethod{ai.CookingMethodNoCook}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Romaine Lettuce", Quantity: "2 heads", Price: "$4"},
+			{ProductID: "mock-romaine-lettuce", Name: "Romaine Lettuce", Quantity: "2 heads", Price: "$4"},
 			{Name: "Caesar Dressing", Quantity: "1 cup", Price: "$5"},
 			{Name: "Croutons", Quantity: "2 cups", Price: "$3"},
 			{Name: "Parmesan Cheese", Quantity: "1/2 cup", Price: "$4"},
@@ -140,7 +142,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Pan-seared salmon with teriyaki glaze",
 		Properties:  ai.RecipeProperties{TotalMinutes: 30, Servings: 4, EstimatedCostDollars: 22, CaloriesPerServing: 520, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Salmon Fillets", Quantity: "2 lbs", Price: "$15"},
+			{ProductID: "mock-salmon-fillets", Name: "Salmon Fillets", Quantity: "2 lbs", Price: "$15"},
 			{Name: "Teriyaki Sauce", Quantity: "1/2 cup", Price: "$4"},
 			{Name: "Ginger", Quantity: "1 tbsp", Price: "$2"},
 			{Name: "Green Onions", Quantity: "3", Price: "$1"},
@@ -157,7 +159,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Colorful vegetable stir fry",
 		Properties:  ai.RecipeProperties{TotalMinutes: 25, Servings: 4, EstimatedCostDollars: 12, CaloriesPerServing: 390, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Mixed Vegetables", Quantity: "3 cups", Price: "$6"},
+			{ProductID: "mock-mixed-vegetables", Name: "Mixed Vegetables", Quantity: "3 cups", Price: "$6"},
 			{Name: "Soy Sauce", Quantity: "1/4 cup", Price: "$2"},
 			{Name: "Garlic", Quantity: "3 cloves", Price: "$1"},
 			{Name: "Rice", Quantity: "2 cups", Price: "$3"},
@@ -174,7 +176,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Creamy Italian rice dish",
 		Properties:  ai.RecipeProperties{TotalMinutes: 50, Servings: 4, EstimatedCostDollars: 23, CaloriesPerServing: 610, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Arborio Rice", Quantity: "1.5 cups", Price: "$4"},
+			{ProductID: "mock-arborio-rice", Name: "Arborio Rice", Quantity: "1.5 cups", Price: "$4"},
 			{Name: "Mushrooms", Quantity: "8 oz", Price: "$5"},
 			{Name: "Chicken Broth", Quantity: "4 cups", Price: "$3"},
 			{Name: "Parmesan Cheese", Quantity: "1 cup", Price: "$5"},
@@ -192,7 +194,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Slow-cooked pulled pork with BBQ sauce",
 		Properties:  ai.RecipeProperties{TotalMinutes: 500, Servings: 8, EstimatedCostDollars: 24, CaloriesPerServing: 570, CookingMethods: []ai.CookingMethod{ai.CookingMethodSlowCooker}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Pork Shoulder", Quantity: "3 lbs", Price: "$12"},
+			{ProductID: "mock-pork-shoulder", Name: "Pork Shoulder", Quantity: "3 lbs", Price: "$12"},
 			{Name: "BBQ Sauce", Quantity: "2 cups", Price: "$5"},
 			{Name: "Buns", Quantity: "8", Price: "$3"},
 			{Name: "Coleslaw", Quantity: "1 lb", Price: "$4"},
@@ -209,7 +211,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Fresh Mediterranean salad",
 		Properties:  ai.RecipeProperties{TotalMinutes: 20, Servings: 4, EstimatedCostDollars: 20, CaloriesPerServing: 360, CookingMethods: []ai.CookingMethod{ai.CookingMethodNoCook}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Tomatoes", Quantity: "4", Price: "$3"},
+			{ProductID: "mock-tomatoes", Name: "Tomatoes", Quantity: "4", Price: "$3"},
 			{Name: "Cucumber", Quantity: "2", Price: "$2"},
 			{Name: "Feta Cheese", Quantity: "8 oz", Price: "$6"},
 			{Name: "Olives", Quantity: "1 cup", Price: "$4"},
@@ -227,7 +229,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Spicy Indian curry with chicken",
 		Properties:  ai.RecipeProperties{TotalMinutes: 45, Servings: 4, EstimatedCostDollars: 19, CaloriesPerServing: 640, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Chicken Thighs", Quantity: "2 lbs", Price: "$9"},
+			{ProductID: "mock-chicken-thighs", Name: "Chicken Thighs", Quantity: "2 lbs", Price: "$9"},
 			{Name: "Curry Paste", Quantity: "3 tbsp", Price: "$4"},
 			{Name: "Coconut Milk", Quantity: "14 oz", Price: "$3"},
 			{Name: "Rice", Quantity: "2 cups", Price: "$3"},
@@ -244,7 +246,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Classic Italian pizza",
 		Properties:  ai.RecipeProperties{TotalMinutes: 40, Servings: 4, EstimatedCostDollars: 13, CaloriesPerServing: 590, CookingMethods: []ai.CookingMethod{ai.CookingMethodOven}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Pizza Dough", Quantity: "1 lb", Price: "$3"},
+			{ProductID: "mock-pizza-dough", Name: "Pizza Dough", Quantity: "1 lb", Price: "$3"},
 			{Name: "Tomato Sauce", Quantity: "1 cup", Price: "$2"},
 			{Name: "Fresh Mozzarella", Quantity: "8 oz", Price: "$6"},
 			{Name: "Fresh Basil", Quantity: "1 bunch", Price: "$2"},
@@ -261,7 +263,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Hearty slow-cooked beef stew",
 		Properties:  ai.RecipeProperties{TotalMinutes: 150, Servings: 6, EstimatedCostDollars: 22, CaloriesPerServing: 560, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Beef Chuck", Quantity: "2 lbs", Price: "$12"},
+			{ProductID: "mock-beef-chuck", Name: "Beef Chuck", Quantity: "2 lbs", Price: "$12"},
 			{Name: "Potatoes", Quantity: "4", Price: "$3"},
 			{Name: "Carrots", Quantity: "4", Price: "$2"},
 			{Name: "Beef Broth", Quantity: "4 cups", Price: "$3"},
@@ -279,7 +281,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Garlic butter shrimp over pasta",
 		Properties:  ai.RecipeProperties{TotalMinutes: 30, Servings: 4, EstimatedCostDollars: 26, CaloriesPerServing: 650, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Shrimp", Quantity: "1 lb", Price: "$12"},
+			{ProductID: "mock-shrimp", Name: "Shrimp", Quantity: "1 lb", Price: "$12"},
 			{Name: "Linguine", Quantity: "1 lb", Price: "$2"},
 			{Name: "Garlic", Quantity: "6 cloves", Price: "$1"},
 			{Name: "Butter", Quantity: "1/2 cup", Price: "$3"},
@@ -297,7 +299,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Healthy mixed vegetable soup",
 		Properties:  ai.RecipeProperties{TotalMinutes: 50, Servings: 6, EstimatedCostDollars: 14, CaloriesPerServing: 310, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Mixed Vegetables", Quantity: "4 cups", Price: "$6"},
+			{ProductID: "mock-mixed-vegetables", Name: "Mixed Vegetables", Quantity: "4 cups", Price: "$6"},
 			{Name: "Vegetable Broth", Quantity: "6 cups", Price: "$4"},
 			{Name: "Tomatoes", Quantity: "2", Price: "$2"},
 			{Name: "Beans", Quantity: "1 can", Price: "$2"},
@@ -314,7 +316,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Crispy fish tacos with slaw",
 		Properties:  ai.RecipeProperties{TotalMinutes: 40, Servings: 4, EstimatedCostDollars: 19, CaloriesPerServing: 560, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop, ai.CookingMethodOven}},
 		Ingredients: []ai.Ingredient{
-			{Name: "White Fish", Quantity: "1.5 lbs", Price: "$10"},
+			{ProductID: "mock-white-fish", Name: "White Fish", Quantity: "1.5 lbs", Price: "$10"},
 			{Name: "Tortillas", Quantity: "12", Price: "$3"},
 			{Name: "Cabbage", Quantity: "1 head", Price: "$2"},
 			{Name: "Lime", Quantity: "3", Price: "$1"},
@@ -332,7 +334,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Layered Italian pasta bake",
 		Properties:  ai.RecipeProperties{TotalMinutes: 90, Servings: 8, EstimatedCostDollars: 25, CaloriesPerServing: 710, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop, ai.CookingMethodOven}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Lasagna Noodles", Quantity: "1 lb", Price: "$3"},
+			{ProductID: "mock-lasagna-noodles", Name: "Lasagna Noodles", Quantity: "1 lb", Price: "$3"},
 			{Name: "Ground Beef", Quantity: "1 lb", Price: "$7"},
 			{Name: "Ricotta Cheese", Quantity: "15 oz", Price: "$5"},
 			{Name: "Mozzarella Cheese", Quantity: "2 cups", Price: "$6"},
@@ -350,7 +352,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Thai stir-fried noodles",
 		Properties:  ai.RecipeProperties{TotalMinutes: 35, Servings: 4, EstimatedCostDollars: 24, CaloriesPerServing: 690, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Rice Noodles", Quantity: "8 oz", Price: "$4"},
+			{ProductID: "mock-rice-noodles", Name: "Rice Noodles", Quantity: "8 oz", Price: "$4"},
 			{Name: "Shrimp or Chicken", Quantity: "1 lb", Price: "$10"},
 			{Name: "Peanuts", Quantity: "1/2 cup", Price: "$3"},
 			{Name: "Bean Sprouts", Quantity: "2 cups", Price: "$2"},
@@ -368,7 +370,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Spicy beef and bean chili",
 		Properties:  ai.RecipeProperties{TotalMinutes: 75, Servings: 6, EstimatedCostDollars: 22, CaloriesPerServing: 580, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Ground Beef", Quantity: "2 lbs", Price: "$14"},
+			{ProductID: "mock-ground-beef", Name: "Ground Beef", Quantity: "2 lbs", Price: "$14"},
 			{Name: "Kidney Beans", Quantity: "2 cans", Price: "$3"},
 			{Name: "Tomatoes", Quantity: "28 oz can", Price: "$3"},
 			{Name: "Chili Powder", Quantity: "3 tbsp", Price: "$2"},
@@ -386,7 +388,7 @@ var mockRecipes = []ai.Recipe{
 		Description: "Breaded chicken with marinara and cheese",
 		Properties:  ai.RecipeProperties{TotalMinutes: 55, Servings: 4, EstimatedCostDollars: 22, CaloriesPerServing: 720, CookingMethods: []ai.CookingMethod{ai.CookingMethodStovetop, ai.CookingMethodOven}},
 		Ingredients: []ai.Ingredient{
-			{Name: "Chicken Breast", Quantity: "4 pieces", Price: "$8"},
+			{ProductID: "mock-chicken-breast", Name: "Chicken Breast", Quantity: "4 pieces", Price: "$8"},
 			{Name: "Bread Crumbs", Quantity: "2 cups", Price: "$3"},
 			{Name: "Marinara Sauce", Quantity: "2 cups", Price: "$3"},
 			{Name: "Mozzarella Cheese", Quantity: "1 cup", Price: "$4"},
@@ -456,6 +458,13 @@ func (m mock) GenerateRecipes(ctx context.Context, p *GeneratorParams) (*ai.Shop
 	for _, recipe := range selectedRecipes {
 		if err := m.saver.saveRecipe(ctx, recipe); err != nil {
 			return nil, err
+		}
+		if m.ReviewGate != nil {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-m.ReviewGate:
+			}
 		}
 		if m.critiquer != nil {
 			if _, err := m.critiquer.CritiqueRecipe(ctx, recipe); err != nil {
