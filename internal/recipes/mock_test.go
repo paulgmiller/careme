@@ -12,6 +12,8 @@ import (
 	"careme/internal/cache"
 	"careme/internal/locations"
 	"careme/internal/recipes/critique"
+	"careme/internal/recipes/status"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -181,6 +183,36 @@ func TestMockUsesStoredMenu(t *testing.T) {
 	require.Len(t, list.Recipes, 1)
 	require.Equal(t, mockRecipes[7].Title, list.Recipes[0].Title)
 	require.Equal(t, ai.MealCategoryLocal, list.Recipes[0].PlanCategory)
+}
+
+func TestMockSavesPendingMealsForPollingAndRegeneration(t *testing.T) {
+	ctx := t.Context()
+	store := cache.NewInMemoryCache()
+	rio, progress := IO(store), status.NewStore(store)
+	s := newTestServer(t, withTestCache(store))
+	p := DefaultParams(&locations.Location{ID: "70000002", Name: "Store"}, time.Now())
+	p.PreviousMenuPlanResponseID = "previous"
+	p.Pending = []ai.RecipePlan{{GenerationID: "carried", Cuisine: "Carried dinner"}}
+	hash := p.Hash()
+	require.NoError(t, s.SaveParams(ctx, p))
+	require.NoError(t, progress.Start(ctx, hash, ""))
+	require.NoError(t, progress.Plan(ctx, hash, p.Pending))
+	m := NewMockGenerator(rio, critique.NewMock(store), progress, noopRecipeImages{})
+	generated, err := m.GenerateRecipes(ctx, p)
+	require.NoError(t, err)
+	require.Len(t, generated.Recipes, 1, "only the new meal gets a worker")
+	stored, err := rio.menuPlanFromCache(ctx, hash)
+	require.NoError(t, err)
+	require.Len(t, stored.Plans, 2)
+	require.Equal(t, p.Pending[0], stored.Plans[1])
+	require.Equal(t, stored, generated.Plan)
+	_, meals, err := s.mealsInProgress(ctx, hash)
+	require.NoError(t, err)
+	require.Len(t, meals, 2)
+	list, pending, err := s.listForRegeneration(ctx, hash)
+	require.NoError(t, err)
+	require.Len(t, list.Recipes, 1)
+	require.Equal(t, p.Pending, pending)
 }
 
 func TestMockReviewCanBeCanceled(t *testing.T) {

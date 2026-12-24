@@ -192,14 +192,12 @@ func (s *server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 	redirectToHash(w, r, newHash)
 }
 
-func (s *server) mealsInProgress(ctx context.Context, hash string, pending []ai.RecipePlan) (*ai.MenuPlan, []status.RecipeProgress, error) {
+func (s *server) mealsInProgress(ctx context.Context, hash string) (*ai.MenuPlan, []status.RecipeProgress, error) {
 	plan, err := s.menuPlanFromCache(ctx, hash)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load menu plan: %w", err)
 	}
-	// TODO: Consider including pending meals when saving the new menu plan
-	// so polling reads one plan. Only start workers for newly planned meals.
-	meals, err := s.generationStatuses.Meals(ctx, slices.Concat(plan.Plans, pending))
+	meals, err := s.generationStatuses.Meals(ctx, plan.Plans)
 	return plan, meals, err
 }
 
@@ -219,7 +217,7 @@ func (s *server) listForRegeneration(ctx context.Context, hash string) (*ai.Shop
 	if err != nil {
 		return nil, nil, err
 	}
-	plan, meals, err := s.mealsInProgress(ctx, hash, base.Pending)
+	plan, meals, err := s.mealsInProgress(ctx, hash)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -337,7 +335,7 @@ func (s *server) notFound(ctx context.Context, w http.ResponseWriter, r *http.Re
 		renderGenerationRetry(ctx, w, r, retryURL.String(), progress.Failed)
 		return
 	}
-	plan, meals, err := s.mealsInProgress(ctx, hash, p.Pending)
+	plan, meals, err := s.mealsInProgress(ctx, hash)
 	if plan == nil && errors.Is(err, cache.ErrNotFound) {
 		// Carried meals are already cooking while the chef plans replacements.
 		meals, err = s.generationStatuses.Meals(ctx, p.Pending)
@@ -637,6 +635,24 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 	} else if err != nil {
 		httpx.InternalError(ctx, w, err, "unable to load account")
 		return
+	}
+	if len(p.Pending) > 0 {
+		meals, err := s.generationStatuses.Meals(ctx, p.Pending)
+		if err != nil {
+			httpx.InternalError(ctx, w, err, "failed to check pending meals for retry", "hash", hash)
+			return
+		}
+		pending := lo.Filter(p.Pending, func(_ ai.RecipePlan, i int) bool {
+			return meals[i].Error == ""
+		})
+		if len(pending) != len(p.Pending) {
+			p.Pending = pending
+			hash = p.Hash()
+			if err := s.SaveParams(ctx, p); err != nil && !errors.Is(err, ErrAlreadyExists) {
+				httpx.InternalError(ctx, w, err, "failed to prepare retry", "step", "save params without failed pending meals", "hash", hash)
+				return
+			}
+		}
 	}
 
 	if err := s.kickgeneration(ctx, p, currentUser); err != nil {

@@ -140,16 +140,23 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *GeneratorPara
 	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
 		return nil, fmt.Errorf("initialize meal progress: %w", err)
 	}
+	menuPlan.Plans = slices.Concat(menuPlan.Plans, p.Pending)
 	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, menuPlan)
 	if err != nil {
 		return nil, fmt.Errorf("save menu plan: %w", err)
 	}
 	menuResponse := menuPlan.ResponseRef()
+	pendingIDs := lo.SliceToMap(p.Pending, func(plan ai.RecipePlan) (string, bool) {
+		return plan.GenerationID, true
+	})
+	newPlans := lo.Filter(menuPlan.Plans, func(plan ai.RecipePlan, _ int) bool {
+		return !pendingIDs[plan.GenerationID]
+	})
 
 	g.writeStatus(ctx, hash, menuPlan.String())
 
 	ingMap := inputIngredientMap(ingredients)
-	results, err := parallelism.MapWithErrors(menuPlan.Plans, func(plan ai.RecipePlan) (_ *ai.Recipe, workerErr error) {
+	results, err := parallelism.MapWithErrors(newPlans, func(plan ai.RecipePlan) (_ *ai.Recipe, workerErr error) {
 		defer func() {
 			if workerErr != nil {
 				if err := g.statusWriter.RecipeFailed(context.WithoutCancel(ctx), plan.GenerationID, workerErr); err != nil {

@@ -1615,6 +1615,35 @@ func TestMockRegenerationLeavesPersistenceToController(t *testing.T) {
 	assert.Empty(t, saver.recipes)
 }
 
+func TestGenerateRecipes_SavesPendingMealsWithoutRestartingTheirWorkers(t *testing.T) {
+	ctx := t.Context()
+	p := DefaultParams(&locations.Location{ID: "70000123"}, time.Now())
+	p.PreviousMenuPlanResponseID = "prior"
+	p.Pending = []ai.RecipePlan{{GenerationID: "pending", DishFormat: "Soup"}}
+	store := cache.NewInMemoryCache()
+	rio, progress := IO(store), status.NewStore(store)
+	require.NoError(t, progress.Start(ctx, p.Hash(), ""))
+	require.NoError(t, progress.RecipeFailed(ctx, "pending", errors.New("original worker failed")))
+	client := &sequenceAIClient{
+		generateResponses: []*ai.ShoppingList{{Recipes: []ai.Recipe{{Title: "New dinner"}}}},
+	}
+	g := newTestGenerator(t, client, &captureCritiqueService{}, fixedStaplesService{}, progress, rio)
+	list, err := g.GenerateRecipes(ctx, p)
+	require.NoError(t, err)
+	require.Len(t, list.Recipes, 1)
+	require.Len(t, client.generateInstructions, 1)
+	saved, err := rio.menuPlanFromCache(ctx, p.Hash())
+	require.NoError(t, err)
+	require.Len(t, saved.Plans, 2)
+	assert.Equal(t, list.Recipes[0].GenerationID, saved.Plans[0].GenerationID)
+	assert.Equal(t, p.Pending[0], saved.Plans[1])
+	assert.Equal(t, saved, list.Plan)
+	meals, err := progress.Meals(ctx, saved.Plans)
+	require.NoError(t, err)
+	assert.True(t, meals[0].Reviewed)
+	assert.Equal(t, "original worker failed", meals[1].Error)
+}
+
 type failedPlanSaver struct{ noopRecipeSaver }
 
 func (failedPlanSaver) saveMenuPlan(context.Context, string, *ai.MenuPlan) (*ai.MenuPlan, error) {
