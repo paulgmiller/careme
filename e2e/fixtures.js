@@ -5,7 +5,7 @@ const path = require('node:path');
 const { createInterface } = require('node:readline');
 const { test: base, expect } = require('@playwright/test');
 
-const binary = path.resolve(__dirname, '..', 'bin', process.platform === 'win32' ? 'careme.exe' : 'careme');
+const binary = path.resolve(__dirname, '..', 'bin', 'careme');
 const test = base.extend({
   pauseReviews: [false, { option: true }],
   mockClerk: [false, { option: true }],
@@ -41,15 +41,13 @@ const test = base.extend({
       await use({ url, releaseReviews: () => server.stdin.end() });
     } finally {
       server.stdin.end();
-      const stopped = server.kill('SIGTERM');
+      server.kill('SIGTERM');
       const { code, signal } = await closed;
       await rm(cwd, { recursive: true, force: true });
-      // Windows terminates the child directly instead of delivering SIGTERM to Go.
-      const failed = code !== 0 && !(process.platform === 'win32' && stopped && signal === 'SIGTERM');
-      if (failed || testInfo.status !== testInfo.expectedStatus) {
+      if (code !== 0 || testInfo.status !== testInfo.expectedStatus) {
         await writeFile(testInfo.outputPath('careme.log'), log);
       }
-      if (failed) throw new Error(`Careme exited with ${signal ?? code}\n${log}`);
+      if (code !== 0) throw new Error(`Careme exited with ${signal ?? code}\n${log}`);
     }
   },
   startURL: async ({ careme }, use) => use(careme.url),
