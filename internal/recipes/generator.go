@@ -147,16 +147,12 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *GeneratorPara
 		return nil, fmt.Errorf("save menu plan: %w", err)
 	}
 	menuResponse := menuPlan.ResponseRef()
-	pendingIDs := make(map[string]bool, len(p.Pending))
-	for _, plan := range p.Pending {
-		pendingIDs[plan.GenerationID] = true
-	}
-	newPlans := make([]ai.RecipePlan, 0, len(menuPlan.Plans))
-	for _, plan := range menuPlan.Plans {
-		if !pendingIDs[plan.GenerationID] {
-			newPlans = append(newPlans, plan)
-		}
-	}
+	pendingIDs := lo.SliceToMap(p.Pending, func(plan ai.RecipePlan) (string, bool) {
+		return plan.GenerationID, true
+	})
+	newPlans := lo.Filter(menuPlan.Plans, func(plan ai.RecipePlan, _ int) bool {
+		return !pendingIDs[plan.GenerationID]
+	})
 
 	g.writeStatus(ctx, hash, menuPlan.String())
 
