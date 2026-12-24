@@ -24,12 +24,15 @@ async function startMenu(page, startURL) {
     '/recipes', 'location');
 }
 
-test('plan meals, shop for one recipe, and cook it', async ({ page, context, startURL }) => {
+test.use({ pauseReviews: true });
+
+test('plan meals, shop for one recipe, and cook it', async ({ page, context, startURL, releaseReviews }) => {
   const cards = page.getByRole('article');
   const saved = await test.step('Find a store and choose recipes for the list', async () => {
     const initial = await startMenu(page, startURL);
     const progressSpinner = 'id="shopping-progress-spinner"';
     expect(await initial.text()).toContain(progressSpinner);
+    releaseReviews();
 
     // The same cards appear during generation. The list actions appear when it finishes.
     await expect(page.getByRole('button', { name: 'Build Shopping List' })).toBeVisible();
@@ -66,12 +69,16 @@ test('plan meals, shop for one recipe, and cook it', async ({ page, context, sta
     expect(form.idempotency_key).toBeTruthy();
     const { items } = JSON.parse(form.transfer_request);
     await expect(cart).toHaveURL(/\/mock\/order-transfers\/.+/);
-    await expect(cart.locator('pre')).toContainText('test-groceries');
+    expect(items.length).toBeGreaterThan(0);
+    for (const item of items) {
+      expect(item.id).toBeTruthy();
+      await expect(cards.getByText(item.name, { exact: true })).toHaveCount(1);
+    }
     const receipt = JSON.parse(await cart.locator('pre').innerText());
     expect(receipt.status).toBe('applied');
     expect(receipt.transfer_id).toBe(form.idempotency_key);
     expect(receipt.items).toEqual(items.map(item => expect.objectContaining({
-      product_id: item.id, accepted_quantity: 1, rejected_quantity: 0,
+      product_id: item.id, name: item.name, accepted_quantity: 1, rejected_quantity: 0,
     })));
     const replay = await context.request.post(submission.url(), { form });
     expect(replay.status()).toBe(200);
@@ -132,9 +139,7 @@ test('plan meals, shop for one recipe, and cook it', async ({ page, context, sta
 });
 
 test.describe('while recipes are being generated', () => {
-  test.use({ scenario: 'pending-menu' });
-
-  test('hide a meal and replace it before review finishes', async ({ page, startURL }) => {
+  test('hide a meal and replace it before review finishes', async ({ page, startURL, releaseReviews }) => {
     const hide = page.getByRole('button', { name: 'Hide', exact: true });
     const mealIDs = async hash => {
       await expect(hide).toHaveCount(3);
@@ -165,7 +170,7 @@ test.describe('while recipes are being generated', () => {
     expect(pending).toEqual(expect.arrayContaining(kept));
     expect(new Set(pending).size).toBe(3);
 
-    await expect(await page.request.post(new URL('/test/release-review', startURL).href)).toBeOK();
+    releaseReviews();
     await expect(page.getByRole('button', { name: 'Build Shopping List' })).toBeVisible();
     expect((await mealIDs(nextHash)).sort()).toEqual(pending.sort());
     await expect(page.locator('article a[href^="/recipe/"]').filter({ hasText: /\S/ })).toHaveCount(3);

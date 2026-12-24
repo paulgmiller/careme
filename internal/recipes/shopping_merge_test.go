@@ -18,6 +18,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSimpleShoppingQuantityMerger(t *testing.T) {
+	ingredients := []ai.Ingredient{
+		{ProductID: "mock-tomatoes", Name: "Tomatoes", Quantity: "4"},
+		{Name: "Salt", Quantity: "1 tsp"},
+	}
+	items, err := (SimpleShoppingQuantityMerger{}).MergeShoppingQuantities(t.Context(), ingredients, nil)
+	require.NoError(t, err)
+	require.Equal(t, []ai.ShoppingItem{
+		{ProductID: "mock-tomatoes", Name: "Tomatoes", Needed: "4", Buy: new(float64(1))},
+		{Name: "Salt", Needed: "1 tsp"},
+	}, items)
+}
+
 type countingShoppingMerger struct{ calls int }
 
 func (m *countingShoppingMerger) MergeShoppingQuantities(ctx context.Context, ingredients []ai.Ingredient, catalog []ai.InputIngredient) ([]ai.ShoppingItem, error) {

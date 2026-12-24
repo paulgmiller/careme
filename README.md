@@ -53,8 +53,9 @@ The application is configured via environment variables:
 
 For Grafana Cloud, the direct OTLP setup uses standard upstream OpenTelemetry env vars. Grafana's docs provide generated values for `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`.
 
-if you're
 - `ENABLE_MOCKS` - For local testing without external credentials. Includes a mock order provider for every location: Add to mock cart redirects back to the shopping list, then Review cart opens the saved mock result.
+  In mock mode, send `X-Mock-Guest: 1` to make an individual request as a guest.
+- `MOCK_WAIT_FOR_REVIEW=1` pauses mock recipe reviews after menu planning. Press Enter or close stdin to release all reviews for that server.
 
 ## Adding a provider
 
@@ -141,8 +142,9 @@ in CI. It checks secret references, not the keys or values stored in the cluster
 
 The Playwright suite covers home and campaign entry points, farmers-market photo
 uploads, profile settings, the shopping journey, and how session state affects
-recipe actions when polling finishes. Each case gets its own local Go server
-with in-memory storage and mock providers. Run the suite with Go and Node.js 22.
+recipe actions when polling finishes. The npm pretest script builds the regular Careme binary once.
+Each case starts it with `ENABLE_MOCKS=1` on a separate loopback port and uses
+a temporary directory for file caches. Run the suite with Go and Node.js 22.
 
 ```sh
 (cd e2e && npm ci && npx playwright install --with-deps --only-shell chromium)
@@ -150,7 +152,7 @@ with in-memory storage and mock providers. Run the suite with Go and Node.js 22.
 ```
 
 Run a single spec with `./task.sh e2e -- shopping-session.spec.js`. The
-Playwright CI job uploads traces and fixture logs from failed tests.
+Playwright CI job uploads screenshots, traces, and server logs from failed tests.
 
 ## Export checks and statement diffs
 
