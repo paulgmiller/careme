@@ -40,11 +40,11 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: e2e/package-lock.json
-      - name: Install Playwright and Chromium
+      - name: Install Chromium system dependencies
         working-directory: e2e
         run: |
           npm ci
-          npx playwright install --with-deps --only-shell chromium
+          npx playwright install-deps chromium
       - name: Run browser tests
         run: ./task.sh e2e
       - uses: actions/upload-artifact@v4

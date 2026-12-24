@@ -117,9 +117,13 @@ tasks:
       - go test ./... {{.CLI_ARGS}}
 
   e2e:
-    desc: Run Playwright browser tests (pass filters after --)
+    desc: Install Playwright and Chromium, then run browser tests (pass filters after --)
     dir: e2e
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: .playwright-browsers
     cmds:
+      - npm ci
+      - npx playwright install --only-shell chromium
       - npm test -- {{.CLI_ARGS}}
 
   evals:

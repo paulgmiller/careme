@@ -143,9 +143,11 @@ The Playwright suite covers home and campaign entry points, farmers-market photo
 uploads, profile settings, the shopping journey, and how session state affects
 recipe actions when polling finishes. Each case gets its own local Go server
 with in-memory storage and mock providers. Run the suite with Go and Node.js 22.
+The task installs Playwright and Chromium before running the tests.
+On a new Linux or WSL installation, install Chromium's system libraries once
+from `e2e` with `sudo "$(command -v node)" node_modules/playwright/cli.js install-deps chromium`.
 
 ```sh
-(cd e2e && npm ci && npx playwright install --with-deps --only-shell chromium)
 ./task.sh e2e
 ```
 
