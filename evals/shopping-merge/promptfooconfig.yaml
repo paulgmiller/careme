@@ -22,16 +22,17 @@ defaultTest:
         if (items.length !== 1) return { pass: false, score: 0, reason: 'Expected one shopping item' };
         const item = items[0];
         const quantity = item.needed.toLowerCase().trim().replace(/\s+/g, ' ');
-        const buyMatches = context.vars.expected.buy === null
-          ? item.buy === null
-          : typeof item.buy === "number" && context.vars.expected.buy.includes(item.buy);
+        const { buy, buy_range } = context.vars.expected;
+        const buyMatches = buy_range
+          ? typeof item.buy === "number" && item.buy >= buy_range[0] && item.buy <= buy_range[1]
+          : buy === null ? item.buy === null : buy.includes(item.buy);
         const pass = buyMatches && context.vars.expected.quantities.includes(quantity)
           && context.vars.expected.names.includes(item.name.toLowerCase())
           && item.id === context.vars.expected.product_id;
         return {
           pass,
           score: pass ? 1 : 0,
-          reason: `Shopping amount: ${item.name}, ${item.needed}`,
+          reason: `Shopping amount: ${item.name}, ${item.needed}, buy=${item.buy}`,
         };
 tests:
   - description: Singular and plural onion names; half onion is an annotation of four ounces
@@ -185,3 +186,58 @@ tests:
         separate:
           - { id: breast, buy: 1, quantities: [1 lb, 1 pound, 16 oz, 16 ounces] }
           - { id: thigh, buy: 0.5, quantities: [8 oz, 8 ounces, 0.5 lb, ½ lb] }
+  - description: Estimate a small fraction of a pound for six garlic cloves
+    vars:
+      ingredients:
+        - { id: ClITeQ, name: Garlic, quantity: 6 cloves }
+      catalog:
+        - { id: ClITeQ, number: fresh-vegetables, description: Organic Garlic, size: lb, regularPrice: 6.99 }
+      expected:
+        product_id: ClITeQ
+        names: [garlic]
+        buy_range: [0.02, 0.12]
+        quantities: [6 cloves]
+  - description: Estimate a bunch for chopped parsley without a catalog size
+    vars:
+      ingredients:
+        - { id: xADRJg, name: Italian parsley, quantity: 1/4 cup chopped }
+      catalog:
+        - { id: xADRJg, number: fresh-herbs, description: Italian Parsley Bunch, regularPrice: 1.49 }
+      expected:
+        product_id: xADRJg
+        names: [italian parsley]
+        buy: [1]
+        quantities: [1/4 cup chopped, ¼ cup chopped, 0.25 cup chopped]
+  - description: Estimate a whole head of leaf lettuce without a catalog size
+    vars:
+      ingredients:
+        - { id: jvZ5kA, name: Red leaf lettuce, quantity: '8 large leaves, about 1/2 head' }
+      catalog:
+        - { id: jvZ5kA, number: fresh-vegetables, description: Organic Red Leaf Lettuce, regularPrice: 2.49 }
+      expected:
+        product_id: jvZ5kA
+        names: [red leaf lettuce]
+        buy: [1]
+        quantities: [8 large leaves, 8 leaves, 1/2 head, ½ head, '8 large leaves, about 1/2 head', '8 large leaves, about ½ head', '8 large leaves (about 1/2 head)', '8 large leaves (about ½ head)']
+  - description: Use a package weight from the description when the size field is empty
+    vars:
+      ingredients:
+        - { id: kUmvbw, name: Organic ground chicken, quantity: 24 oz }
+      catalog:
+        - { id: kUmvbw, number: chicken, description: 'Organic Ground Chicken, 16 OZ', regularPrice: 7.99 }
+      expected:
+        product_id: kUmvbw
+        names: [organic ground chicken]
+        buy: [2]
+        quantities: [24 oz, 24 ounces, 1.5 lb, 1½ lb]
+  - description: Leave buy unknown for a package with no usable size or count
+    vars:
+      ingredients:
+        - { id: flour, name: All-purpose flour, quantity: 5 lb }
+      catalog:
+        - { id: flour, description: All-purpose flour }
+      expected:
+        product_id: flour
+        names: [all-purpose flour]
+        buy: null
+        quantities: [5 lb, 5 lbs, 5 pounds]

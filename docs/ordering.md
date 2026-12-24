@@ -40,11 +40,14 @@ A native form cannot set a custom header. The Food Club adapter derives its
 upstream `Idempotency-Key` from the authenticated Careme user and form key, since
 Food Club scopes keys across the whole integration rather than by shopper.
 
-The shopping page sends only items with a `buy` quantity and a nonempty store
-product ID. Ingredients without purchase quantities remain visible together in
-the “Have at home” aisle and are excluded from the cart form. Items with purchase
-quantities retain their store aisle, or “To buy” when no aisle is available.
-These display groups are rebuilt on page load for existing saved snapshots too.
+Ingredients without a store product ID appear under “Have at home” and stay
+out of the cart form. Products keep their store aisle or appear under “To buy”
+when no aisle is available. The model can estimate a purchase from typical
+weights or yields, such as garlic cloves sold by the pound or parsley sold by
+the bunch. The page uses that quantity even when the size field is empty.
+Only when `buy` is missing does the page display one unit with an “Estimated
+quantity” label and send `buy: 1` in the cart form.
+These rules apply to saved lists without changing the stored snapshot.
 A list containing only excluded ingredients has no Add to cart form.
 
 The authenticated shopper comes from the verified Careme session, never from
@@ -193,8 +196,8 @@ product IDs and quantities, so the adapter forwards them directly. Recipe
 measurements such as “2 cups” are never converted to package
 counts. Every submitted item must have a nonempty product ID. A request
 containing an empty or whitespace-only ID fails with HTTP 400 before saving a transfer or
-contacting the partner. The page separates ingredients without purchase
-quantities or product IDs before building the form. The adapter also excludes
+contacting the partner. The page excludes pantry ingredients and supplies estimates
+before building the form. The adapter also excludes
 items with no `buy` from submitted requests and rejects a request with no
 purchase quantities before contacting the partner.
 The selected catalog variant is included when available in the finalized
@@ -267,8 +270,8 @@ Both the creation button and saved link use “Shop on Instacart” with the off
 full-color carrot and approved dark CTA styling. Other providers retain their
 existing controls.
 
-The API request creates a shopping-list page with every displayed item, including
-pantry ingredients and selected wines. The full Careme return URL is sent both
+The API request creates a shopping-list page with the products from the cart
+form, including selected wines and items with estimated quantities. The full Careme return URL is sent both
 in `instructions` and as `partner_linkback_url`. Nonempty selected variant IDs
 are sent as `upcs`, alongside ingredient names. Among the providers currently
 routed to Instacart, only Kroger supplies variant IDs, populated from item UPCs.
