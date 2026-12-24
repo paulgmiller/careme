@@ -140,9 +140,8 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *GeneratorPara
 	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
 		return nil, fmt.Errorf("initialize meal progress: %w", err)
 	}
-	combinedPlan := *menuPlan
-	combinedPlan.Plans = slices.Concat(menuPlan.Plans, p.Pending)
-	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, &combinedPlan)
+	menuPlan.Plans = slices.Concat(menuPlan.Plans, p.Pending)
+	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, menuPlan)
 	if err != nil {
 		return nil, fmt.Errorf("save menu plan: %w", err)
 	}

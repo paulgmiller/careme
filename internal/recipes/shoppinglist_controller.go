@@ -646,9 +646,7 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 			return meals[i].Error == ""
 		})
 		if len(pending) != len(p.Pending) {
-			updated := *p
-			updated.Pending = pending
-			p = &updated
+			p.Pending = pending
 			hash = p.Hash()
 			if err := s.SaveParams(ctx, p); err != nil && !errors.Is(err, ErrAlreadyExists) {
 				httpx.InternalError(ctx, w, err, "failed to prepare retry", "step", "save params without failed pending meals", "hash", hash)

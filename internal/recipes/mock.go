@@ -438,9 +438,8 @@ func (m mock) GenerateRecipes(ctx context.Context, p *GeneratorParams) (*ai.Shop
 	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
 		return nil, err
 	}
-	combinedPlan := *plan
-	combinedPlan.Plans = slices.Concat(plan.Plans, p.Pending)
-	plan, err := m.saver.saveMenuPlan(ctx, originHash, &combinedPlan)
+	plan.Plans = slices.Concat(plan.Plans, p.Pending)
+	plan, err := m.saver.saveMenuPlan(ctx, originHash, plan)
 	if err != nil {
 		return nil, fmt.Errorf("save mock menu plan: %w", err)
 	}
