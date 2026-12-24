@@ -12,6 +12,7 @@ import (
 	"careme/internal/ai"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 )
 
 type mock struct {
@@ -437,12 +438,20 @@ func (m mock) GenerateRecipes(ctx context.Context, p *GeneratorParams) (*ai.Shop
 	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
 		return nil, err
 	}
-	plan, err := m.saver.saveMenuPlan(ctx, originHash, plan)
+	combinedPlan := *plan
+	combinedPlan.Plans = slices.Concat(plan.Plans, p.Pending)
+	plan, err := m.saver.saveMenuPlan(ctx, originHash, &combinedPlan)
 	if err != nil {
 		return nil, fmt.Errorf("save mock menu plan: %w", err)
 	}
-	selectedRecipes := make([]ai.Recipe, 0, len(plan.Plans)+len(p.Saved))
-	for _, meal := range plan.Plans {
+	pendingIDs := lo.SliceToMap(p.Pending, func(meal ai.RecipePlan) (string, bool) {
+		return meal.GenerationID, true
+	})
+	newPlans := lo.Filter(plan.Plans, func(meal ai.RecipePlan, _ int) bool {
+		return !pendingIDs[meal.GenerationID]
+	})
+	selectedRecipes := make([]ai.Recipe, 0, len(newPlans)+len(p.Saved))
+	for _, meal := range newPlans {
 		idx := slices.IndexFunc(mockRecipes, func(r ai.Recipe) bool { return r.Title == meal.Cuisine })
 		if idx < 0 {
 			return nil, fmt.Errorf("mock menu plan references unknown recipe %q", meal.Cuisine)

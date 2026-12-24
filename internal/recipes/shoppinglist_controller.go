@@ -636,6 +636,26 @@ func (s *server) handleRetryGeneration(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(ctx, w, err, "unable to load account")
 		return
 	}
+	if len(p.Pending) > 0 {
+		meals, err := s.generationStatuses.Meals(ctx, p.Pending)
+		if err != nil {
+			httpx.InternalError(ctx, w, err, "failed to check pending meals for retry", "hash", hash)
+			return
+		}
+		pending := lo.Filter(p.Pending, func(_ ai.RecipePlan, i int) bool {
+			return meals[i].Error == ""
+		})
+		if len(pending) != len(p.Pending) {
+			updated := *p
+			updated.Pending = pending
+			p = &updated
+			hash = p.Hash()
+			if err := s.SaveParams(ctx, p); err != nil && !errors.Is(err, ErrAlreadyExists) {
+				httpx.InternalError(ctx, w, err, "failed to prepare retry", "step", "save params without failed pending meals", "hash", hash)
+				return
+			}
+		}
+	}
 
 	if err := s.kickgeneration(ctx, p, currentUser); err != nil {
 		httpx.InternalError(ctx, w, err, "failed to start recipe regeneration", "hash", hash)
