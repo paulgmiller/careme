@@ -160,9 +160,9 @@ func TestShoppingProgressKeepsSavedAndPendingRecipesDuringReplacement(t *testing
 	assert.Contains(t, rr.Body.String(), "/recipes/fish/hide")
 	assert.NotContains(t, rr.Body.String(), `id="regenerateForm"`)
 
-	menu, err := s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{Plans: []ai.RecipePlan{{GenerationID: "beans", Cuisine: "French", AnchorIngredient: "beans"}}})
+	menu, err := s.saveMenuPlan(t.Context(), p.Hash(), &ai.MenuPlan{Plans: append([]ai.RecipePlan{{GenerationID: "beans", Cuisine: "French", AnchorIngredient: "beans"}}, p.Pending...)})
 	require.NoError(t, err)
-	require.NoError(t, s.generationStatuses.Plan(t.Context(), p.Hash(), menu.Plans))
+	require.NoError(t, s.generationStatuses.Plan(t.Context(), p.Hash(), menu.Plans[:1]))
 	req := httptest.NewRequest(http.MethodGet, "/recipes?h="+p.Hash(), nil)
 	req.Header.Set("HX-Request", "true")
 	req.Header.Set("HX-Target", "shopping-content")
@@ -471,7 +471,7 @@ func TestRegenerateFromSavedPlan(t *testing.T) {
 	assert.Equal(t, []string{"vegetarian", "Passed on soup"}, regenerateInstructions(nextParams))
 	replacement := []ai.RecipePlan{{GenerationID: "rice", DishFormat: "rice"}}
 	require.NoError(t, progress.Plan(ctx, first, replacement))
-	_, err = s.saveMenuPlan(ctx, first, &ai.MenuPlan{ResponseID: "second", Plans: replacement})
+	_, err = s.saveMenuPlan(ctx, first, &ai.MenuPlan{ResponseID: "second", Plans: append(replacement, nextParams.Pending...)})
 	require.NoError(t, err)
 	require.NoError(t, s.saveHiddenMeals(ctx, "mock-clerk-user-id", first, hiddenMeals{"rice": true}))
 	req = httptest.NewRequest(http.MethodPost, "/recipes/"+first+"/regenerate?instructions=vegetarian", nil)

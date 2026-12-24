@@ -140,16 +140,28 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *GeneratorPara
 	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
 		return nil, fmt.Errorf("initialize meal progress: %w", err)
 	}
-	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, menuPlan)
+	combinedPlan := *menuPlan
+	combinedPlan.Plans = slices.Concat(menuPlan.Plans, p.Pending)
+	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, &combinedPlan)
 	if err != nil {
 		return nil, fmt.Errorf("save menu plan: %w", err)
 	}
 	menuResponse := menuPlan.ResponseRef()
+	pendingIDs := make(map[string]bool, len(p.Pending))
+	for _, plan := range p.Pending {
+		pendingIDs[plan.GenerationID] = true
+	}
+	newPlans := make([]ai.RecipePlan, 0, len(menuPlan.Plans))
+	for _, plan := range menuPlan.Plans {
+		if !pendingIDs[plan.GenerationID] {
+			newPlans = append(newPlans, plan)
+		}
+	}
 
 	g.writeStatus(ctx, hash, menuPlan.String())
 
 	ingMap := inputIngredientMap(ingredients)
-	results, err := parallelism.MapWithErrors(menuPlan.Plans, func(plan ai.RecipePlan) (_ *ai.Recipe, workerErr error) {
+	results, err := parallelism.MapWithErrors(newPlans, func(plan ai.RecipePlan) (_ *ai.Recipe, workerErr error) {
 		defer func() {
 			if workerErr != nil {
 				if err := g.statusWriter.RecipeFailed(context.WithoutCancel(ctx), plan.GenerationID, workerErr); err != nil {
