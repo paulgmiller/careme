@@ -527,11 +527,6 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 }
 
 func generationReturnTo(r *http.Request, p *GeneratorParams) string {
-	// A POST-only store search cannot be replayed as a sign-in return URL.
-	// Keep the shopper's diet and calorie target out of the query string.
-	if p.Campaign != nil {
-		return "/c/" + p.Campaign.Name
-	}
 	target, ok := httpx.LocalReferrer(r)
 	if !ok {
 		// Browser privacy settings can omit Referer. Without a local page to

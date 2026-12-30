@@ -25,7 +25,7 @@ for (const [slug, title] of campaigns) {
         await expect(page.locator('main')).not.toContainText('Careme will:');
         const searchForm = page.locator('form').filter({ has: page.getByLabel('ZIP code') });
         await expect(searchForm).toHaveAttribute('action', '/locations');
-        await expect(searchForm).toHaveAttribute('method', /post/i);
+        await expect(searchForm).toHaveAttribute('method', /get/i);
 
         const holiday = { thanksgiving: 'Thanksgiving', christmas: 'Christmas' }[slug];
         const takesGuests = slug === 'fancy' || holiday;
@@ -37,7 +37,6 @@ for (const [slug, title] of campaigns) {
           expect(response.headers()['content-type']).toBe('image/webp');
         }
         if (takesGuests) await page.getByLabel('How many people are coming?').fill('12');
-        const searchRequest = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === '/locations');
         if (search === 'ZIP code') {
           await page.getByLabel('ZIP code').fill('90005');
           await page.getByRole('button', { name: 'Find nearby stores' }).click();
@@ -46,14 +45,16 @@ for (const [slug, title] of campaigns) {
         }
 
         await expect(page.getByRole('heading', { name: 'Nearby Stores' })).toBeVisible();
-        await expect(page).toHaveURL(new URL('/locations', startURL).href);
-        const body = new URLSearchParams((await searchRequest).postData());
+        const { pathname, searchParams } = new URL(page.url());
+        expect(pathname).toBe('/locations');
+        expect(searchParams.get('campaign')).toBe(slug);
+        if (takesGuests) expect(searchParams.get('guests')).toBe('12');
         if (search === 'ZIP code') {
-          expect(body.get('zip')).toBe('90005');
+          expect(searchParams.get('zip')).toBe('90005');
         } else {
-          expect(body.get('lat')).toBe('34.05');
-          expect(body.get('lon')).toBe('-118.3');
-          expect(body.has('zip')).toBe(false);
+          expect(searchParams.get('lat')).toBe('34.05');
+          expect(searchParams.get('lon')).toBe('-118.3');
+          expect(searchParams.has('zip')).toBe(false);
         }
         const forms = await page.locator('form[action="/recipes"]').all();
         expect(forms.length).toBeGreaterThan(0);
@@ -91,7 +92,10 @@ test('healthy dinners carry optional goals from ZIP search to every store and re
   await page.getByLabel('Calories per serving').fill('550');
   await page.getByLabel('ZIP code').fill('90005');
   await page.getByRole('button', { name: 'Find nearby stores' }).click();
-  await expect(page).toHaveURL(new URL('/locations', startURL).href);
+  await expect(page).toHaveURL(url => url.pathname === '/locations');
+  expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({
+    campaign: 'healthy', diet: 'mediterranean', calories: '550', zip: '90005',
+  });
   await expect(page.locator('main')).toContainText('Mediterranean');
   await expect(page.locator('main')).toContainText('550 calories per serving');
   const forms = await page.locator('form[action="/recipes"]').all();
@@ -111,7 +115,7 @@ test('healthy dinners carry optional goals from ZIP search to every store and re
   expect(page.url()).not.toMatch(/mediterranean|calories=|diet=/);
 });
 
-test('healthy dinners validate custom details before geolocation and keep them out of URLs', async ({ page, startURL }) => {
+test('healthy dinners validate custom details before geolocation and restore them on reload', async ({ page, startURL }) => {
   await page.setExtraHTTPHeaders({ 'X-Mock-Guest': '1' });
   await page.goto(new URL('/c/healthy?utm_source=google', startURL).href);
   await page.getByRole('combobox').selectOption('other');
@@ -120,13 +124,14 @@ test('healthy dinners validate custom details before geolocation and keep them o
   await expect(details).toBeFocused();
   await details.fill('Fish & beans, no dairy');
   const useLocation = page.getByRole('button', { name: 'Use my location' });
-  const search = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === '/locations');
   await useLocation.click();
-  const body = new URLSearchParams((await search).postData());
-  expect(body.get('lat')).toBe('34.05');
-  expect(body.get('lon')).toBe('-118.3');
-  expect(body.has('zip')).toBe(false);
-  await expect(page).toHaveURL(new URL('/locations', startURL).href);
+  await expect(page).toHaveURL(url => url.pathname === '/locations');
+  const query = new URL(page.url()).searchParams;
+  expect(query.get('lat')).toBe('34.05');
+  expect(query.get('lon')).toBe('-118.3');
+  expect(query.has('zip')).toBe(false);
+  expect(query.get('details')).toBe('Fish & beans, no dairy');
+  await page.reload();
   await expect(page.locator('form[action="/recipes"] [name="details"]').first()).toHaveValue('Fish & beans, no dairy');
   await expect(page.locator('[name="calories"]')).toHaveCount(0);
 });
@@ -134,9 +139,10 @@ test('healthy dinners validate custom details before geolocation and keep them o
 test('healthy dinner preferences are optional and validated on the server', async ({ request, startURL }) => {
   const target = new URL('/locations', startURL).href;
   const defaults = { campaign: 'healthy', zip: '90005' };
-  await expect(await request.post(target, { form: defaults })).toBeOK();
+  await expect(await request.get(target, { params: defaults })).toBeOK();
+  expect((await request.post(target, { form: defaults })).status()).toBe(405);
   for (const invalid of [{ diet: 'unknown' }, { diet: 'other', details: '   ' }, { calories: '-10' }]) {
-    const response = await request.post(target, { form: { ...defaults, ...invalid } });
+    const response = await request.get(target, { params: { ...defaults, ...invalid } });
     expect(response.status()).toBe(400);
   }
 });

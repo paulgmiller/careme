@@ -62,7 +62,7 @@ func (l *locationServer) Ready(ctx context.Context) error {
 }
 
 func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthClient) {
-	search := func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /locations", func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		currentUser, err := l.userStorage.FromRequest(ctx, r, authClient)
 		if err != nil {
@@ -74,14 +74,7 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 
 		query := r.URL.Query()
 		var selection *dinner.Selection
-		if r.Method == http.MethodPost {
-			if err := r.ParseForm(); err != nil {
-				http.Error(w, "invalid campaign form", http.StatusBadRequest)
-				return
-			}
-			query = r.PostForm
-		}
-		if r.Method == http.MethodPost || query.Has("campaign") {
+		if query.Has("campaign") {
 			selection, err = dinner.Parse(query)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -113,9 +106,7 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 		if err := l.renderLocationsPage(w, ctx, coordinates, favoriteStore, currentUser != nil, query, selection); err != nil {
 			httpx.InternalError(ctx, w, err, "Failed to render locations page. ", "lat", coordinates.Lat, "lon", coordinates.Lon)
 		}
-	}
-	mux.HandleFunc("GET /locations", search)
-	mux.HandleFunc("POST /locations", search)
+	})
 
 	mux.HandleFunc("POST /locations/request-store", func(w http.ResponseWriter, r *http.Request) {
 		if !httpx.IsHTMX(r) {

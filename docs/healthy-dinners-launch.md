@@ -37,7 +37,7 @@ Test one additional channel at a time. Use the [salmon photo](../internal/static
 
 1. Open a tagged link as a guest on a phone. Check the image, enter a supported ZIP, select a store, generate recipes and check the per-serving estimates. Try the current-location button as well.
 2. Use [GTM preview](gtm-ads.md) to confirm attribution and one `recipe_generation` event per new completed list. Check that refreshing the result does not repeat the event. Treat `signup_completed` and `recipe_save` as secondary outcomes.
-3. Compare spend per completed new list across channels. Leave diet, calorie, free-text and location inputs out of ad tags and audience definitions. Keep ad targeting contextual.
+3. Store search currently includes diet, calorie, free-text and location inputs in the URL. Check that ad tags exclude the search query string. Keep targeting contextual and compare spend per completed new list across channels.
 4. Confirm the destination is live, the daily spend cap is approved and the ads are cleared to run before enabling them.
 
 ## What carries over

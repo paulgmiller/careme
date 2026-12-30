@@ -50,7 +50,7 @@ func (h landingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Preserve links from older landing forms. New forms post directly to store search.
+// Preserve links from older landing forms. New forms go directly to store search.
 type planHandler struct {
 	name string
 }

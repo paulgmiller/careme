@@ -65,7 +65,7 @@ func TestLandingRoutes(t *testing.T) {
 				assert.Contains(t, response.Body.String(), "<title>"+c.Title+" | Careme</title>")
 				assert.Contains(t, response.Body.String(), `<meta name="description" content="`+c.Blurb+`" />`)
 				assert.Contains(t, response.Body.String(), c.Blurb)
-				assert.Contains(t, response.Body.String(), `method="POST" action="/locations"`)
+				assert.Contains(t, response.Body.String(), `method="GET" action="/locations"`)
 				assert.Contains(t, response.Body.String(), `name="campaign" value="`+strings.TrimPrefix(tt.path, "/c/")+`"`)
 				assert.NotContains(t, response.Body.String(), `name="instructions"`)
 				if c.AskGuestCount {

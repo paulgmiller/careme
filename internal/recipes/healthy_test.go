@@ -37,10 +37,17 @@ func TestHealthyGenerationForm(t *testing.T) {
 		assert.Equal(t, "quick", p.Instructions)
 		assert.False(t, seen[p.Hash()], fields)
 		seen[p.Hash()] = true
-		if fields != "" {
-			req := httptest.NewRequest("POST", "/recipes", nil)
-			req.Header.Set("Referer", "http://example.com/locations")
-			assert.Equal(t, "/c/healthy", generationReturnTo(req, p))
+		req := httptest.NewRequest("POST", "/recipes", nil)
+		req.Header.Set("Referer", "http://example.com/locations?zip=90005&"+fields)
+		target, err := url.Parse(generationReturnTo(req, p))
+		require.NoError(t, err)
+		assert.Equal(t, "/locations", target.Path)
+		assert.Equal(t, "quick", target.Query().Get("chef_notes"))
+		assert.Equal(t, "70004001", target.Query().Get("location"))
+		if p.Campaign != nil {
+			selection, err := dinner.Parse(target.Query())
+			require.NoError(t, err)
+			assert.Equal(t, *p.Campaign, selection.Plan)
 		}
 	}
 	_, err := parse("campaign=healthy&diet=other")
