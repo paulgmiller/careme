@@ -40,7 +40,13 @@ Test one additional channel at a time. Use the [salmon photo](../internal/static
 3. Compare spend per completed new list across channels. Leave diet, calorie, free-text and location inputs out of ad tags and audience definitions. Keep ad targeting contextual.
 4. Confirm the destination is live, the daily spend cap is approved and the ads are cleared to run before enabling them.
 
-The calorie target applies to one serving of each dinner. Estimates can vary. The campaign preferences apply to that menu and its replacements and leave the cook’s profile unchanged.
+## What carries over
+
+The calorie target applies to one serving of each dinner. Estimates can vary. Campaign instructions stay with the menu and its replacements, separate from notes to the chef and the cook’s saved preferences.
+
+Healthy, Mediterranean, low-carb, vegetarian and budget menus offer to remember preferences after generation. Dinner parties, Thanksgiving and Christmas apply only to that menu.
+
+Check the [guest prompt](screenshots/dinner-preferences-guest.jpg) and [editable preview](screenshots/dinner-preferences-review.jpg) before launch. The browser can review the latest eligible suggestion for one hour. Guests can sign up or sign in to return to the preview. Confirm that the preview preserves existing preferences, leaves out chef notes and changes the profile only after **Save preferences**. **Just this week** dismisses the suggestion.
 
 ## Photo production
 

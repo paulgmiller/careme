@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"careme/internal/auth"
-	"careme/internal/campaigns/healthy"
+	"careme/internal/campaigns/dinner"
 	"careme/internal/httpx"
 	"careme/internal/locations/geo"
 	"careme/internal/routing"
@@ -73,14 +73,16 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 		}
 
 		query := r.URL.Query()
-		var plan *healthy.Plan
+		var selection *dinner.Selection
 		if r.Method == http.MethodPost {
-			if err := r.ParseForm(); err != nil || r.PostForm.Get("campaign") != "healthy" {
+			if err := r.ParseForm(); err != nil {
 				http.Error(w, "invalid campaign form", http.StatusBadRequest)
 				return
 			}
 			query = r.PostForm
-			plan, err = healthy.Parse(query)
+		}
+		if r.Method == http.MethodPost || query.Has("campaign") {
+			selection, err = dinner.Parse(query)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
@@ -108,7 +110,7 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 		if currentUser != nil {
 			favoriteStore = currentUser.FavoriteStore
 		}
-		if err := l.renderLocationsPage(w, ctx, coordinates, favoriteStore, currentUser != nil, query, plan); err != nil {
+		if err := l.renderLocationsPage(w, ctx, coordinates, favoriteStore, currentUser != nil, query, selection); err != nil {
 			httpx.InternalError(ctx, w, err, "Failed to render locations page. ", "lat", coordinates.Lat, "lon", coordinates.Lon)
 		}
 	}
@@ -189,7 +191,7 @@ func (l *locationServer) searchCoordinates(query url.Values) (geo.Coordinate, er
 	return coordinates, nil
 }
 
-func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.Context, coordinates geo.Coordinate, favoriteStore string, serverSignedIn bool, query url.Values, plan *healthy.Plan) error {
+func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.Context, coordinates geo.Coordinate, favoriteStore string, serverSignedIn bool, query url.Values, selection *dinner.Selection) error {
 	// zero locations is valid here.
 	locs, err := l.storage.GetLocationsByCoordinates(ctx, coordinates)
 	if err != nil {
@@ -235,7 +237,7 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 	wg.Wait()
 
 	data := struct {
-		Healthy         *healthy.Plan
+		Campaign        *dinner.Selection
 		Locations       []locationRow
 		FavoriteStore   string
 		ClarityScript   template.HTML
@@ -243,7 +245,7 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 		Style           seasons.Style
 		ServerSignedIn  bool
 	}{
-		Healthy:         plan,
+		Campaign:        selection,
 		Locations:       lo.FromSlicePtr(rows),
 		FavoriteStore:   favoriteStore,
 		ClarityScript:   templates.ClarityScript(ctx),

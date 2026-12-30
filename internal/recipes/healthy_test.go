@@ -2,12 +2,13 @@ package recipes
 
 import (
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"careme/internal/ai"
-	"careme/internal/campaigns/healthy"
+	"careme/internal/campaigns/dinner"
 	"careme/internal/locations"
 
 	"github.com/stretchr/testify/assert"
@@ -48,7 +49,9 @@ func TestHealthyGenerationForm(t *testing.T) {
 
 func TestHealthyMenuAndRecipeDirections(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70004001"}, time.Now())
-	p.Healthy = &healthy.Plan{Diet: "low-carb", Calories: 550}
+	selection, err := dinner.Parse(url.Values{"campaign": {"healthy"}, "diet": {"low-carb"}, "calories": {"550"}})
+	require.NoError(t, err)
+	p.Campaign = &selection.Plan
 	p.Instructions = "Cook for four"
 	stub := &captureGenerateAIClient{
 		menuPlan: &ai.MenuPlan{ResponseID: "resp-menu", Plans: []ai.RecipePlan{
@@ -81,7 +84,9 @@ func TestHealthyMenuAndRecipeDirections(t *testing.T) {
 
 func TestHealthyReplacementCountsRetainedDinners(t *testing.T) {
 	p := DefaultParams(&locations.Location{ID: "70004001"}, time.Now())
-	p.Healthy = &healthy.Plan{Diet: "other", Details: "Pescatarian"}
+	selection, err := dinner.Parse(url.Values{"campaign": {"healthy"}, "diet": {"other"}, "details": {"Pescatarian"}})
+	require.NoError(t, err)
+	p.Campaign = &selection.Plan
 	p.PreviousMenuPlanResponseID = "resp-old"
 	p.Saved = []ai.Recipe{{Title: "Salmon", PlanCategory: ai.MealCategoryHealthy}}
 	p.Pending = []ai.RecipePlan{{Category: ai.MealCategoryDifferent, GenerationID: "pending"}}

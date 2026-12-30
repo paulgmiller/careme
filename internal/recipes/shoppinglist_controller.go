@@ -33,6 +33,7 @@ import (
 func (s *server) registerShoppingListRoutes(mux routing.Registrar) {
 	mux.HandleFunc("GET /recipes", s.handleRecipes)
 	mux.HandleFunc("POST /recipes", s.handleGenerate)
+	mux.HandleFunc("POST /recipes/{hash}/preferences", s.handleCampaignPreferences)
 	mux.HandleFunc("POST /recipes/{hash}/retry", s.handleRetryGeneration)
 	mux.HandleFunc("POST /recipes/{hash}/regenerate", s.handleRegenerate)
 	mux.HandleFunc("POST /recipes/{hash}/finalize", s.handleFinalize)
@@ -515,7 +516,11 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 		input.purchases = purchases
 	}
 	view, err := newShoppingListPageView(ctx, input)
-	if err == nil && view.Finalized && view.ServerSignedIn {
+	if err != nil {
+		return shoppingListPageView{}, err
+	}
+	view.PreferenceOffer = campaignOffer(r, input)
+	if view.Finalized && view.ServerSignedIn {
 		err = s.populateOrderView(r, &view)
 	}
 	return view, err
@@ -524,8 +529,8 @@ func (s *server) shoppingListViewForRequest(r *http.Request, input shoppingListV
 func generationReturnTo(r *http.Request, p *GeneratorParams) string {
 	// A POST-only store search cannot be replayed as a sign-in return URL.
 	// Keep the shopper's diet and calorie target out of the query string.
-	if p.Healthy != nil {
-		return "/c/healthy"
+	if p.Campaign != nil {
+		return "/c/" + p.Campaign.Name
 	}
 	target, ok := httpx.LocalReferrer(r)
 	if !ok {
@@ -562,8 +567,9 @@ func (s *server) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("invalid form parameters: %v", err), http.StatusBadRequest)
 		return
 	}
-	// what do we do with this?
-	// p.UserID = currentUser.ID
+	if p.Campaign != nil && p.Campaign.SuggestedDirective != "" {
+		setPreferenceCookie(w, r, p.Campaign.SuggestedDirective)
+	}
 
 	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk) // just for logging purposes in kickgeneration. We could do this in the generateion function instead to avoid the extra call on every not found.
 	if err != nil {

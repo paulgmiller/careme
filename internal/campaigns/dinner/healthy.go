@@ -1,5 +1,4 @@
-// Package healthy holds the dinner preferences shared by store search and recipe generation.
-package healthy
+package dinner
 
 import (
 	"errors"
@@ -10,14 +9,14 @@ import (
 	"unicode/utf8"
 )
 
-type Plan struct {
-	Calories int    `json:"calories,omitempty"`
-	Diet     string `json:"diet,omitempty"`
-	Details  string `json:"details,omitempty"`
+type healthyOptions struct {
+	Calories int
+	Diet     string
+	Details  string
 }
 
-func Parse(form url.Values) (*Plan, error) {
-	p := &Plan{Diet: form.Get("diet")}
+func parseHealthy(form url.Values) (*healthyOptions, error) {
+	p := &healthyOptions{Diet: form.Get("diet")}
 	if raw := strings.TrimSpace(form.Get("calories")); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 200 || n > 2000 {
@@ -38,7 +37,7 @@ func Parse(form url.Values) (*Plan, error) {
 	return p, nil
 }
 
-func (p Plan) Instructions() string {
+func (p healthyOptions) instructions() string {
 	text := "Build a satisfying dinner around vegetables and protein, using lighter preparations. Respect dietary restrictions over category suggestions."
 	switch p.Diet {
 	case "mediterranean":
@@ -52,6 +51,21 @@ func (p Plan) Instructions() string {
 	}
 	if p.Calories != 0 {
 		text += fmt.Sprintf(" Aim for about %d calories per serving including all sides and sauces. Adjust quantities to fit and estimate calories from the actual ingredients and yield.", p.Calories)
+	}
+	return text
+}
+
+func (p healthyOptions) suggestion() string {
+	text := "Make most dinners healthy, with plenty of vegetables and protein."
+	switch p.Diet {
+	case "other":
+		text += "\n" + p.Details
+	case "":
+	default:
+		text += "\n" + Catalog[p.Diet].SuggestedDirective
+	}
+	if p.Calories > 0 {
+		text += fmt.Sprintf("\nAim for about %d calories per serving at dinner.", p.Calories)
 	}
 	return text
 }

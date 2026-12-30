@@ -77,6 +77,7 @@ type shoppingListPageView struct {
 	DateDisplay          string
 	Instructions         string
 	PendingInstructions  string
+	PreferenceOffer      *preferenceOffer
 	HelpMessage          string
 	Hash                 string
 	Recipes              []shoppingRecipeView

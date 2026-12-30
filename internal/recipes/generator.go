@@ -215,16 +215,22 @@ func (p *GeneratorParams) isRegeneration() bool {
 }
 
 func (p *GeneratorParams) menuPreferences(instructions []string) []string {
-	if p.Healthy == nil {
+	if p.Campaign == nil {
 		return instructions
 	}
-	return append(instructions, "Choose the healthy category for a strict majority of dinners (at least two out of three). This overrides category variety. Apply the following to every dinner:", p.Healthy.Instructions())
+	if !p.Campaign.HealthyMajority {
+		if p.isRegeneration() {
+			return append(instructions, "Keep the original campaign for this menu. Apply its directions only to the requested replacements. Any original dish count is for the full menu.", p.Campaign.Instructions)
+		}
+		return append(instructions, p.Campaign.Instructions)
+	}
+	return append(instructions, "Choose the healthy category for a strict majority of dinners (at least two out of three). This overrides category variety. Apply the following to every dinner:", p.Campaign.Instructions)
 }
 
 // Apply the category before writing recipes so the writer gets the healthy
 // cooking direction even if the planner defaulted to category variety.
 func (p *GeneratorParams) applyDinnerPreferences(plans []ai.RecipePlan) {
-	if p.Healthy == nil {
+	if p.Campaign == nil || !p.Campaign.HealthyMajority {
 		return
 	}
 	needed := (len(plans)+len(p.Saved)+len(p.Pending))/2 + 1
@@ -238,7 +244,7 @@ func (p *GeneratorParams) applyDinnerPreferences(plans []ai.RecipePlan) {
 			needed--
 		}
 	}
-	direction := p.Healthy.Instructions()
+	direction := p.Campaign.Instructions
 	for i := range plans {
 		plan := &plans[i]
 		plan.RecipeInstructions = append(plan.RecipeInstructions, direction)

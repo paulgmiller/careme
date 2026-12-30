@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +12,7 @@ import (
 	"time"
 
 	"careme/internal/ai"
-	"careme/internal/campaigns/healthy"
+	"careme/internal/campaigns/dinner"
 	"careme/internal/ingredients/cachekey"
 	"careme/internal/locations"
 
@@ -27,9 +28,9 @@ type GeneratorParams struct {
 	Location     *locations.Location `json:"location,omitempty"`
 	Date         time.Time           `json:"date"`
 	Instructions string              `json:"instructions,omitempty"`
-	Healthy      *healthy.Plan       `json:"healthy,omitempty"`
-	Directive    string              `json:"directive,omitempty"` // this is the new one that will be used. Can remove GenerationPrompt after a while.
-	LastRecipes  []string            `json:"-"`                   // this doesn't get populated until after save.
+	Campaign     *dinner.Plan        `json:"campaign,omitempty"`
+	Directive    string              `json:"directive,omitempty"`
+	LastRecipes  []string            `json:"-"` // this doesn't get populated until after save.
 	// Saved contains finished recipes retained on the menu. Visible pending meals are excluded.
 	Saved     []ai.Recipe `json:"saved_recipes,omitempty"`
 	Dismissed []ai.Recipe `json:"dismissed_recipes,omitempty"`
@@ -64,8 +65,9 @@ func (g *GeneratorParams) Hash() string {
 	fnv := cachekey.HashForStore(g.Location.ID, g.Date)
 	lo.Must(io.WriteString(fnv, g.Instructions)) // rethink this? if they're all in convo should we have one id and ability to walk back?
 	lo.Must(io.WriteString(fnv, g.Directive))
-	if g.Healthy != nil {
-		lo.Must(fmt.Fprintf(fnv, "\x00healthy:%d:%s:%q", g.Healthy.Calories, g.Healthy.Diet, g.Healthy.Details))
+	if g.Campaign != nil {
+		lo.Must(io.WriteString(fnv, "\x00campaign:"))
+		lo.Must0(json.NewEncoder(fnv).Encode(g.Campaign))
 	}
 	for _, saved := range g.Saved {
 		lo.Must(io.WriteString(fnv, "saved"+saved.ComputeHash()))
@@ -121,11 +123,12 @@ func parseGenerationForm(ctx context.Context, r *http.Request, ls locationByID) 
 
 	p := DefaultParams(l, date)
 	p.Instructions = r.FormValue("instructions")
-	if r.PostForm.Get("campaign") == "healthy" {
-		p.Healthy, err = healthy.Parse(r.PostForm)
+	if r.PostForm.Has("campaign") {
+		selection, err := dinner.Parse(r.PostForm)
 		if err != nil {
 			return nil, err
 		}
+		p.Campaign = &selection.Plan
 	}
 
 	return p, nil

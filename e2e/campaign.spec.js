@@ -24,7 +24,8 @@ for (const [slug, title] of campaigns) {
         await expect(page.locator('main')).not.toContainText('Your kitchen');
         await expect(page.locator('main')).not.toContainText('Careme will:');
         const searchForm = page.locator('form').filter({ has: page.getByLabel('ZIP code') });
-        await expect(searchForm).toHaveAttribute('action', campaignPath + '/plan');
+        await expect(searchForm).toHaveAttribute('action', '/locations');
+        await expect(searchForm).toHaveAttribute('method', /post/i);
 
         const holiday = { thanksgiving: 'Thanksgiving', christmas: 'Christmas' }[slug];
         const takesGuests = slug === 'fancy' || holiday;
@@ -36,6 +37,7 @@ for (const [slug, title] of campaigns) {
           expect(response.headers()['content-type']).toBe('image/webp');
         }
         if (takesGuests) await page.getByLabel('How many people are coming?').fill('12');
+        const searchRequest = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === '/locations');
         if (search === 'ZIP code') {
           await page.getByLabel('ZIP code').fill('90005');
           await page.getByRole('button', { name: 'Find nearby stores' }).click();
@@ -44,33 +46,24 @@ for (const [slug, title] of campaigns) {
         }
 
         await expect(page.getByRole('heading', { name: 'Nearby Stores' })).toBeVisible();
-        const url = new URL(page.url());
-        expect(url.pathname).toBe('/locations');
+        await expect(page).toHaveURL(new URL('/locations', startURL).href);
+        const body = new URLSearchParams((await searchRequest).postData());
         if (search === 'ZIP code') {
-          expect(url.searchParams.get('zip')).toBe('90005');
+          expect(body.get('zip')).toBe('90005');
         } else {
-          expect(url.searchParams.get('lat')).toBe('34.05');
-          expect(url.searchParams.get('lon')).toBe('-118.3');
-          expect(url.searchParams.has('zip')).toBe(false);
+          expect(body.get('lat')).toBe('34.05');
+          expect(body.get('lon')).toBe('-118.3');
+          expect(body.has('zip')).toBe(false);
         }
-        const instructions = url.searchParams.get('instructions');
-        expect(instructions).toBeTruthy();
-        if (takesGuests) expect(instructions).toContain('Cook for 12 people.');
-        if (holiday) {
-          expect(instructions).toContain(`one cohesive ${holiday} dinner`);
-          expect(instructions).toContain('Create 6 recipes');
-          expect(instructions).toContain('Size the menu as one shared meal');
-          expect(instructions).toContain('a concrete yield with portion sizes or total quantities');
-          expect(instructions).not.toContain('Scale every dish for the full guest count');
-          expect(instructions).not.toContain('Scale all recipes and ingredient quantities to serve this many guests');
-        }
-
         const forms = await page.locator('form[action="/recipes"]').all();
         expect(forms.length).toBeGreaterThan(0);
         for (const form of forms) {
-          const field = form.locator('[name="instructions"]');
-          await expect(field).toHaveCount(1);
-          await expect(field).toHaveValue(instructions);
+          await expect(form.locator('[name="campaign"]')).toHaveValue(slug);
+          if (takesGuests) await expect(form.locator('[name="guests"]')).toHaveValue('12');
+          await expect(form.locator('input[name="instructions"]')).toHaveCount(0);
+        }
+        for (const notes of await page.getByLabel('Recipe instructions').all()) {
+          await expect(notes).toHaveValue('');
         }
       });
     }
@@ -146,4 +139,82 @@ test('healthy dinner preferences are optional and validated on the server', asyn
     const response = await request.post(target, { form: { ...defaults, ...invalid } });
     expect(response.status()).toBe(400);
   }
+});
+
+async function startCampaign(page, startURL, slug) {
+  await page.route('https://test.careme.cooking/recipe/**/image', route => route.abort());
+  await page.goto(new URL('/c/' + slug, startURL).href);
+  if (slug === 'healthy') {
+    await page.getByRole('combobox').selectOption('other');
+    await page.getByLabel('Describe your eating style').fill('Pescatarian, no shellfish');
+    await page.getByLabel('Calories per serving').fill('550');
+  }
+  if (slug === 'christmas') await page.getByLabel('How many people are coming?').fill('8');
+  await page.getByLabel('ZIP code').fill('90005');
+  await page.getByRole('button', { name: 'Find nearby stores' }).click();
+  await page.getByText('Chef notes', { exact: true }).first().click();
+  await page.getByLabel('Recipe instructions').first().fill('Use my leftover squash');
+  await page.getByRole('button', { name: 'Build Recipes' }).click();
+  await expect(page.getByRole('button', { name: 'Build Shopping List' })).toBeVisible();
+}
+
+test('cooks review and edit preferences without saving chef notes or changing mail settings', async ({ page, startURL }) => {
+  const profile = new URL('/user?tab=customize', startURL).href;
+  const settings = { directive: 'Cook for two.', shopping_day: 'Tuesday', mail_opt_in: '1', favorite_store: '70505000' };
+  await expect(await page.request.post(profile, { form: settings })).toBeOK();
+  await startCampaign(page, startURL, 'healthy');
+  await page.getByText('Remember my preferences', { exact: true }).click();
+  const preview = page.getByLabel('Cooking preferences for future menus');
+  await expect(preview).toHaveValue(/^Cook for two\.[\s\S]+Pescatarian, no shellfish[\s\S]+550 calories/);
+  expect(await preview.inputValue()).not.toMatch(/squash|category|recipe_instructions/);
+  const viewer = await page.context().browser().newPage();
+  try {
+    await viewer.goto(page.url());
+    await expect(viewer.locator('#dinner-preferences')).toHaveCount(0);
+    await expect(viewer.locator('body')).not.toContainText('Pescatarian');
+    await viewer.goto(profile);
+    await expect(viewer.getByLabel('Cooking preferences')).toHaveValue(settings.directive);
+  } finally {
+    await viewer.close();
+  }
+  const edited = 'Cook for two. Pescatarian, no shellfish. About 550 calories per serving.';
+  await preview.fill(edited);
+  await page.getByRole('button', { name: 'Save preferences' }).click();
+  await expect(page.getByText('Preferences saved for future menus.', { exact: false })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#dinner-preferences')).toHaveCount(0);
+  await page.goto(profile);
+  await expect(page.getByLabel('Cooking preferences')).toHaveValue(edited);
+  await expect(page.getByLabel('Shopping day of week')).toHaveValue('Tuesday');
+  await expect(page.getByLabel('Email me recipes on my shopping day')).toBeChecked();
+  await expect(page.locator('[name="favorite_store"]')).toHaveValue('70505000');
+});
+
+test('guest signup returns to an editable preview without saving until confirmed', async ({ page, startURL }) => {
+  await page.setExtraHTTPHeaders({ 'X-Mock-Guest': '1' });
+  await startCampaign(page, startURL, 'vegetarian');
+  const offer = page.locator('#dinner-preferences');
+  const signup = offer.getByRole('link', { name: /Sign up/ });
+  const link = new URL(await signup.getAttribute('href'), startURL);
+  expect(link.pathname).toBe('/sign-up');
+  const target = Buffer.from(link.searchParams.get('return_to_b64'), 'base64url').toString();
+  expect(target).toBe('/recipes?h=' + new URL(page.url()).searchParams.get('h') + '&preferences=review#dinner-preferences');
+  // Mock Clerk has no hosted sign-up page. Finish the return as a signed-in user.
+  await page.setExtraHTTPHeaders({});
+  await page.goto(new URL(target, startURL).href);
+  const editor = page.getByLabel('Cooking preferences for future menus');
+  await expect(editor).toBeVisible();
+  await expect(editor).toHaveValue(/vegetarian dinners/);
+  await page.getByRole('button', { name: 'Just this week' }).click();
+  await expect(offer).toHaveCount(0);
+  await page.reload();
+  await expect(offer).toHaveCount(0);
+  await page.goto(new URL('/user?tab=customize', startURL).href);
+  await expect(page.getByLabel('Cooking preferences')).toHaveValue('');
+});
+
+test('holiday dinners stay on this menu', async ({ page, startURL }) => {
+  await startCampaign(page, startURL, 'christmas');
+  await expect(page.locator('#dinner-preferences')).toHaveCount(0);
+  await expect(page.getByLabel('Note to chef')).toHaveAttribute('placeholder', 'Use my leftover squash');
 });

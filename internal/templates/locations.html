@@ -18,8 +18,8 @@
       <div class="rounded-2xl border border-brand-100 bg-white/90 shadow-xl">
         <div class="border-b border-brand-100 p-8">
           <h1 class="font-display text-4xl font-extrabold tracking-tight text-brand-700">Nearby Stores</h1>
-          {{with .Healthy}}
-          <p class="mt-2 text-gray-600" data-clarity-mask="true">Choose a store for your healthy dinners{{if .Diet}} · {{if eq .Diet "other"}}Custom diet{{else if eq .Diet "low-carb"}}Low carb{{else if eq .Diet "vegetarian"}}Vegetarian{{else}}Mediterranean{{end}}{{end}}{{if .Calories}} · About {{.Calories}} calories per serving{{end}}</p>
+          {{with .Campaign}}
+          <p class="mt-2 text-gray-600" data-clarity-mask="true">{{.Summary}}. Choose a store to build your menu.</p>
           {{else}}
           <p class="mt-2 text-gray-600">Showing results near your location.</p>
           {{end}}
@@ -115,7 +115,7 @@
         <div id="locations-list" class="px-8 py-10 text-center">
           <p class="text-lg font-semibold text-brand-700">No nearby stores found.</p>
           <p class="mt-2 text-sm text-gray-600">Sorry, Careme mostly supports stores in the United States right now.</p>
-          <a href="{{if .Healthy}}/c/healthy{{else}}/{{end}}"
+          <a href="{{with .Campaign}}/c/{{.Plan.Name}}{{else}}/{{end}}"
             class="mt-5 inline-flex items-center justify-center rounded-lg border border-brand-300 bg-white px-4 py-2 text-sm font-semibold text-brand-700 shadow-sm transition hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
             Search again
           </a>
@@ -135,10 +135,9 @@
 </html>
 
 {{define "store_plan"}}
-{{with .Healthy}}
-  <input type="hidden" name="campaign" value="healthy" />
-  <input type="hidden" name="diet" value="{{.Diet}}" />
-  {{if .Calories}}<input type="hidden" name="calories" value="{{.Calories}}" />{{end}}
-  {{if .Details}}<input type="hidden" name="details" value="{{.Details}}" data-clarity-mask="true" />{{end}}
+{{with .Campaign}}
+  {{range $name, $value := .Fields}}
+  <input type="hidden" name="{{$name}}" value="{{$value}}" data-clarity-mask="true" />
+  {{end}}
 {{end}}
 {{end}}
