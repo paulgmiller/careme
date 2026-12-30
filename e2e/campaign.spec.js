@@ -108,10 +108,13 @@ test('healthy dinners carry optional goals from ZIP search to every store and re
   }
   await page.getByText('Chef notes', { exact: true }).first().click();
   await page.getByLabel('Recipe instructions').first().fill('Cook for four');
+  const generation = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === '/recipes');
   await page.getByRole('button', { name: 'Build Recipes' }).click();
+  expect((await generation).postDataJSON()).toMatchObject({
+    campaign: 'healthy', diet: 'mediterranean', calories: '550', instructions: 'Cook for four',
+  });
   await expect(page.getByRole('button', { name: 'Build Shopping List' })).toBeVisible();
   await expect(page.getByTitle('Calories per serving', { exact: true })).toHaveCount(3);
-  await expect(page.getByTitle('Meal category').filter({ hasText: 'Healthy' })).toHaveCount(2);
   expect(page.url()).not.toMatch(/mediterranean|calories=|diet=/);
 });
 

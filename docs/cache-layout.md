@@ -96,8 +96,8 @@ FNV byte order and Base64 encoding are unchanged. Kroger catalog signatures
 are versioned below to retain selected item IDs; existing wine cache prefixes are unchanged.
 Dinner campaigns add a NUL byte, `campaign:` and the JSON-encoded campaign
 snapshot to the shopping hash. It includes the slug, resolved instructions
-(including guest count or diet and calorie choices), optional profile suggestion
-and healthy majority flag. The snapshot stays with the menu during replacements.
+(including guest count or diet and calorie choices) and optional profile suggestion.
+The snapshot stays with the menu during replacements.
 Menus without a campaign keep their existing hashes.
 Params retain their supplied timestamps and have no date-hash version marker.
 Wine cache keys keep their existing calendar-date and style hashing formula.

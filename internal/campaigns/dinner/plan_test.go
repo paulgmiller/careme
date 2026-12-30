@@ -48,10 +48,8 @@ func TestCampaignPlans(t *testing.T) {
 				}
 			}
 			if tt.name == "healthy" {
-				assert.True(t, s.Plan.HealthyMajority)
 				assert.Contains(t, s.Plan.SuggestedDirective, "No dairy")
 			} else {
-				assert.False(t, s.Plan.HealthyMajority)
 				assert.NotContains(t, s.Fields, "details")
 				assert.NotContains(t, s.Fields, "calories")
 			}

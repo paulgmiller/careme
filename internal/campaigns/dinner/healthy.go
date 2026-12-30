@@ -38,7 +38,7 @@ func parseHealthy(form url.Values) (*healthyOptions, error) {
 }
 
 func (p healthyOptions) instructions() string {
-	text := "Build a satisfying dinner around vegetables and protein, using lighter preparations. Respect dietary restrictions over category suggestions."
+	text := "Choose the healthy category for most dinners on the menu (at least two of three). Build satisfying dinners around vegetables and protein, using lighter preparations. Apply the eating style and calorie target, when provided, to every dinner."
 	switch p.Diet {
 	case "mediterranean":
 		text += " Follow a Mediterranean eating pattern with olive oil, legumes, vegetables, whole grains and fish. Limit red meat."

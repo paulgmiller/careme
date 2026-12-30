@@ -44,6 +44,20 @@ type GeneratorParams struct {
 	PreviousMenuPlanPromptCacheKey string   `json:"previous_menu_plan_prompt_cache_key,omitempty"`
 }
 
+func (p *GeneratorParams) menuPlanInstructions() []string {
+	instructions := []string{p.Directive, p.Instructions}
+	if p.isRegeneration() {
+		instructions = regenerateInstructions(p)
+		if p.Campaign != nil {
+			instructions = append(instructions, "Apply the campaign to the requested replacements. Any original dish count is for the full menu.")
+		}
+	}
+	if p.Campaign != nil {
+		instructions = append(instructions, p.Campaign.Instructions)
+	}
+	return instructions
+}
+
 func (g *GeneratorParams) previousMenuPlanResponse() ai.ResponseRef {
 	return ai.ResponseRef{
 		ID:             g.PreviousMenuPlanResponseID,

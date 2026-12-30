@@ -137,7 +137,6 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *GeneratorPara
 		}
 	}
 
-	p.applyDinnerPreferences(menuPlan.Plans)
 	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
 		return nil, fmt.Errorf("initialize meal progress: %w", err)
 	}
@@ -214,56 +213,6 @@ func (p *GeneratorParams) isRegeneration() bool {
 	return len(p.Dismissed) > 0 || len(p.Saved) > 0 || strings.TrimSpace(p.previousMenuPlanResponse().ID) != ""
 }
 
-func (p *GeneratorParams) menuPreferences(instructions []string) []string {
-	if p.Campaign == nil {
-		return instructions
-	}
-	if !p.Campaign.HealthyMajority {
-		if p.isRegeneration() {
-			return append(instructions, "Keep the original campaign for this menu. Apply its directions only to the requested replacements. Any original dish count is for the full menu.", p.Campaign.Instructions)
-		}
-		return append(instructions, p.Campaign.Instructions)
-	}
-	return append(instructions, "Choose the healthy category for a strict majority of dinners (at least two out of three). This overrides category variety. Apply the following to every dinner:", p.Campaign.Instructions)
-}
-
-// Apply the category before writing recipes so the writer gets the healthy
-// cooking direction even if the planner defaulted to category variety.
-func (p *GeneratorParams) applyDinnerPreferences(plans []ai.RecipePlan) {
-	if p.Campaign == nil || !p.Campaign.HealthyMajority {
-		return
-	}
-	needed := (len(plans)+len(p.Saved)+len(p.Pending))/2 + 1
-	for _, r := range p.Saved {
-		if r.PlanCategory == ai.MealCategoryHealthy {
-			needed--
-		}
-	}
-	for _, r := range p.Pending {
-		if r.Category == ai.MealCategoryHealthy {
-			needed--
-		}
-	}
-	direction := p.Campaign.Instructions
-	for i := range plans {
-		plan := &plans[i]
-		plan.RecipeInstructions = append(plan.RecipeInstructions, direction)
-		// Avoid giving the writer the conflicting higher-calorie Fancy direction.
-		if plan.Category == ai.MealCategoryFancy {
-			plan.Category = ai.MealCategoryHealthy
-		}
-		if plan.Category == ai.MealCategoryHealthy {
-			needed--
-		}
-	}
-	for i := range plans {
-		if needed > 0 && plans[i].Category != ai.MealCategoryHealthy {
-			plans[i].Category = ai.MealCategoryHealthy
-			needed--
-		}
-	}
-}
-
 func (g *generatorService) initialMenuPlan(ctx context.Context, hash string, p *GeneratorParams, catalog []ai.InputIngredient) (*ai.MenuPlan, error) {
 	ingredients := lo.Filter(catalog, func(ing ai.InputIngredient, _ int) bool {
 		return ing.Grade.GetScore() > producescore.IngredientGradeCutoff
@@ -284,9 +233,7 @@ func (g *generatorService) initialMenuPlan(ctx context.Context, hash string, p *
 		return strings.Compare(a.Description, b.Description)
 	})
 
-	menuPlanInstructions := p.menuPreferences([]string{p.Directive, p.Instructions})
-
-	return g.aiClient.CreateMenuPlan(ctx, p.Location, ingredients, menuPlanInstructions, p.Date, p.LastRecipes, 3)
+	return g.aiClient.CreateMenuPlan(ctx, p.Location, ingredients, p.menuPlanInstructions(), p.Date, p.LastRecipes, 3)
 }
 
 func (g *generatorService) replacementMenuPlan(ctx context.Context, p *GeneratorParams) (*ai.MenuPlan, error) {
@@ -294,7 +241,7 @@ func (g *generatorService) replacementMenuPlan(ctx context.Context, p *Generator
 		return nil, fmt.Errorf("missing previous menu plan response ID for menu")
 	}
 	count := max(len(p.Dismissed), 1)
-	plan, err := g.aiClient.RegenerateMenuPlan(ctx, p.menuPreferences(regenerateInstructions(p)), p.previousMenuPlanResponse(), count)
+	plan, err := g.aiClient.RegenerateMenuPlan(ctx, p.menuPlanInstructions(), p.previousMenuPlanResponse(), count)
 	if err != nil {
 		return nil, err
 	}

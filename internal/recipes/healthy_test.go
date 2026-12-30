@@ -54,57 +54,40 @@ func TestHealthyGenerationForm(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestHealthyMenuAndRecipeDirections(t *testing.T) {
-	p := DefaultParams(&locations.Location{ID: "70004001"}, time.Now())
+func TestHealthyCampaignGuidesOnlyMenuPlanning(t *testing.T) {
 	selection, err := dinner.Parse(url.Values{"campaign": {"healthy"}, "diet": {"low-carb"}, "calories": {"550"}})
 	require.NoError(t, err)
-	p.Campaign = &selection.Plan
-	p.Instructions = "Cook for four"
-	stub := &captureGenerateAIClient{
-		menuPlan: &ai.MenuPlan{ResponseID: "resp-menu", Plans: []ai.RecipePlan{
-			{AnchorIngredient: "Chicken", Category: ai.MealCategoryFancy},
-			{AnchorIngredient: "Salmon", Category: ai.MealCategoryLocal},
-			{AnchorIngredient: "Tofu", Category: ai.MealCategoryDifferent, RecipeInstructions: []string{"Use fresh basil."}},
-		}},
-		shoppingList: &ai.ShoppingList{Recipes: []ai.Recipe{{Title: "Chicken"}, {Title: "Salmon"}, {Title: "Tofu"}}},
+	for _, tt := range []struct {
+		name, previous string
+	}{
+		{"initial", ""},
+		{"replacement", "resp-old"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := DefaultParams(&locations.Location{ID: "70004001"}, time.Now())
+			p.Campaign = &selection.Plan
+			p.PreviousMenuPlanResponseID = tt.previous
+			p.Instructions = "Cook for four"
+			planned := ai.RecipePlan{AnchorIngredient: "Trout", Category: ai.MealCategoryLocal, RecipeInstructions: []string{"Serve with lemon."}}
+			stub := &captureRegenerateAIClient{
+				menuPlan: &ai.MenuPlan{Plans: []ai.RecipePlan{planned}},
+				recipe:   &ai.Recipe{Title: "Trout"},
+			}
+			g := newTestGenerator(t, stub, nil, seededStaples(t, p), noopstatuswriter{}, nil)
+			list, err := g.GenerateRecipes(t.Context(), p)
+			require.NoError(t, err)
+			instructions := stub.createMenuPlanInstructions
+			if tt.previous != "" {
+				instructions = stub.menuPlanInstructions
+			}
+			assert.Contains(t, instructions, "Cook for four")
+			assert.Contains(t, instructions, selection.Plan.Instructions)
+			assert.Contains(t, selection.Plan.Instructions, "most dinners")
+			assert.Contains(t, selection.Plan.Instructions, "low-carb")
+			assert.Contains(t, selection.Plan.Instructions, "550 calories per serving")
+			require.Len(t, list.Recipes, 1)
+			assert.Equal(t, planned.Category, list.Recipes[0].PlanCategory)
+			assert.Equal(t, planned.Instructions(), stub.instructions)
+		})
 	}
-	g := newTestGenerator(t, stub, nil, seededStaples(t, p), noopstatuswriter{}, nil)
-	list, err := g.GenerateRecipes(t.Context(), p)
-	require.NoError(t, err)
-	require.Len(t, stub.instructions, 1)
-	assert.Contains(t, stub.instructions[0], "Cook for four")
-	assert.Contains(t, strings.Join(stub.instructions[0], " "), "strict majority")
-	require.Len(t, stub.generateInstructions, 3)
-	for _, instructions := range append(stub.generateInstructions, stub.instructions[0]) {
-		body := strings.Join(instructions, " ")
-		assert.Contains(t, body, "550 calories per serving")
-		assert.Contains(t, body, "low-carb")
-		assert.NotContains(t, body, "higher-calorie")
-	}
-	assert.Contains(t, instructionsForAnchor(t, stub.generateInstructions, "Tofu"), "User direction for this recipe: Use fresh basil.")
-	require.Len(t, list.Recipes, 3)
-	for i := range 2 {
-		assert.Equal(t, ai.MealCategoryHealthy, list.Recipes[i].PlanCategory)
-		assert.Contains(t, strings.Join(instructionsForAnchor(t, stub.generateInstructions, list.Recipes[i].Title), " "), "lighter proteins")
-	}
-}
-
-func TestHealthyReplacementCountsRetainedDinners(t *testing.T) {
-	p := DefaultParams(&locations.Location{ID: "70004001"}, time.Now())
-	selection, err := dinner.Parse(url.Values{"campaign": {"healthy"}, "diet": {"other"}, "details": {"Pescatarian"}})
-	require.NoError(t, err)
-	p.Campaign = &selection.Plan
-	p.PreviousMenuPlanResponseID = "resp-old"
-	p.Saved = []ai.Recipe{{Title: "Salmon", PlanCategory: ai.MealCategoryHealthy}}
-	p.Pending = []ai.RecipePlan{{Category: ai.MealCategoryDifferent, GenerationID: "pending"}}
-	stub := &captureRegenerateAIClient{
-		menuPlan: &ai.MenuPlan{Plans: []ai.RecipePlan{{AnchorIngredient: "Trout", Category: ai.MealCategoryLocal}}},
-		recipe:   &ai.Recipe{Title: "Trout"},
-	}
-	g := newTestGenerator(t, stub, nil, seededStaples(t, p), noopstatuswriter{}, nil)
-	list, err := g.GenerateRecipes(t.Context(), p)
-	require.NoError(t, err)
-	assert.Equal(t, ai.MealCategoryHealthy, list.Recipes[0].PlanCategory)
-	assert.Contains(t, strings.Join(stub.menuPlanInstructions, " "), "Pescatarian")
-	assert.Contains(t, strings.Join(stub.instructions, " "), "Pescatarian")
 }

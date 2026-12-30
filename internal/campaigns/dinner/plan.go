@@ -13,7 +13,6 @@ type Plan struct {
 	Name               string `json:"name"`
 	Instructions       string `json:"instructions"`
 	SuggestedDirective string `json:"suggested_directive,omitempty"`
-	HealthyMajority    bool   `json:"healthy_majority,omitempty"`
 }
 
 // Selection carries just the validated form fields and display copy through
@@ -51,7 +50,6 @@ func Parse(form url.Values) (*Selection, error) {
 		}
 		s.Plan.Instructions = p.instructions()
 		s.Plan.SuggestedDirective = p.suggestion()
-		s.Plan.HealthyMajority = true
 		s.Summary = "Healthy dinners"
 		if p.Diet != "" {
 			s.Fields["diet"] = p.Diet
