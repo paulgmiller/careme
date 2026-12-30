@@ -1,0 +1,41 @@
+{{define "dinner_preferences"}}
+{{with .PreferenceOffer}}
+<aside id="dinner-preferences" data-clarity-mask="true"
+       class="mt-4 rounded-2xl border border-brand-200 bg-brand-50 p-4 text-sm text-ink-700"
+       hx-target="this" hx-swap="outerHTML"
+       hx-on::response-error="this.querySelector('[role=alert]').hidden = false">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 class="font-display text-lg font-bold text-brand-800">Want more dinners like these?</h2>
+    <form method="POST" action="/recipes/{{$.Hash}}/preferences" hx-post="/recipes/{{$.Hash}}/preferences">
+      <input type="hidden" name="action" value="skip" />
+      <button type="submit" class="font-medium text-brand-700 underline underline-offset-2">Just this week</button>
+    </form>
+  </div>
+  {{if $.ServerSignedIn}}
+  <details class="mt-2" {{if .Review}}open{{end}}>
+    <summary class="cursor-pointer font-semibold text-brand-700">Remember my preferences</summary>
+    <form method="POST" action="/recipes/{{$.Hash}}/preferences" hx-post="/recipes/{{$.Hash}}/preferences" class="mt-4 space-y-3">
+      <input type="hidden" name="action" value="save" />
+      <input type="hidden" name="revision" value="{{.Revision}}" />
+      <label for="dinner-directive" class="block font-semibold">Cooking preferences for future menus</label>
+      <textarea id="dinner-directive" name="directive" required rows="5" aria-describedby="directive-help"
+                class="w-full rounded-xl border border-brand-300 bg-white px-3 py-2 text-base text-ink-900 focus:ring-2 focus:ring-brand-400">{{.Directive}}</textarea>
+      <p id="directive-help">Review and edit these preferences before saving. Your notes to the chef stay with this menu.</p>
+      <button type="submit" hx-disabled-elt="this" class="rounded-lg bg-brand-700 px-4 py-2.5 font-semibold text-white hover:bg-brand-800">Save preferences</button>
+    </form>
+  </details>
+  {{else}}
+  <p class="mt-2">Save your cooking preferences for future menus. You can review them before saving.</p>
+  <div class="mt-3 flex flex-wrap items-center gap-4">
+    <a href="{{SignUpPath .ReturnTo}}" class="rounded-lg bg-brand-700 px-4 py-2.5 font-semibold text-white hover:bg-brand-800">Sign up to save</a>
+    <a href="{{SignInPath .ReturnTo}}" class="font-semibold text-brand-700 underline underline-offset-2">Sign in</a>
+  </div>
+  {{end}}
+  <p role="alert" hidden class="mt-2 text-action-red-700">Couldn’t update preferences. Refresh this menu or edit them in <a class="underline" href="/user?tab=customize">Customize</a>.</p>
+</aside>
+{{end}}
+{{end}}
+
+{{define "dinner_preferences_saved"}}
+<p role="status" class="mt-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">Preferences saved for future menus. <a href="/user?tab=customize" class="font-semibold underline">Customize</a></p>
+{{end}}

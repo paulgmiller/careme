@@ -12,6 +12,7 @@ import (
 
 	"careme/internal/auth"
 	"careme/internal/cache"
+	"careme/internal/campaigns/dinner"
 	"careme/internal/config"
 	"careme/internal/recipes"
 	"careme/internal/templates"
@@ -36,6 +37,7 @@ func TestLandingRoutes(t *testing.T) {
 		userErr error
 		status  int
 	}{
+		{"healthy landing", http.MethodGet, "/c/healthy", auth.ErrNoSession, http.StatusOK},
 		{"budget landing", http.MethodGet, "/c/budget", auth.ErrNoSession, http.StatusOK},
 		{"vegetarian landing", http.MethodGet, "/c/vegetarian", auth.ErrNoSession, http.StatusOK},
 		{"mediterranean landing", http.MethodGet, "/c/mediterranean", auth.ErrNoSession, http.StatusOK},
@@ -59,11 +61,12 @@ func TestLandingRoutes(t *testing.T) {
 			mux.ServeHTTP(response, httptest.NewRequest(tt.method, tt.path, nil))
 			require.Equal(t, tt.status, response.Code)
 			if tt.status == http.StatusOK {
-				c := dinnerCampaigns[strings.TrimPrefix(tt.path, "/c/")]
+				c := dinner.Catalog[strings.TrimPrefix(tt.path, "/c/")]
 				assert.Contains(t, response.Body.String(), "<title>"+c.Title+" | Careme</title>")
 				assert.Contains(t, response.Body.String(), `<meta name="description" content="`+c.Blurb+`" />`)
 				assert.Contains(t, response.Body.String(), c.Blurb)
-				assert.Contains(t, response.Body.String(), `action="`+tt.path+`/plan"`)
+				assert.Contains(t, response.Body.String(), `method="GET" action="/locations"`)
+				assert.Contains(t, response.Body.String(), `name="campaign" value="`+strings.TrimPrefix(tt.path, "/c/")+`"`)
 				assert.NotContains(t, response.Body.String(), `name="instructions"`)
 				if c.AskGuestCount {
 					assert.Contains(t, response.Body.String(), `name="guests" type="number" min="1" max="100" step="1" required`)
@@ -101,7 +104,7 @@ func TestLandingWithLocationQueryStillRenders(t *testing.T) {
 				mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/c/"+slug+"?"+query, nil))
 				require.Equal(t, http.StatusOK, response.Code)
 				assert.Empty(t, response.Header().Get("Location"))
-				assert.Contains(t, response.Body.String(), `action="/c/`+slug+`/plan"`)
+				assert.Contains(t, response.Body.String(), `name="campaign" value="`+slug+`"`)
 			})
 		}
 	}
@@ -125,9 +128,10 @@ func TestGuestCountSubmission(t *testing.T) {
 					require.NoError(t, err)
 					assert.Equal(t, "/locations", target.Path)
 					query := target.Query()
-					assert.Equal(t, dinnerCampaigns[slug].Instructions+"\nCook for "+guests+" people. Use this as the guest count when planning portions.", query.Get("instructions"))
+					assert.Equal(t, slug, query.Get("campaign"))
+					assert.False(t, query.Has("instructions"))
 					assert.Equal(t, "facebook", query.Get("utm_source"))
-					assert.False(t, query.Has("guests"))
+					assert.Equal(t, guests, query.Get("guests"))
 					coordinates, err := url.ParseQuery(location)
 					require.NoError(t, err)
 					for key := range coordinates {
@@ -140,8 +144,8 @@ func TestGuestCountSubmission(t *testing.T) {
 }
 
 func TestPlanWithoutGuestCount(t *testing.T) {
-	for slug, campaign := range dinnerCampaigns {
-		if campaign.AskGuestCount {
+	for slug, campaign := range dinner.Catalog {
+		if campaign.AskGuestCount || campaign.Healthy {
 			continue
 		}
 		for _, location := range []string{"zip=98101", "lat=47.6&lon=-122.3"} {
@@ -154,7 +158,8 @@ func TestPlanWithoutGuestCount(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, "/locations", target.Path)
 				query := target.Query()
-				assert.Equal(t, campaign.Instructions, query.Get("instructions"))
+				assert.Equal(t, slug, query.Get("campaign"))
+				assert.False(t, query.Has("instructions"))
 				assert.Equal(t, "facebook", query.Get("utm_source"))
 				coordinates, err := url.ParseQuery(location)
 				require.NoError(t, err)

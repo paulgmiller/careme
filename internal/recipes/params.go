@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"careme/internal/ai"
+	"careme/internal/campaigns/dinner"
 	"careme/internal/ingredients/cachekey"
 	"careme/internal/locations"
 
@@ -26,8 +28,9 @@ type GeneratorParams struct {
 	Location     *locations.Location `json:"location,omitempty"`
 	Date         time.Time           `json:"date"`
 	Instructions string              `json:"instructions,omitempty"`
-	Directive    string              `json:"directive,omitempty"` // this is the new one that will be used. Can remove GenerationPrompt after a while.
-	LastRecipes  []string            `json:"-"`                   // this doesn't get populated until after save.
+	Campaign     *dinner.Plan        `json:"campaign,omitempty"`
+	Directive    string              `json:"directive,omitempty"`
+	LastRecipes  []string            `json:"-"` // this doesn't get populated until after save.
 	// Saved contains finished recipes retained on the menu. Visible pending meals are excluded.
 	Saved     []ai.Recipe `json:"saved_recipes,omitempty"`
 	Dismissed []ai.Recipe `json:"dismissed_recipes,omitempty"`
@@ -39,6 +42,20 @@ type GeneratorParams struct {
 	PriorSavedHashes               []string `json:"-"`
 	PreviousMenuPlanResponseID     string   `json:"previous_menu_plan_response_id,omitempty"`
 	PreviousMenuPlanPromptCacheKey string   `json:"previous_menu_plan_prompt_cache_key,omitempty"`
+}
+
+func (p *GeneratorParams) menuPlanInstructions() []string {
+	instructions := []string{p.Directive, p.Instructions}
+	if p.isRegeneration() {
+		instructions = regenerateInstructions(p)
+		if p.Campaign != nil {
+			instructions = append(instructions, "Apply the campaign to the requested replacements. Any original dish count is for the full menu.")
+		}
+	}
+	if p.Campaign != nil {
+		instructions = append(instructions, p.Campaign.Instructions)
+	}
+	return instructions
 }
 
 func (g *GeneratorParams) previousMenuPlanResponse() ai.ResponseRef {
@@ -62,6 +79,10 @@ func (g *GeneratorParams) Hash() string {
 	fnv := cachekey.HashForStore(g.Location.ID, g.Date)
 	lo.Must(io.WriteString(fnv, g.Instructions)) // rethink this? if they're all in convo should we have one id and ability to walk back?
 	lo.Must(io.WriteString(fnv, g.Directive))
+	if g.Campaign != nil {
+		lo.Must(io.WriteString(fnv, "\x00campaign:"))
+		lo.Must0(json.NewEncoder(fnv).Encode(g.Campaign))
+	}
 	for _, saved := range g.Saved {
 		lo.Must(io.WriteString(fnv, "saved"+saved.ComputeHash()))
 	}
@@ -116,6 +137,13 @@ func parseGenerationForm(ctx context.Context, r *http.Request, ls locationByID) 
 
 	p := DefaultParams(l, date)
 	p.Instructions = r.FormValue("instructions")
+	if r.PostForm.Has("campaign") {
+		selection, err := dinner.Parse(r.PostForm)
+		if err != nil {
+			return nil, err
+		}
+		p.Campaign = &selection.Plan
+	}
 
 	return p, nil
 }

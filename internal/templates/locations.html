@@ -18,7 +18,11 @@
       <div class="rounded-2xl border border-brand-100 bg-white/90 shadow-xl">
         <div class="border-b border-brand-100 p-8">
           <h1 class="font-display text-4xl font-extrabold tracking-tight text-brand-700">Nearby Stores</h1>
+          {{with .Campaign}}
+          <p class="mt-2 text-gray-600" data-clarity-mask="true">{{.Summary}}. Choose a store to build your menu.</p>
+          {{else}}
           <p class="mt-2 text-gray-600">Showing results near your location.</p>
+          {{end}}
         </div>
 
         {{if .Locations}}
@@ -29,6 +33,7 @@
             <div class="flex flex-col {{if .SupportsStaples}}gap-4 sm:flex-row sm:items-center{{else}}gap-2 sm:flex-row sm:items-start{{end}} sm:justify-between">
               {{if .SupportsStaples}}
               <form method="POST" action="/recipes" class="flex flex-1">
+                {{template "store_plan" $}}
                 <input type="hidden" name="location" value="{{.ID}}" />
                 {{if .Instructions}}<input type="hidden" name="instructions" value="{{.Instructions}}" />{{end}}
                 <button type="submit"
@@ -69,6 +74,7 @@
                 </form>
                 {{end}}
                 <form method="POST" action="/recipes">
+                  {{template "store_plan" $}}
                   <input type="hidden" name="location" value="{{.ID}}" />
                   {{if .Instructions}}<input type="hidden" name="instructions" value="{{.Instructions}}" />{{end}}
                   <button type="submit"
@@ -88,6 +94,7 @@
             {{if .SupportsStaples}}
             <div class="mt-4 hidden rounded-xl border border-brand-100 bg-brand-50/40 p-4 peer-checked/instructions:block">
               <form method="POST" action="/recipes" class="flex flex-col gap-3">
+                {{template "store_plan" $}}
                 <input type="hidden" name="location" value="{{.ID}}" />
                 <textarea id="chef-notes-{{.ID}}" name="instructions" rows="1" aria-label="Recipe instructions" placeholder="Example: No seafood, focus on quick weeknight meals."
                   style="field-sizing: content; min-height: 2.625rem; max-height: 12rem; overflow-y: auto;"
@@ -108,7 +115,7 @@
         <div id="locations-list" class="px-8 py-10 text-center">
           <p class="text-lg font-semibold text-brand-700">No nearby stores found.</p>
           <p class="mt-2 text-sm text-gray-600">Sorry, Careme mostly supports stores in the United States right now.</p>
-          <a href="/"
+          <a href="{{with .Campaign}}/c/{{.Plan.Name}}{{else}}/{{end}}"
             class="mt-5 inline-flex items-center justify-center rounded-lg border border-brand-300 bg-white px-4 py-2 text-sm font-semibold text-brand-700 shadow-sm transition hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:ring-offset-2">
             Search again
           </a>
@@ -126,3 +133,11 @@
   {{template "clerk_refresh.html" .}}
 </body>
 </html>
+
+{{define "store_plan"}}
+{{with .Campaign}}
+  {{range $name, $value := .Fields}}
+  <input type="hidden" name="{{$name}}" value="{{$value}}" data-clarity-mask="true" />
+  {{end}}
+{{end}}
+{{end}}

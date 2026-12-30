@@ -233,9 +233,7 @@ func (g *generatorService) initialMenuPlan(ctx context.Context, hash string, p *
 		return strings.Compare(a.Description, b.Description)
 	})
 
-	menuPlanInstructions := []string{p.Directive, p.Instructions}
-
-	return g.aiClient.CreateMenuPlan(ctx, p.Location, ingredients, menuPlanInstructions, p.Date, p.LastRecipes, 3)
+	return g.aiClient.CreateMenuPlan(ctx, p.Location, ingredients, p.menuPlanInstructions(), p.Date, p.LastRecipes, 3)
 }
 
 func (g *generatorService) replacementMenuPlan(ctx context.Context, p *GeneratorParams) (*ai.MenuPlan, error) {
@@ -243,7 +241,7 @@ func (g *generatorService) replacementMenuPlan(ctx context.Context, p *Generator
 		return nil, fmt.Errorf("missing previous menu plan response ID for menu")
 	}
 	count := max(len(p.Dismissed), 1)
-	plan, err := g.aiClient.RegenerateMenuPlan(ctx, regenerateInstructions(p), p.previousMenuPlanResponse(), count)
+	plan, err := g.aiClient.RegenerateMenuPlan(ctx, p.menuPlanInstructions(), p.previousMenuPlanResponse(), count)
 	if err != nil {
 		return nil, err
 	}

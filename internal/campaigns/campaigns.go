@@ -10,6 +10,7 @@ import (
 	"careme/internal/ai"
 	"careme/internal/auth"
 	"careme/internal/cache"
+	"careme/internal/campaigns/dinner"
 	"careme/internal/httpx"
 	"careme/internal/locations"
 	"careme/internal/recipes"
@@ -18,8 +19,10 @@ import (
 
 // Register adds campaign landing pages and store redirect routes to mux.
 func Register(mux routing.Registrar, users landingUserLookup, authClient auth.AuthClient, stores advertisedLocationStore, lists shoppingListReader) {
-	for name, campaign := range dinnerCampaigns {
-		mux.Handle("GET /c/"+name+"/plan", planHandler{campaign: campaign})
+	for name, campaign := range dinner.Catalog {
+		if !campaign.Healthy {
+			mux.Handle("GET /c/"+name+"/plan", planHandler{name: name})
+		}
 		mux.Handle("GET /c/"+name, landingHandler{
 			campaign:   campaign,
 			name:       name,
@@ -34,7 +37,7 @@ func Register(mux routing.Registrar, users landingUserLookup, authClient auth.Au
 
 func SitemapUrls(_ context.Context) []string {
 	var urls []string
-	for key := range dinnerCampaigns {
+	for key := range dinner.Catalog {
 		urls = append(urls, "/c/"+key)
 	}
 	return urls
