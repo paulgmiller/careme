@@ -94,6 +94,8 @@ MN Food Club's shared weekly entries; each storefront generates its own recipes.
 
 FNV byte order and Base64 encoding are unchanged. Kroger catalog signatures
 are versioned below to retain selected item IDs; existing wine cache prefixes are unchanged.
+Healthy dinner plans include the per-serving calorie target, eating style and
+custom details in the shopping hash. Other plans keep their existing hashes.
 Params retain their supplied timestamps and have no date-hash version marker.
 Wine cache keys keep their existing calendar-date and style hashing formula.
 

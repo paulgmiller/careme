@@ -36,6 +36,7 @@ func TestLandingRoutes(t *testing.T) {
 		userErr error
 		status  int
 	}{
+		{"healthy landing", http.MethodGet, "/c/healthy", auth.ErrNoSession, http.StatusOK},
 		{"budget landing", http.MethodGet, "/c/budget", auth.ErrNoSession, http.StatusOK},
 		{"vegetarian landing", http.MethodGet, "/c/vegetarian", auth.ErrNoSession, http.StatusOK},
 		{"mediterranean landing", http.MethodGet, "/c/mediterranean", auth.ErrNoSession, http.StatusOK},
@@ -63,7 +64,12 @@ func TestLandingRoutes(t *testing.T) {
 				assert.Contains(t, response.Body.String(), "<title>"+c.Title+" | Careme</title>")
 				assert.Contains(t, response.Body.String(), `<meta name="description" content="`+c.Blurb+`" />`)
 				assert.Contains(t, response.Body.String(), c.Blurb)
-				assert.Contains(t, response.Body.String(), `action="`+tt.path+`/plan"`)
+				if c.Healthy {
+					assert.Contains(t, response.Body.String(), `method="POST" action="/locations"`)
+					assert.Contains(t, response.Body.String(), `name="campaign" value="healthy"`)
+				} else {
+					assert.Contains(t, response.Body.String(), `action="`+tt.path+`/plan"`)
+				}
 				assert.NotContains(t, response.Body.String(), `name="instructions"`)
 				if c.AskGuestCount {
 					assert.Contains(t, response.Body.String(), `name="guests" type="number" min="1" max="100" step="1" required`)
@@ -141,7 +147,7 @@ func TestGuestCountSubmission(t *testing.T) {
 
 func TestPlanWithoutGuestCount(t *testing.T) {
 	for slug, campaign := range dinnerCampaigns {
-		if campaign.AskGuestCount {
+		if campaign.AskGuestCount || campaign.Healthy {
 			continue
 		}
 		for _, location := range []string{"zip=98101", "lat=47.6&lon=-122.3"} {

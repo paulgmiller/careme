@@ -22,10 +22,19 @@ type landingCampaign struct {
 	Blurb         string
 	Instructions  string
 	AskGuestCount bool
+	Healthy       bool
 }
 
 // Add dinner campaigns here; each uses the same landing page.
 var dinnerCampaigns = map[string]landingCampaign{
+	"healthy": {
+		Healthy:  true,
+		Label:    "New year, fresh dinners",
+		Title:    "Plan a healthier week of dinners.",
+		Blurb:    "Get three dinner ideas built around vegetables and protein, plus a shopping list for your local store.",
+		ImageURL: static.AssetPath + "healthy.webp",
+		ImageAlt: "Lemon and dill salmon with white beans, green beans and roasted tomatoes",
+	},
 	"vegetarian": {
 		Label:    "Vegetarian dinners",
 		Title:    "Vegetarian dinners worth gathering for.",

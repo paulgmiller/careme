@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"careme/internal/auth"
+	"careme/internal/campaigns/healthy"
 	"careme/internal/httpx"
 	"careme/internal/locations/geo"
 	"careme/internal/routing"
@@ -61,7 +62,7 @@ func (l *locationServer) Ready(ctx context.Context) error {
 }
 
 func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthClient) {
-	mux.HandleFunc("GET /locations", func(w http.ResponseWriter, r *http.Request) {
+	search := func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		currentUser, err := l.userStorage.FromRequest(ctx, r, authClient)
 		if err != nil {
@@ -71,13 +72,28 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 			}
 		}
 
-		coordinates, err := l.searchCoordinates(r)
+		query := r.URL.Query()
+		var plan *healthy.Plan
+		if r.Method == http.MethodPost {
+			if err := r.ParseForm(); err != nil || r.PostForm.Get("campaign") != "healthy" {
+				http.Error(w, "invalid campaign form", http.StatusBadRequest)
+				return
+			}
+			query = r.PostForm
+			plan, err = healthy.Parse(query)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		coordinates, err := l.searchCoordinates(query)
 		if err != nil {
 			slog.InfoContext(ctx, "invalid location search", "error", err)
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if zip := strings.TrimSpace(r.URL.Query().Get("zip")); zip != "" {
+		if zip := strings.TrimSpace(query.Get("zip")); zip != "" {
 			http.SetCookie(w, &http.Cookie{
 				Name:     ZipCodeCookieName,
 				Value:    zip,
@@ -92,10 +108,12 @@ func (l *locationServer) Register(mux routing.Registrar, authClient auth.AuthCli
 		if currentUser != nil {
 			favoriteStore = currentUser.FavoriteStore
 		}
-		if err := l.renderLocationsPage(w, ctx, coordinates, favoriteStore, currentUser != nil, r.URL.Query()); err != nil {
+		if err := l.renderLocationsPage(w, ctx, coordinates, favoriteStore, currentUser != nil, query, plan); err != nil {
 			httpx.InternalError(ctx, w, err, "Failed to render locations page. ", "lat", coordinates.Lat, "lon", coordinates.Lon)
 		}
-	})
+	}
+	mux.HandleFunc("GET /locations", search)
+	mux.HandleFunc("POST /locations", search)
 
 	mux.HandleFunc("POST /locations/request-store", func(w http.ResponseWriter, r *http.Request) {
 		if !httpx.IsHTMX(r) {
@@ -145,8 +163,7 @@ func SetStoreCoordinates(query url.Values, store *Location) {
 	query.Set("lon", strconv.FormatFloat(coord.Lon, 'f', -1, 64))
 }
 
-func (l *locationServer) searchCoordinates(r *http.Request) (geo.Coordinate, error) {
-	query := r.URL.Query()
+func (l *locationServer) searchCoordinates(query url.Values) (geo.Coordinate, error) {
 	zip := strings.TrimSpace(query.Get("zip"))
 	lat := strings.TrimSpace(query.Get("lat"))
 	lon := strings.TrimSpace(query.Get("lon"))
@@ -172,7 +189,7 @@ func (l *locationServer) searchCoordinates(r *http.Request) (geo.Coordinate, err
 	return coordinates, nil
 }
 
-func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.Context, coordinates geo.Coordinate, favoriteStore string, serverSignedIn bool, query url.Values) error {
+func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.Context, coordinates geo.Coordinate, favoriteStore string, serverSignedIn bool, query url.Values, plan *healthy.Plan) error {
 	// zero locations is valid here.
 	locs, err := l.storage.GetLocationsByCoordinates(ctx, coordinates)
 	if err != nil {
@@ -218,6 +235,7 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 	wg.Wait()
 
 	data := struct {
+		Healthy         *healthy.Plan
 		Locations       []locationRow
 		FavoriteStore   string
 		ClarityScript   template.HTML
@@ -225,6 +243,7 @@ func (l *locationServer) renderLocationsPage(w http.ResponseWriter, ctx context.
 		Style           seasons.Style
 		ServerSignedIn  bool
 	}{
+		Healthy:         plan,
 		Locations:       lo.FromSlicePtr(rows),
 		FavoriteStore:   favoriteStore,
 		ClarityScript:   templates.ClarityScript(ctx),

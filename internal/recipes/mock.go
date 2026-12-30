@@ -435,6 +435,7 @@ func (m mock) GenerateRecipes(ctx context.Context, p *GeneratorParams) (*ai.Shop
 		}
 		plan.Plans = append(plan.Plans, ai.RecipePlan{GenerationID: uuid.NewString(), Cuisine: recipe.Title, AnchorIngredient: recipe.Ingredients[0].Name, Category: categories[len(plan.Plans)%len(categories)]})
 	}
+	p.applyDinnerPreferences(plan.Plans)
 	if err := m.statuses.Plan(ctx, originHash, plan.Plans); err != nil {
 		return nil, err
 	}

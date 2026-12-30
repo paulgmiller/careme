@@ -19,7 +19,9 @@ import (
 // Register adds campaign landing pages and store redirect routes to mux.
 func Register(mux routing.Registrar, users landingUserLookup, authClient auth.AuthClient, stores advertisedLocationStore, lists shoppingListReader) {
 	for name, campaign := range dinnerCampaigns {
-		mux.Handle("GET /c/"+name+"/plan", planHandler{campaign: campaign})
+		if !campaign.Healthy {
+			mux.Handle("GET /c/"+name+"/plan", planHandler{campaign: campaign})
+		}
 		mux.Handle("GET /c/"+name, landingHandler{
 			campaign:   campaign,
 			name:       name,

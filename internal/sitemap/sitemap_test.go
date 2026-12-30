@@ -31,6 +31,7 @@ var expectedBaseURLs = []string{
 	testPublicOrigin + "/c/vegetarian",
 	testPublicOrigin + "/c/mediterranean",
 	testPublicOrigin + "/c/low-carb",
+	testPublicOrigin + "/c/healthy",
 }
 
 type sitemapLocationLookup struct{}
