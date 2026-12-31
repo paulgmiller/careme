@@ -1,0 +1,11 @@
+{
+  "name": "careme-e2e",
+  "private": true,
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  },
+  "scripts": {
+    "pretest": "go build -o ../bin/ ../cmd/careme",
+    "test": "playwright test"
+  }
+}

@@ -18,6 +18,7 @@ type OrderViewInput struct {
 
 // OrderView describes an HTTP handoff using shared form fields and destination-owned copy.
 type OrderView struct {
+	SameTab bool // Mobile shoppers stay in the current tab for the provider handoff.
 	// Instacart applies the required brand treatment to shopping-list handoffs.
 	Instacart      bool
 	TransferFailed bool
@@ -47,6 +48,15 @@ type Transfer struct {
 	Status     TransferStatus `json:"status"`
 	CartURL    string         `json:"cart_url"`
 	Items      []TransferItem `json:"items,omitempty"`
+}
+
+// Destination opens a saved cart or login handoff when available. The shopping
+// list displays the status of failed or unfinished transfers without a link.
+func (t Transfer) Destination(returnURL string) string {
+	if (t.Status == TransferApplied || t.Status == TransferPending) && t.CartURL != "" {
+		return t.CartURL
+	}
+	return returnURL
 }
 
 // TransferItem records package quantities accepted or rejected by a cart handoff.

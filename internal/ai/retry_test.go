@@ -41,7 +41,7 @@ func TestMenuPlanAPIErrorDiagnostics(t *testing.T) {
 					Request: req,
 				}, nil
 			})}, &capturePromptRecorder{})
-			_, err := c.CreateMenuPlan(t.Context(), &locationtypes.Location{ID: "70100023", State: "WA"}, nil,
+			_, err := c.CreateMenuPlan(t.Context(), &locationtypes.Location{ID: "70100023", State: "WA"}, []InputIngredient{{Description: "carrots"}},
 				[]string{"private-prompt"}, time.Now(), nil, 3)
 			require.Error(t, err)
 			assert.Equal(t, 1, calls, "400 must not retry or fall back")

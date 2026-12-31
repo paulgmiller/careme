@@ -35,7 +35,8 @@ type staplesService interface {
 }
 
 type recipeSaver interface {
-	SaveRecipe(ctx context.Context, recipes ai.Recipe) error
+	saveMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error)
+	saveRecipe(ctx context.Context, recipes ai.Recipe) error
 }
 
 type recipeCritiquer interface {
@@ -44,11 +45,22 @@ type recipeCritiquer interface {
 }
 
 type statusWriter interface {
+	RecipeFailed(ctx context.Context, id string, err error) error
 	Plan(ctx context.Context, hash string, plans []ai.RecipePlan) error
-	RecipeReady(ctx context.Context, hash string, index int, recipeHash string) error
-	RecipeDraft(ctx context.Context, hash string, index int, recipeHash string) error
+	RecipeReady(ctx context.Context, id, recipeHash string) error
+	RecipeDraft(ctx context.Context, id, recipeHash string) error
 	Update(ctx context.Context, hash string, message string) error
 }
+
+// NoProgress disables interactive progress for campaign/mail jobs, whose lifetime
+// is controlled by their job context rather than the interactive status timeout.
+type NoProgress struct{}
+
+func (NoProgress) RecipeFailed(context.Context, string, error) error   { return nil }
+func (NoProgress) Plan(context.Context, string, []ai.RecipePlan) error { return nil }
+func (NoProgress) RecipeReady(context.Context, string, string) error   { return nil }
+func (NoProgress) RecipeDraft(context.Context, string, string) error   { return nil }
+func (NoProgress) Update(context.Context, string, string) error        { return nil }
 
 type postRecipe interface {
 	RecipeReady(context.Context, ai.Recipe, string, time.Time) error
@@ -94,103 +106,120 @@ func NewGenerator(aiClient aiClient, critiquer recipeCritiquer, staples staplesS
 	}, nil
 }
 
-func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorParams) (*ai.ShoppingList, error) {
+func (g *generatorService) GenerateRecipes(ctx context.Context, p *GeneratorParams) (*ai.ShoppingList, error) {
 	hash := p.Hash()
 	start := time.Now()
 
-	if p.isRegeneration() {
-		slog.InfoContext(ctx, "Regenerating recipes for location", "location", p.String(), "dismissed_count", len(p.Dismissed))
-		ctx, span := tracer.Start(ctx, "recipes.regenerate")
-		defer span.End()
-
-		g.writeStatus(ctx, hash, status.Regen(p.Instructions, p.Dismissed))
-
-		regenInstructions := regenerateInstructions(p)
-
-		// this SHOULD hit the cache and we could do it in parallel with menu planning
-		ingredients, err := g.staples.FetchStaples(ctx, p)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get staples: %w", err)
-		}
-		ingredients = lo.Filter(ingredients, func(ing ai.InputIngredient, _ int) bool {
-			// TODO make configurable?
-			return ing.Grade == nil || ing.Grade.Score > producescore.IngredientGradeCutoff
-		})
-		ingMap := inputIngredientMap(ingredients)
-		replacmentCount := max(len(p.Dismissed), 1) // if no dismissed then just regenerate one and hope for better, if dismissed then regenerate all dismissed
-		plan, err := g.replacementMenuPlan(ctx, p, regenInstructions, replacmentCount)
-		if err != nil {
-			return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
-		}
-		g.writeStatus(ctx, hash, plan.String())
-		if err := g.statusWriter.Plan(ctx, hash, plan.Plans); err != nil {
-			return nil, fmt.Errorf("publish replacement plan: %w", err)
-		}
-		menuResponse := plan.ResponseRef()
-
-		results, err := parallelism.MapWithErrorsI(plan.Plans, func(plan ai.RecipePlan, index int) (*ai.Recipe, error) {
-			ctx, span := tracer.Start(ctx, "recipes.regenerate.single")
-			defer span.End()
-
-			// TODO(ingredient-neighbors): Enrich replacement recipe instructions here,
-			// using the same store-scoped lookup as initial generation below: nearest
-			// 20 neighbors for each of plan.AnchorIngredient and plan.SideVegetable.
-			// Merge by ProductID, append ingredient TSV (not vectors), and include
-			// added products in the metadata map used for enrichment and critique.
-			recipe, err := g.aiClient.GenerateRecipe(ctx, plan.Instructions(), menuResponse)
-			if err != nil {
-				return nil, err
-			}
-			applyPairingPolicy(recipe, new(plan.AllowAlcoholicPairings))
-			recipe.OriginHash = hash
-			enrichIngredientsMetadata(recipe.Ingredients, ingMap)
-			if err := g.saver.SaveRecipe(ctx, *recipe); err != nil {
-				return nil, err
-			}
-			if err := g.statusWriter.RecipeDraft(ctx, hash, index, recipe.ComputeHash()); err != nil {
-				slog.ErrorContext(ctx, "failed to publish recipe before critique", "hash", hash, "index", index, "error", err)
-			}
-			final, err := g.critiqueAndMaybeRetryRecipe(ctx, hash, recipe, ingMap)
-			if err != nil {
-				return nil, err
-			}
-			if err := g.postJobs.RecipeReady(ctx, *final, p.Location.ID, p.Date); err != nil {
-				return nil, fmt.Errorf("complete recipe %q: %w", final.Title, err)
-			}
-			if err := g.statusWriter.RecipeReady(ctx, hash, index, final.ComputeHash()); err != nil {
-				slog.ErrorContext(ctx, "failed to publish reviewed recipe", "hash", hash, "index", index, "error", err)
-			}
-			return final, nil
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to generate replacement recipes with AI: %w", err)
-		}
-
-		recipes := append(lo.FromSlicePtr(results), p.Saved...)
-
-		slog.InfoContext(ctx, "regenerated chat", "location", p.String(), "duration", time.Since(start), "hash", hash)
-		return &ai.ShoppingList{
-			Recipes: recipes,
-			Plan:    plan, // should we append to last plan? only saved ones?
-		}, nil
-	}
-
+	regenerating := p.isRegeneration()
 	ctx, span := tracer.Start(ctx, "recipes.generate")
 	defer span.End()
-	slog.InfoContext(ctx, "Generating recipes for location", "location", p.String())
+	slog.InfoContext(ctx, "Generating recipes for location", "location", p.String(), "dismissed_count", len(p.Dismissed))
+	if regenerating {
+		span.SetAttributes(attribute.Bool("regenerating", true))
+		g.writeStatus(ctx, hash, status.Regen(p.Instructions, p.Dismissed))
+	}
 
 	ingredients, err := g.staples.FetchStaples(ctx, p)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get staples: %w", err)
 	}
-	ogCount := len(ingredients)
-	ingredients = lo.Filter(ingredients, func(ing ai.InputIngredient, _ int) bool {
-		// TODO make configurable?
+
+	var menuPlan *ai.MenuPlan
+	if regenerating {
+		menuPlan, err = g.replacementMenuPlan(ctx, p)
+		if err != nil {
+			return nil, fmt.Errorf("failed to plan recipe replacements: %w", err)
+		}
+	} else {
+		menuPlan, err = g.initialMenuPlan(ctx, hash, p, ingredients)
+		if err != nil {
+			return nil, fmt.Errorf("failed to plan recipe variety: %w", err)
+		}
+	}
+
+	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
+		return nil, fmt.Errorf("initialize meal progress: %w", err)
+	}
+	menuPlan.Plans = slices.Concat(menuPlan.Plans, p.Pending)
+	menuPlan, err = g.saver.saveMenuPlan(ctx, hash, menuPlan)
+	if err != nil {
+		return nil, fmt.Errorf("save menu plan: %w", err)
+	}
+	menuResponse := menuPlan.ResponseRef()
+	pendingIDs := lo.SliceToMap(p.Pending, func(plan ai.RecipePlan) (string, bool) {
+		return plan.GenerationID, true
+	})
+	newPlans := lo.Filter(menuPlan.Plans, func(plan ai.RecipePlan, _ int) bool {
+		return !pendingIDs[plan.GenerationID]
+	})
+
+	g.writeStatus(ctx, hash, menuPlan.String())
+
+	ingMap := inputIngredientMap(ingredients)
+	results, err := parallelism.MapWithErrors(newPlans, func(plan ai.RecipePlan) (_ *ai.Recipe, workerErr error) {
+		defer func() {
+			if workerErr != nil {
+				if err := g.statusWriter.RecipeFailed(context.WithoutCancel(ctx), plan.GenerationID, workerErr); err != nil {
+					workerErr = fmt.Errorf("%w (publish failure: %w)", workerErr, err)
+				}
+			}
+		}()
+		ctx, span := tracer.Start(ctx, "recipes.generate.single")
+		defer span.End()
+		// TODO(ingredient-neighbors): Look up the nearest 20 neighbors for each of
+		// plan.AnchorIngredient and plan.SideVegetable in p.Location.ID's catalog.
+		// Merge by ProductID, append their InputIngredientsToTSV output to these
+		// instructions, and use a per-recipe metadata map for enrichment/critique
+		// below; do not mutate the shared ingMap from these parallel callbacks.
+		recipe, err := g.aiClient.GenerateRecipe(ctx, plan.Instructions(), menuResponse)
+		if err != nil {
+			return nil, err
+		}
+		// would prefer to do this deeper down in client like response id but have to pass in the hash
+		applyPairingPolicy(recipe, new(plan.AllowAlcoholicPairings))
+		recipe.OriginHash = hash
+		recipe.GenerationID = plan.GenerationID
+		recipe.PlanCategory = plan.Category
+
+		enrichIngredientsMetadata(recipe.Ingredients, ingMap)
+		if err := g.saver.saveRecipe(ctx, *recipe); err != nil {
+			return nil, err
+		}
+		if err := g.statusWriter.RecipeDraft(ctx, plan.GenerationID, recipe.ComputeHash()); err != nil {
+			slog.ErrorContext(ctx, "failed to publish recipe before critique", "hash", hash, "meal", plan.GenerationID, "error", err)
+		}
+		final, err := g.critiqueAndMaybeRetryRecipe(ctx, hash, recipe, ingMap)
+		if err != nil {
+			return nil, err
+		}
+		if err := g.postJobs.RecipeReady(ctx, *final, p.Location.ID, p.Date); err != nil {
+			return nil, fmt.Errorf("complete recipe %q: %w", final.Title, err)
+		}
+		if err := g.statusWriter.RecipeReady(ctx, plan.GenerationID, final.ComputeHash()); err != nil {
+			return nil, fmt.Errorf("publish reviewed recipe %s: %w", plan.GenerationID, err)
+		}
+		return final, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate recipes with AI: %w", err)
+	}
+	slog.InfoContext(ctx, "generated chat", "location", p.String(), "duration", time.Since(start), "hash", hash)
+	return &ai.ShoppingList{
+		Recipes: append(lo.FromSlicePtr(results), p.Saved...),
+		Plan:    menuPlan,
+	}, nil
+}
+
+func (p *GeneratorParams) isRegeneration() bool {
+	return len(p.Dismissed) > 0 || len(p.Saved) > 0 || strings.TrimSpace(p.previousMenuPlanResponse().ID) != ""
+}
+
+func (g *generatorService) initialMenuPlan(ctx context.Context, hash string, p *GeneratorParams, catalog []ai.InputIngredient) (*ai.MenuPlan, error) {
+	ingredients := lo.Filter(catalog, func(ing ai.InputIngredient, _ int) bool {
 		return ing.Grade.GetScore() > producescore.IngredientGradeCutoff
 	})
-	ingMap := inputIngredientMap(ingredients)
+	g.writeStatus(ctx, hash, status.Ingredients(ingredients, len(catalog)))
 
-	g.writeStatus(ctx, hash, status.Ingredients(ingredients, ogCount))
 	// Prompt caching requires byte-for-byte identical prefixes. Keep the ingredient
 	// TSV deterministic while the menu planner supplies variety itself.
 	slices.SortStableFunc(ingredients, func(a, b ai.InputIngredient) int {
@@ -205,76 +234,15 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *generatorPara
 		return strings.Compare(a.Description, b.Description)
 	})
 
-	menuPlanInstructions := []string{p.Directive, p.Instructions}
-
-	menuPlan, err := g.aiClient.CreateMenuPlan(ctx, p.Location, ingredients, menuPlanInstructions, p.Date, p.LastRecipes, 3)
-	if err != nil {
-		return nil, fmt.Errorf("failed to plan recipe variety: %w", err)
-	}
-	menuResponse := menuPlan.ResponseRef()
-
-	g.writeStatus(ctx, hash, menuPlan.String())
-	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
-		return nil, fmt.Errorf("publish meal plan: %w", err)
-	}
-
-	results, err := parallelism.MapWithErrorsI(menuPlan.Plans, func(plan ai.RecipePlan, index int) (*ai.Recipe, error) {
-		ctx, span := tracer.Start(ctx, "recipes.generate.single")
-		defer span.End()
-		recipeInstructions := append([]string{p.Directive}, plan.Instructions()...)
-		// TODO(ingredient-neighbors): Look up the nearest 20 neighbors for each of
-		// plan.AnchorIngredient and plan.SideVegetable in p.Location.ID's catalog.
-		// Retain the full catalog before the menu-planning grade filter above so
-		// this can add candidates beyond the ingredients already in menuResponse.
-		// Merge by ProductID, append their InputIngredientsToTSV output to these
-		// instructions, and use a per-recipe metadata map for enrichment/critique
-		// below; do not mutate the shared ingMap from these parallel callbacks.
-		recipe, err := g.aiClient.GenerateRecipe(ctx, recipeInstructions, menuResponse)
-		if err != nil {
-			return nil, err
-		}
-		// would prefer to do this deeper down in client like response id but have to pass in the hash
-		applyPairingPolicy(recipe, new(plan.AllowAlcoholicPairings))
-		recipe.OriginHash = hash
-
-		enrichIngredientsMetadata(recipe.Ingredients, ingMap)
-		if err := g.saver.SaveRecipe(ctx, *recipe); err != nil {
-			return nil, err
-		}
-		if err := g.statusWriter.RecipeDraft(ctx, hash, index, recipe.ComputeHash()); err != nil {
-			slog.ErrorContext(ctx, "failed to publish recipe before critique", "hash", hash, "index", index, "error", err)
-		}
-		final, err := g.critiqueAndMaybeRetryRecipe(ctx, hash, recipe, ingMap)
-		if err != nil {
-			return nil, err
-		}
-		if err := g.postJobs.RecipeReady(ctx, *final, p.Location.ID, p.Date); err != nil {
-			return nil, fmt.Errorf("complete recipe %q: %w", final.Title, err)
-		}
-		if err := g.statusWriter.RecipeReady(ctx, hash, index, final.ComputeHash()); err != nil {
-			slog.ErrorContext(ctx, "failed to publish reviewed recipe", "hash", hash, "index", index, "error", err)
-		}
-		return final, nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate recipes with AI: %w", err)
-	}
-	slog.InfoContext(ctx, "generated chat", "location", p.String(), "duration", time.Since(start), "hash", hash)
-	return &ai.ShoppingList{
-		Recipes: lo.FromSlicePtr(results),
-		Plan:    menuPlan,
-	}, nil
+	return g.aiClient.CreateMenuPlan(ctx, p.Location, ingredients, p.menuPlanInstructions(), p.Date, p.LastRecipes, 3)
 }
 
-func (p *generatorParams) isRegeneration() bool {
-	return len(p.Dismissed) > 0 || len(p.Saved) > 0 || strings.TrimSpace(p.previousMenuPlanResponse().ID) != ""
-}
-
-func (g *generatorService) replacementMenuPlan(ctx context.Context, p *generatorParams, instructions []string, count int) (*ai.MenuPlan, error) {
+func (g *generatorService) replacementMenuPlan(ctx context.Context, p *GeneratorParams) (*ai.MenuPlan, error) {
 	if strings.TrimSpace(p.previousMenuPlanResponse().ID) == "" {
 		return nil, fmt.Errorf("missing previous menu plan response ID for menu")
 	}
-	plan, err := g.aiClient.RegenerateMenuPlan(ctx, instructions, p.previousMenuPlanResponse(), count)
+	count := max(len(p.Dismissed), 1)
+	plan, err := g.aiClient.RegenerateMenuPlan(ctx, p.menuPlanInstructions(), p.previousMenuPlanResponse(), count)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +258,7 @@ func (g *generatorService) replacementMenuPlan(ctx context.Context, p *generator
 	return plan, nil
 }
 
-func (g *generatorService) RegenerateRecipe(ctx context.Context, params *generatorParams, instructions []string, previous ai.ResponseRef, allowAlcoholicPairings *bool) (*ai.Recipe, error) {
+func (g *generatorService) RegenerateRecipe(ctx context.Context, params *GeneratorParams, instructions []string, previous ai.ResponseRef, allowAlcoholicPairings *bool) (*ai.Recipe, error) {
 	r, err := g.aiClient.Regenerate(ctx, instructions, previous)
 	if err != nil {
 		return nil, err
@@ -321,7 +289,7 @@ func newlySaved(saved []ai.Recipe, priorSavedHashes []string) []string {
 	return lo.Uniq(titles)
 }
 
-func regenerateInstructions(p *generatorParams) []string {
+func regenerateInstructions(p *GeneratorParams) []string {
 	instructions := make([]string, 0, 1+len(p.Dismissed)+len(p.Saved))
 	if trimmed := strings.TrimSpace(p.Instructions); trimmed != "" {
 		instructions = append(instructions, trimmed)
@@ -367,8 +335,10 @@ func (g *generatorService) critiqueAndMaybeRetryRecipe(ctx context.Context, hash
 	enrichIngredientsMetadata(retry.Ingredients, ingMap)
 	applyPairingPolicy(retry, recipe.AllowAlcoholicPairings)
 	retry.OriginHash = hash
+	retry.GenerationID = recipe.GenerationID
+	retry.PlanCategory = recipe.PlanCategory
 	retry.ParentHash = recipe.ComputeHash()
-	if err := g.saver.SaveRecipe(ctx, *retry); err != nil {
+	if err := g.saver.saveRecipe(ctx, *retry); err != nil {
 		return nil, err
 	}
 	g.critiquer.CritiqueRecipeInBackground(ctx, *retry)

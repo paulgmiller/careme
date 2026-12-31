@@ -24,12 +24,16 @@ func signInPath(returnTo string) string {
 	return "/sign-in?return_to_b64=" + url.QueryEscape(base64.RawURLEncoding.EncodeToString([]byte(returnTo)))
 }
 
-func redirectToSignIn(w http.ResponseWriter, r *http.Request, status int) {
-	target := signInPath(httpx.RequestPath(r))
-	if httpx.IsHTMX(r) {
-		w.Header().Set("HX-Redirect", target)
-	}
-	http.Error(w, "must be logged in", status)
+func redirectHTMXToSignIn(w http.ResponseWriter, r *http.Request, returnTo string) {
+	logSignInRequired(r)
+	w.Header().Set("HX-Redirect", signInPath(returnTo))
+	http.Error(w, "must be logged in", http.StatusUnauthorized)
+}
+
+func logSignInRequired(r *http.Request) {
+	cookie, err := r.Cookie("__session")
+	slog.InfoContext(r.Context(), "Recipe action requires sign-in", "route", r.Pattern,
+		"htmx", httpx.IsHTMX(r), "session_cookie_present", err == nil && cookie.Value != "")
 }
 
 func redirectToAccountRequired(w http.ResponseWriter, r *http.Request, reason auth.AccountRequiredReason, returnTo string) {
@@ -68,15 +72,13 @@ func spin(ctx context.Context, w http.ResponseWriter, r *http.Request, status st
 
 	if httpx.IsHTMX(r) {
 		if err := templates.Spin.ExecuteTemplate(w, "spin_progress", data); err != nil {
-			slog.ErrorContext(ctx, "spin progress template execute error", "error", err)
-			http.Error(w, "template error", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "template error", "step", "spin progress template execute error")
 		}
 		return
 	}
 
 	if err := templates.Spin.Execute(w, data); err != nil {
-		slog.ErrorContext(ctx, "home template execute error", "error", err)
-		http.Error(w, "template error", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "template error", "step", "home template execute error")
 	}
 }
 
@@ -93,30 +95,12 @@ func renderGenerationRetry(ctx context.Context, w http.ResponseWriter, r *http.R
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	if httpx.IsHTMX(r) {
 		if err := templates.Spin.ExecuteTemplate(w, "generation_retry", data); err != nil {
-			slog.ErrorContext(ctx, "generation retry template execute error", "error", err)
-			http.Error(w, "template error", http.StatusInternalServerError)
+			httpx.InternalError(ctx, w, err, "template error", "step", "generation retry template execute error")
 		}
 		return
 	}
 	if err := templates.Spin.Execute(w, data); err != nil {
-		slog.ErrorContext(ctx, "generation retry page execute error", "error", err)
-		http.Error(w, "template error", http.StatusInternalServerError)
-	}
-}
-
-func renderMissingShoppingList(ctx context.Context, w http.ResponseWriter, p *generatorParams, help string, signedIn bool) {
-	data := struct {
-		templates.Page
-		Params         *generatorParams
-		Help           string
-		ServerSignedIn bool
-	}{templates.NewPage(ctx), p, help, signedIn}
-	data.Title = "Let's get cooking"
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-	w.WriteHeader(http.StatusOK)
-	if err := templates.MissingShoppingList.Execute(w, data); err != nil {
-		slog.ErrorContext(ctx, "missing shopping list template execute error", "error", err)
+		httpx.InternalError(ctx, w, err, "template error", "step", "generation retry page execute error")
 	}
 }
 
@@ -140,13 +124,7 @@ func redirectToRecipe(w http.ResponseWriter, r *http.Request, hash string) {
 }
 
 func redirectToRecipeRegeneration(w http.ResponseWriter, r *http.Request, hash, jobID string) {
-	u := url.URL{Path: "/recipe/" + url.PathEscape(hash) + "/regen/" + url.PathEscape(jobID)}
-	if httpx.IsHTMX(r) {
-		w.Header().Set("HX-Redirect", u.String())
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	http.Redirect(w, r, u.String(), http.StatusSeeOther)
+	http.Redirect(w, r, "/recipe/"+url.PathEscape(hash)+"/regen/"+url.PathEscape(jobID), http.StatusSeeOther)
 }
 
 func redirectToHashWithConversion(w http.ResponseWriter, r *http.Request, hash string, event templates.ConversionEvent) {

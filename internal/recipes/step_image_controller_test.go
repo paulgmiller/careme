@@ -51,7 +51,7 @@ func TestStepImageGenerationAndCacheReuse(t *testing.T) {
 	g := &stepImageGenerator{}
 	s := newTestServer(t, withImageGenerator(g))
 	recipe := ai.Recipe{Title: "Soup", Instructions: []string{"Chop carrots.", "Simmer carrots."}}
-	require.NoError(t, s.SaveRecipe(t.Context(), recipe))
+	require.NoError(t, s.saveRecipe(t.Context(), recipe))
 	hash := recipe.ComputeHash()
 	for range 2 {
 		rr := httptest.NewRecorder()
@@ -75,7 +75,7 @@ func TestStepImageRejectsInvalidStepAndAnonymousGeneration(t *testing.T) {
 	g := &stepImageGenerator{}
 	s := newTestServer(t, withImageGenerator(g))
 	recipe := ai.Recipe{Title: "Soup", Instructions: []string{"Simmer."}}
-	require.NoError(t, s.SaveRecipe(t.Context(), recipe))
+	require.NoError(t, s.saveRecipe(t.Context(), recipe))
 	hash := recipe.ComputeHash()
 	for _, step := range []string{"0", "2", "oops"} {
 		rr := httptest.NewRecorder()
@@ -99,7 +99,7 @@ func TestStepImageFailureDoesNotCacheImage(t *testing.T) {
 	g := &stepImageGenerator{err: errors.New("provider unavailable")}
 	s := newTestServer(t, withImageGenerator(g))
 	recipe := ai.Recipe{Title: "Soup", Instructions: []string{"Simmer."}}
-	require.NoError(t, s.SaveRecipe(t.Context(), recipe))
+	require.NoError(t, s.saveRecipe(t.Context(), recipe))
 	hash := recipe.ComputeHash()
 	rr := httptest.NewRecorder()
 	s.handleGenerateStepImage(rr, stepImageRequest(http.MethodPost, hash, "1"))

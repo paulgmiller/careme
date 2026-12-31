@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"careme/internal/ai"
 	"careme/internal/cache"
+	"careme/internal/httpx"
 	"careme/internal/recipes"
 	"careme/internal/routing"
 )
@@ -45,7 +47,7 @@ func (s *server) handleIngredients(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("format") == "tsv" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		if err := ai.InputIngredientsToTSV(ingredients, w); err != nil {
-			http.Error(w, "failed to encode ingredients", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "failed to encode ingredients")
 		}
 		return
 	}
@@ -54,7 +56,7 @@ func (s *server) handleIngredients(w http.ResponseWriter, r *http.Request) {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(ingredients); err != nil {
-		http.Error(w, "failed to encode ingredients", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "failed to encode ingredients")
 		return
 	}
 }
@@ -73,8 +75,7 @@ func (s *server) loadCachedIngredients(r *http.Request) ([]ai.InputIngredient, e
 		if errors.Is(err, cache.ErrNotFound) {
 			return nil, cache.ErrNotFound
 		}
-		slog.ErrorContext(ctx, "failed to load ingredients for hash", "hash", locationHash, "error", err)
-		return nil, err
+		return nil, fmt.Errorf("load ingredients for %s: %w", locationHash, err)
 	}
 	return ingredients, nil
 }
@@ -86,8 +87,7 @@ func (s *server) loadLocationHash(ctx context.Context, hash string) (string, err
 		if errors.Is(err, cache.ErrNotFound) {
 			return "", cache.ErrNotFound
 		}
-		slog.ErrorContext(ctx, "failed to load params for hash", "hash", hash, "error", err)
-		return "", err
+		return "", fmt.Errorf("load params for %s: %w", hash, err)
 	}
 	return params.LocationHash(), nil
 }
@@ -101,6 +101,6 @@ func (s *server) writeIngredientLoadError(w http.ResponseWriter, r *http.Request
 		}
 		http.Error(w, "ingredients not found in cache", http.StatusNotFound)
 	default:
-		http.Error(w, "failed to fetch ingredients", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "failed to fetch ingredients")
 	}
 }

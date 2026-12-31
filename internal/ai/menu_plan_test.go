@@ -13,6 +13,7 @@ import (
 	"careme/internal/config"
 	locationtypes "careme/internal/locations/types"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -164,6 +165,7 @@ func TestCreateMenuPlanPreservesModelIngredientChoices(t *testing.T) {
 			got, err := client.CreateMenuPlan(t.Context(), &locationtypes.Location{State: "WA"}, []InputIngredient{{Description: "Chicken"}, {Description: "Carrots"}, {Description: "Spinach"}}, []string{tc.instruction}, time.Date(2026, time.May, 11, 0, 0, 0, 0, time.UTC), nil, 1)
 			require.NoError(t, err)
 			assert.Equal(t, 1, requests)
+			require.NoError(t, uuid.Validate(got.Plans[0].GenerationID))
 			assert.Equal(t, tc.anchor, got.Plans[0].AnchorIngredient)
 			assert.Equal(t, tc.side, got.Plans[0].SideVegetable)
 			assert.Contains(t, got.Plans[0].Instructions(), "User direction for this recipe: "+tc.direction)
@@ -194,6 +196,37 @@ func TestCreateMenuPlanRejectsNonPositiveCount(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "menu plan count must be greater than zero") {
 		t.Fatalf("expected count error, got %v", err)
 	}
+}
+
+func TestCreateMenuPlanRequiresIngredientDescriptions(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		ingredients []InputIngredient
+	}{
+		{"empty catalog", nil},
+		{"unnamed products", []InputIngredient{{ProductID: "1", Brand: "H-E-B"}, {ProductID: "2", Description: "  "}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			httpClient := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				t.Fatal("unexpected model request")
+				return nil, nil
+			})}
+			client := NewClient(testAIConfig(config.DefaultRecipeModel), httpClient, &capturePromptRecorder{})
+			_, err := client.CreateMenuPlan(t.Context(), &locationtypes.Location{ID: "heb_781"}, tc.ingredients, nil, time.Now(), nil, 3)
+			require.ErrorContains(t, err, fmt.Sprintf("heb_781: none of %d ingredients have a description", len(tc.ingredients)))
+		})
+	}
+}
+
+func TestCreateMenuPlanRejectsEmptyModelPlan(t *testing.T) {
+	httpClient := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return menuPlanHTTPResponse(req, "resp-empty", `{"plans":[],"chef_note_suggestion":"add ingredient names"}`), nil
+	})}
+	client := NewClient(testAIConfig(config.DefaultRecipeModel), httpClient, &capturePromptRecorder{})
+	ingredients := []InputIngredient{{ProductID: "1"}, {ProductID: "2", Description: "Serrano peppers"}}
+	plan, err := client.CreateMenuPlan(t.Context(), &locationtypes.Location{ID: "heb_781"}, ingredients, nil, time.Now(), nil, 3)
+	require.ErrorContains(t, err, "menu planner returned no recipe plans")
+	assert.Nil(t, plan)
 }
 
 func TestCreateMenuPlanRecordsPrompt(t *testing.T) {
@@ -321,13 +354,14 @@ func TestRegenerateMenuPlanRecordsPrompt(t *testing.T) {
 	recorder := &capturePromptRecorder{}
 	client := NewClient(testAIConfig(config.DefaultRecipeModel), menuPlanResponseClient(t, "resp-menu-after"), recorder)
 
-	_, err := client.RegenerateMenuPlan(t.Context(), []string{"less spicy"}, ResponseRef{ID: "resp-menu-before"}, 1)
+	plan, err := client.RegenerateMenuPlan(t.Context(), []string{"less spicy"}, ResponseRef{ID: "resp-menu-before"}, 1)
 	if err != nil {
 		t.Fatalf("RegenerateMenuPlan returned error: %v", err)
 	}
 	if recorder.record == nil {
 		t.Fatal("expected prompt record")
 	}
+	require.NoError(t, uuid.Validate(plan.Plans[0].GenerationID))
 	if recorder.record.ResponseID != "resp-menu-after" || recorder.record.PreviousResponseID != "resp-menu-before" {
 		t.Fatalf("unexpected prompt record: %#v", recorder.record)
 	}
@@ -367,6 +401,7 @@ func TestMenuPlanSystemMessageIsSpecific(t *testing.T) {
 func TestMenuPlanSchemaExcludesResponseID(t *testing.T) {
 	client := NewClient(testAIConfig(config.DefaultRecipeModel), nil, nil)
 	body := mustJSON(t, client.menuSchema)
+	assert.NotContains(t, body, "generation_id")
 	if strings.Contains(body, "response_id") {
 		t.Fatalf("menu plan schema should not expose response_id to the model: %s", body)
 	}
@@ -510,4 +545,16 @@ func TestMenuCategoryDistributionForCounts(t *testing.T) {
 			assert.Contains(t, mustJSON(t, initial), "Fancy meals may take longer unless the user specifies a time limit")
 		})
 	}
+}
+
+func TestBuildMenuPlanMessagesAvoidsRecentDecisionsWithoutInferringTastes(t *testing.T) {
+	client := NewClient(testAIConfig(config.DefaultRecipeModel), nil, nil)
+	messages, err := client.buildMenuPlanMessages(&locationtypes.Location{State: "WA"}, nil, nil, time.Now(), []string{"Saved pasta", "Dismissed curry"}, 3)
+	require.NoError(t, err)
+	body := mustJSON(t, messages)
+	assert.Contains(t, body, "recently cooked, saved, or dismissed")
+	assert.Contains(t, body, "not to infer ingredient or cuisine preferences")
+	assert.Contains(t, body, "Saved pasta")
+	assert.Contains(t, body, "Dismissed curry")
+	assert.NotContains(t, body, "previously cooked")
 }

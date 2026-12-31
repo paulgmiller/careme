@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"careme/internal/cache"
+	"careme/internal/httpx"
 	ordertypes "careme/internal/orders/types"
 )
 
@@ -19,10 +20,10 @@ func (a *OrderHandler) createTransfer(w http.ResponseWriter, r *http.Request, us
 	var previous ordertypes.Transfer
 	if err := a.loadJSON(ctx, key, &previous); err == nil {
 		// A finalized list key identifies the payload; always reuse the saved result.
-		http.Redirect(w, r, input.ReturnURL, http.StatusSeeOther)
+		http.Redirect(w, r, previous.Destination(input.ReturnURL), http.StatusSeeOther)
 		return
 	} else if !errors.Is(err, cache.ErrNotFound) {
-		http.Error(w, "Unable to read cart transfer.", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "Unable to read cart transfer.")
 		return
 	}
 	token, err := a.shopperToken(ctx, userID)
@@ -31,8 +32,7 @@ func (a *OrderHandler) createTransfer(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 	if err != nil {
-		slog.ErrorContext(ctx, "Kroger authentication failed", "error", err)
-		http.Error(w, "Unable to load Kroger connection.", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "Unable to load Kroger connection.", "step", "Kroger authentication failed")
 		return
 	}
 	// Authentication has succeeded. Only now create the transfer.
@@ -49,8 +49,8 @@ func (a *OrderHandler) createTransfer(w http.ResponseWriter, r *http.Request, us
 		slog.ErrorContext(ctx, "Kroger cart transfer failed", "error", err)
 	}
 	if err := a.saveJSON(ctx, transferKey(userID, idempotencyKey), transfer, cache.Unconditional()); err != nil {
-		http.Error(w, "Unable to save your cart result. Review your Kroger cart.", http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "Unable to save your cart result. Review your Kroger cart.")
 		return
 	}
-	http.Redirect(w, r, input.ReturnURL, http.StatusSeeOther)
+	http.Redirect(w, r, transfer.Destination(input.ReturnURL), http.StatusSeeOther)
 }

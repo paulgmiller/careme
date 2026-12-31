@@ -16,6 +16,7 @@ import (
 
 const (
 	recipeCachePrefix       = "recipe/"
+	menuPlanCachePrefix     = "menuplan/"
 	ShoppingListCachePrefix = "shoppinglist/"
 	ingredientsCachePrefix  = "ingredients/"
 	paramsCachePrefix       = "params/"
@@ -31,6 +32,35 @@ func IO(c cache.Cache) recipeio {
 		Cache:      c,
 		FeedbackIO: feedback.NewIO(c),
 	}
+}
+
+// Workers for the same generation hash must use the same menu order.
+func (rio recipeio) saveMenuPlan(ctx context.Context, hash string, plan *ai.MenuPlan) (*ai.MenuPlan, error) {
+	body, err := json.Marshal(plan)
+	if err != nil {
+		return nil, err
+	}
+	err = rio.Cache.Put(ctx, menuPlanCachePrefix+hash, string(body), cache.IfNoneMatch())
+	if errors.Is(err, cache.ErrAlreadyExists) {
+		return rio.menuPlanFromCache(ctx, hash)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+func (rio recipeio) menuPlanFromCache(ctx context.Context, hash string) (*ai.MenuPlan, error) {
+	reader, err := rio.Cache.Get(ctx, menuPlanCachePrefix+hash)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = reader.Close() }()
+	var menu ai.MenuPlan
+	if err := json.NewDecoder(reader).Decode(&menu); err != nil {
+		return nil, fmt.Errorf("decode menu plan for %s: %w", hash, err)
+	}
+	return &menu, nil
 }
 
 func (rio recipeio) SingleFromCache(ctx context.Context, hash string) (*ai.Recipe, error) {
@@ -75,7 +105,7 @@ func (rio recipeio) FromCache(ctx context.Context, hash string) (*ai.ShoppingLis
 	return &list, nil
 }
 
-func (rio recipeio) ParamsFromCache(ctx context.Context, hash string) (*generatorParams, error) {
+func (rio recipeio) ParamsFromCache(ctx context.Context, hash string) (*GeneratorParams, error) {
 	primaryKey := paramsCachePrefix + hash
 	// have to convert legacy hashes because each recipe stored an origin hash and we didn't rewrite them
 	paramsReader, err := rio.Cache.Get(ctx, primaryKey)
@@ -88,7 +118,7 @@ func (rio recipeio) ParamsFromCache(ctx context.Context, hash string) (*generato
 		}
 	}()
 
-	var params generatorParams
+	var params GeneratorParams
 	if err := json.NewDecoder(paramsReader).Decode(&params); err != nil {
 		return nil, fmt.Errorf("failed to decode params: %w", err)
 	}
@@ -122,7 +152,7 @@ func (rio recipeio) SaveIngredients(ctx context.Context, hash string, ingredient
 	return rio.Cache.Put(ctx, ingredientsCachePrefix+hash, string(ingredientsJSON), cache.Unconditional())
 }
 
-func (rio recipeio) SaveRecipe(ctx context.Context, r ai.Recipe) error {
+func (rio recipeio) saveRecipe(ctx context.Context, r ai.Recipe) error {
 	// Save each recipe separately by its hash (could skip ones that are saved?)
 	hash := r.ComputeHash()
 	recipeJSON := lo.Must(json.Marshal(r))
@@ -139,7 +169,7 @@ func (rio recipeio) SaveRecipe(ctx context.Context, r ai.Recipe) error {
 
 var ErrAlreadyExists = errors.New("already exists")
 
-func (rio recipeio) SaveParams(ctx context.Context, p *generatorParams) error {
+func (rio recipeio) SaveParams(ctx context.Context, p *GeneratorParams) error {
 	paramsJSON := lo.Must(json.Marshal(p))
 	if err := rio.Cache.Put(ctx, paramsCachePrefix+p.Hash(), string(paramsJSON), cache.IfNoneMatch()); err != nil {
 		if errors.Is(err, cache.ErrAlreadyExists) {
@@ -151,14 +181,20 @@ func (rio recipeio) SaveParams(ctx context.Context, p *generatorParams) error {
 	return nil
 }
 
-func (rio recipeio) ParamsExist(ctx context.Context, p *generatorParams) (bool, error) {
+func (rio recipeio) ParamsExist(ctx context.Context, p *GeneratorParams) (bool, error) {
 	return rio.Cache.Exists(ctx, paramsCachePrefix+p.Hash())
 }
 
+// SaveShoppingList keeps the first completed result for a request hash.
+// Later publishers receive cache.ErrAlreadyExists; edits and finalization use new hashes.
 func (rio recipeio) SaveShoppingList(ctx context.Context, shoppingList *ai.ShoppingList, hash string) error {
 	// we could actually nuke out the rest of recipes and lazily load but not yet. Storage is cheap?
 	shoppingJSON := lo.Must(json.Marshal(shoppingList))
-	if err := rio.Cache.Put(ctx, ShoppingListCachePrefix+hash, string(shoppingJSON), cache.Unconditional()); err != nil {
+	if err := rio.Cache.Put(ctx, ShoppingListCachePrefix+hash, string(shoppingJSON), cache.IfNoneMatch()); err != nil {
+		if errors.Is(err, cache.ErrAlreadyExists) {
+			slog.InfoContext(ctx, "shopping list already exists; keeping first completed result", "hash", hash)
+			return err
+		}
 		slog.ErrorContext(ctx, "failed to cache shopping list document", "hash", hash, "error", err)
 		return err
 	}

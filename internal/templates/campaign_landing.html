@@ -2,6 +2,14 @@
 <html lang="en">
 <head>
   {{template "page_head" .Page}}
+  {{if .Campaign.Healthy}}
+  <meta property="og:title" content="{{.Campaign.Title}}" />
+  <meta property="og:description" content="{{.Campaign.Blurb}}" />
+  <meta property="og:image" content="{{PublicOrigin}}{{.Campaign.ImageURL}}" />
+  <meta property="og:image:alt" content="{{.Campaign.ImageAlt}}" />
+  <meta property="og:url" content="{{PublicOrigin}}/c/{{.CampaignName}}" />
+  <meta property="og:type" content="website" />
+  {{end}}
   <meta name='impact-site-verification' value='eee2b715-38ff-4749-8396-f05aa85220db'>
 </head>
 <body class="relative min-h-screen overflow-x-hidden bg-gradient-to-b from-brand-50/80 via-white to-brand-50/80 text-ink-700 antialiased">
@@ -22,7 +30,35 @@
             <h1 id="campaign-title" class="mt-3 font-display text-4xl font-extrabold leading-tight tracking-tight text-brand-800 sm:text-5xl">{{.Campaign.Title}}</h1>
             <p class="mt-4 text-base leading-relaxed text-ink-600 sm:text-lg">{{.Campaign.Blurb}}</p>
 
-            <form method="GET" action="/c/{{.CampaignName}}/plan" class="mt-6 sm:mt-8">
+            {{/* TODO: Keep diet, calorie targets and free text out of search URLs and browser history. */}}
+            <form method="GET" action="/locations" class="mt-6 sm:mt-8">
+              <input type="hidden" name="campaign" value="{{.CampaignName}}" />
+              {{if .Campaign.Healthy}}
+              <fieldset class="mb-5 space-y-4" data-clarity-mask="true">
+                <legend class="sr-only">Dinner preferences</legend>
+                <div>
+                  <label for="diet" class="block text-sm font-semibold text-ink-900">Eating style <span class="font-normal text-ink-600">(optional)</span></label>
+                  <select id="diet" name="diet" class="mt-2 w-full rounded-xl border border-brand-300 bg-white px-4 py-3 text-base text-ink-900 shadow-sm focus:ring-2 focus:ring-brand-400">
+                    <option value="">No preference</option>
+                    <option value="mediterranean">Mediterranean</option>
+                    <option value="low-carb">Low carb</option>
+                    <option value="vegetarian">Vegetarian</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+                <div id="custom-diet">
+                  <label for="details" class="block text-sm font-semibold text-ink-900">Describe your eating style</label>
+                  <input id="details" name="details" type="text" maxlength="300" pattern=".*\S.*" placeholder="e.g. Mostly plant-based, with fish"
+                         class="mt-2 w-full rounded-xl border border-brand-300 bg-white px-4 py-3 text-base text-ink-900 shadow-sm focus:ring-2 focus:ring-brand-400" />
+                </div>
+                <div>
+                  <label for="calories" class="block text-sm font-semibold text-ink-900">Calories per serving <span class="font-normal text-ink-600">(optional)</span></label>
+                  <input id="calories" name="calories" type="number" inputmode="numeric" min="200" max="2000" step="1" placeholder="e.g. 550" aria-describedby="calories-help"
+                         class="mt-2 w-full rounded-xl border border-brand-300 bg-white px-4 py-3 text-base text-ink-900 shadow-sm focus:ring-2 focus:ring-brand-400" />
+                  <p id="calories-help" class="mt-2 text-sm text-ink-600">A target for each dinner. Calories are estimates.</p>
+                </div>
+              </fieldset>
+              {{end}}
               {{if .Campaign.AskGuestCount}}
               <div class="mb-4">
                 <label for="guests" class="block text-sm font-semibold text-ink-900">How many people are coming?</label>
@@ -52,11 +88,11 @@
             </form>
           </div>
 
-          <figure class="relative min-h-64 bg-brand-50 lg:min-h-full">
+          <figure class="relative bg-brand-50 lg:min-h-full {{if .Campaign.Healthy}}order-first h-28 sm:h-48 lg:order-last lg:h-auto{{else}}min-h-64{{end}}">
             {{if .Campaign.ImageURL}}
             <img src="{{.Campaign.ImageURL}}" alt="{{.Campaign.ImageAlt}}" width="1024" height="1024" fetchpriority="high"
-                 class="h-72 w-full object-cover sm:h-96 lg:absolute lg:inset-0 lg:h-full" />
-            <figcaption class="absolute bottom-4 left-4 rounded-full bg-white/95 px-4 py-2 text-xs font-medium text-brand-800">A little dinner inspiration</figcaption>
+                 class="w-full object-cover lg:absolute lg:inset-0 lg:h-full {{if .Campaign.Healthy}}h-full{{else}}h-72 sm:h-96{{end}}" />
+            {{if not .Campaign.Healthy}}<figcaption class="absolute bottom-4 left-4 rounded-full bg-white/95 px-4 py-2 text-xs font-medium text-brand-800">A little dinner inspiration</figcaption>{{end}}
             {{else}}
             <div class="flex h-72 flex-col items-center justify-center gap-4 p-8 text-center text-brand-700 sm:h-96 lg:h-full">
               <svg aria-hidden="true" width="112" height="112" viewBox="0 0 112 112" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -87,11 +123,27 @@
         message.textContent = text;
       };
 
+      const form = button.form;
+      const zip = document.getElementById("zip");
+      const diet = document.getElementById("diet");
+      if (diet) {
+        const details = document.getElementById("details");
+        const updateDiet = () => {
+          const other = diet.value === "other";
+          document.getElementById("custom-diet").hidden = !other;
+          details.disabled = !other;
+          details.required = other;
+        };
+        diet.addEventListener("change", updateDiet);
+        window.addEventListener("pageshow", updateDiet);
+        updateDiet();
+      }
+
       button.addEventListener("click", () => {
-        const guests = document.getElementById("guests");
-        if (guests && !guests.reportValidity()) {
-          return;
-        }
+        zip.disabled = true;
+        const valid = form.reportValidity();
+        zip.disabled = false;
+        if (!valid) return;
         if (!navigator.geolocation) {
           showMessage("Location is not available in this browser. Enter your ZIP code instead.");
           document.getElementById("zip").focus();
@@ -102,11 +154,16 @@
         showMessage("Finding nearby stores...");
         navigator.geolocation.getCurrentPosition(
           (position) => {
-            const params = new URLSearchParams(new FormData(button.form));
-            params.delete("zip");
-            params.set("lat", position.coords.latitude.toString());
-            params.set("lon", position.coords.longitude.toString());
-            window.location.assign(`${button.form.action}?${params}`);
+            zip.disabled = true;
+            const addCoordinates = ({ formData }) => {
+              formData.set("lat", position.coords.latitude);
+              formData.set("lon", position.coords.longitude);
+            };
+            form.addEventListener("formdata", addCoordinates);
+            form.requestSubmit();
+            form.removeEventListener("formdata", addCoordinates);
+            zip.disabled = false;
+            button.disabled = false;
           },
           () => {
             button.disabled = false;

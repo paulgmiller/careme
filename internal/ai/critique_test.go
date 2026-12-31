@@ -37,12 +37,14 @@ func TestBuildRecipeCritiquePrompt(t *testing.T) {
 		},
 		DrinkPairing: "Pinot Noir",
 		OriginHash:   "internal-metadata",
+		PlanCategory: MealCategoryLocal,
 	}
 
 	prompt, err := buildRecipeCritiquePrompt(recipe)
 	require.NoError(t, err)
 	for _, want := range []string{
 		`"title": "Roast Chicken"`,
+		`"plan_category": "local"`,
 		`"total_minutes": 45`,
 		`"servings": 4`,
 		`"estimated_cost_dollars": 21`,

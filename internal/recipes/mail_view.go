@@ -28,12 +28,12 @@ type mailView struct {
 
 // FormatMail renders the recipe email using the configured public origin.
 // TODO move this over to internal/mail once recipePropertyDisplay is in shared helper?
-func FormatMail(p *generatorParams, l ai.ShoppingList, publicOrigin string, unsubscribeURL string, writer io.Writer) error {
+func FormatMail(p *GeneratorParams, l ai.ShoppingList, publicOrigin string, unsubscribeURL string, writer io.Writer) error {
 	view := newMailView(p, l, publicOrigin, unsubscribeURL)
 	return templates.Mail.Execute(writer, view)
 }
 
-func newMailView(p *generatorParams, list ai.ShoppingList, publicOrigin string, unsubscribeURL string) mailView {
+func newMailView(p *GeneratorParams, list ai.ShoppingList, publicOrigin string, unsubscribeURL string) mailView {
 	recipeViews := make([]mailRecipeView, 0, len(list.Recipes))
 	for _, recipe := range list.Recipes {
 		hash := recipe.ComputeHash()

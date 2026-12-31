@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"careme/internal/cache"
+	"careme/internal/httpx"
 	"careme/internal/locations"
 	"careme/internal/recipes"
 
@@ -105,8 +106,7 @@ func (s *server) handleReview(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errInvalidVerdict):
 		http.Error(w, "Choose too high, correct, or too low.", http.StatusBadRequest)
 	default:
-		slog.ErrorContext(r.Context(), "failed to save ingredient grade review", "error", err)
-		http.Error(w, "Could not save the review.", http.StatusInternalServerError)
+		httpx.InternalError(r.Context(), w, err, "Could not save the review.", "step", "save ingredient grade review")
 	}
 }
 
@@ -115,8 +115,7 @@ func (s *server) writeLoadError(w http.ResponseWriter, r *http.Request, err erro
 		http.Error(w, "No cached ingredients found for this store.", http.StatusNotFound)
 		return
 	}
-	slog.ErrorContext(r.Context(), "failed to load cached ingredients for review", "error", err)
-	http.Error(w, "Could not load ingredient grades.", http.StatusInternalServerError)
+	httpx.InternalError(r.Context(), w, err, "Could not load ingredient grades.", "step", "load cached ingredients for review")
 }
 
 var pageTemplate = template.Must(template.New("ingredient-grade-review").Funcs(template.FuncMap{

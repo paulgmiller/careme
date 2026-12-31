@@ -96,8 +96,9 @@ type MNFoodClubConfig struct {
 }
 
 type MockConfig struct {
-	Enable bool
-	Email  string
+	WaitForReview bool
+	Enable        bool
+	Email         string
 }
 
 type ClerkConfig struct {
@@ -245,8 +246,9 @@ func LoadOnlyProviders() (*Config, error) {
 			OrderAccessToken: os.Getenv("MNFOODCLUB_ORDER_ACCESS_TOKEN"),
 		},
 		Mocks: MockConfig{
-			Enable: os.Getenv("ENABLE_MOCKS") != "", // strconv
-			Email:  os.Getenv("MOCK_USER_EMAIL"),
+			Enable:        os.Getenv("ENABLE_MOCKS") != "", // strconv
+			Email:         os.Getenv("MOCK_USER_EMAIL"),
+			WaitForReview: os.Getenv("MOCK_WAIT_FOR_REVIEW") == "1",
 		},
 		Aldi: AldiConfig{
 			Enable: envEnabled("ALDI_ENABLE"),

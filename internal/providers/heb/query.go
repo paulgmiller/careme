@@ -68,8 +68,6 @@ type product struct {
 	ID                     string            `json:"id"`
 	StoreID                int               `json:"storeId"`
 	ShoppingContext        any               `json:"shoppingContext"`
-	DisplayName            string            `json:"displayName"`
-	DecodedDisplayName     string            `json:"decodedDisplayName"`
 	FullDisplayName        string            `json:"fullDisplayName"`
 	FullCategoryHierarchy  string            `json:"fullCategoryHierarchy"`
 	MinimumOrderQuantity   float32           `json:"minimumOrderQuantity"`

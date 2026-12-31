@@ -12,6 +12,7 @@ import (
 
 	locationtypes "careme/internal/locations/types"
 
+	"github.com/google/uuid"
 	"github.com/invopop/jsonschema"
 	openai "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/responses"
@@ -73,6 +74,7 @@ func (c MealCategory) instruction() string {
 const categoryDistributionMessage = "Spread meals across healthy, fancy, local, and different categories. For up to four meals, choose distinct categories that fit the ingredients and user requests; for larger menus, cover all four before repeating. Explicit user requests take priority over category variety."
 
 type RecipePlan struct {
+	GenerationID     string       `json:"generation_id,omitempty" yaml:"-" jsonschema:"-"`
 	Cuisine          string       `json:"cuisine" yaml:"cuisine"`
 	AnchorIngredient string       `json:"anchor_ingredient" yaml:"anchor_ingredient"`
 	DishFormat       string       `json:"dish_format" yaml:"dish_format"`
@@ -219,6 +221,12 @@ func (c *client) CreateMenuPlan(ctx context.Context, location *locationtypes.Loc
 		return nil, fmt.Errorf("menu plan count must be greater than zero")
 	}
 
+	if !slices.ContainsFunc(saleIngredients, func(ingredient InputIngredient) bool {
+		return strings.TrimSpace(ingredient.Description) != ""
+	}) {
+		return nil, fmt.Errorf("cannot plan meals for %s: none of %d ingredients have a description", location.ID, len(saleIngredients))
+	}
+
 	promptMessages, err := c.buildMenuPlanMessages(location, saleIngredients, instructions, date, lastRecipes, count)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build menu plan messages: %w", err)
@@ -281,8 +289,12 @@ func (c *client) RegenerateMenuPlan(ctx context.Context, instructions []string, 
 }
 
 func responseToMenuPlan(ctx context.Context, category, model string, resp *responses.Response, cacheKey string) (*MenuPlan, error) {
+	answer, err := structuredOutputText(resp)
+	if err != nil {
+		return nil, err
+	}
 	var plan MenuPlan
-	if err := json.Unmarshal([]byte(resp.OutputText()), &plan); err != nil {
+	if err := json.Unmarshal([]byte(answer), &plan); err != nil {
 		return nil, fmt.Errorf("failed to parse variety plan: %w", err)
 	}
 	if strings.TrimSpace(resp.ID) == "" {
@@ -291,6 +303,12 @@ func responseToMenuPlan(ctx context.Context, category, model string, resp *respo
 	plan.ResponseID = resp.ID
 	plan.PromptCacheKey = cacheKey
 	slog.InfoContext(ctx, "API usage", "ai_category", category, "model", model, "plan", lo.Must(json.Marshal(plan)), responseUsageLogAttr(model, resp.Usage, string(resp.ServiceTier)))
+	if len(plan.Plans) == 0 {
+		return nil, fmt.Errorf("menu planner returned no recipe plans (response %s)", resp.ID)
+	}
+	for i := range plan.Plans {
+		plan.Plans[i].GenerationID = uuid.NewString()
+	}
 	return &plan, nil
 }
 
@@ -321,7 +339,8 @@ func (c *client) buildMenuPlanMessages(location *locationtypes.Location, saleIng
 
 	if len(lastRecipes) > 0 {
 		var prevRecipesMsg strings.Builder
-		prevRecipesMsg.WriteString("Avoid recipes similar to these previously cooked:\n")
+		// TODO: Handle recently cooked, saved, and dismissed recipes slightly differently.
+		prevRecipesMsg.WriteString("Avoid recipes similar to these recently cooked, saved, or dismissed. Use this only to avoid repeating dishes, not to infer ingredient or cuisine preferences:\n")
 		for _, recipe := range lastRecipes {
 			fmt.Fprintf(&prevRecipesMsg, "%s\n", recipe)
 		}

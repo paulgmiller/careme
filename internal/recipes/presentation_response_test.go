@@ -1,11 +1,14 @@
 package recipes
 
 import (
+	"context"
 	"errors"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"careme/internal/httpx"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -18,13 +21,25 @@ func TestRenderHTMLDiscardsPartialTemplateOutput(t *testing.T) {
 	for _, name := range []string{"recipe.html", "recipe_thread", "missing_template"} {
 		t.Run(name, func(t *testing.T) {
 			response := httptest.NewRecorder()
-			renderHTML(response, tmpl, name, nil)
+			renderHTML(t.Context(), response, tmpl, name, nil)
 			assert.Equal(t, http.StatusInternalServerError, response.Code)
 			assert.NotContains(t, response.Body.String(), "partial page")
 			assert.NotContains(t, response.Body.String(), "partial thread")
-			assert.Contains(t, response.Body.String(), "render HTML:")
+			assert.Equal(t, "failed to render HTML\n", response.Body.String())
 		})
 	}
+}
+
+func TestRenderHTMLDiscardsOutputOnRequestCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	tmpl := template.Must(template.New("page").Funcs(template.FuncMap{
+		"load": func() (string, error) { return "", ctx.Err() },
+	}).Parse(`partial page{{load}}`))
+	response := httptest.NewRecorder()
+	renderHTML(ctx, response, tmpl, "page", nil)
+	assert.Equal(t, httpx.StatusClientClosedRequest, response.Code)
+	assert.Empty(t, response.Body.String())
 }
 
 func TestRenderHTMLCommitsCompleteHTML(t *testing.T) {
@@ -36,7 +51,7 @@ func TestRenderHTMLCommitsCompleteHTML(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			response := httptest.NewRecorder()
-			renderHTML(response, tmpl, tc.name, "Dinner & dessert")
+			renderHTML(t.Context(), response, tmpl, tc.name, "Dinner & dessert")
 			assert.Equal(t, http.StatusOK, response.Code)
 			assert.Contains(t, response.Header().Get("Content-Type"), "text/html")
 			assert.Equal(t, tc.want, response.Body.String())

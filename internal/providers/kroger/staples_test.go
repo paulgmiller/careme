@@ -146,10 +146,10 @@ func TestStaplesProvider_FetchPantry_UsesPantrySearchTerms(t *testing.T) {
 	client, err := products.NewClientWithResponses("https://kroger.test", products.WithHTTPClient(baseClient))
 	require.NoError(t, err)
 
-	got, err := (staplesProvider{client: client}).FetchPantry(t.Context(), "70500874")
+	got, err := (staplesProvider{client: client}).fetchPantry(t.Context(), "70500874")
 	require.NoError(t, err)
 	require.Len(t, got, 3)
-	for i, term := range PantryCategories() {
+	for i, term := range pantryCategories() {
 		assert.ElementsMatch(t, []string{"Baking", term}, got[i].Categories)
 	}
 	mu.Lock()
@@ -339,7 +339,7 @@ func TestCatalogFetchesRejectLaterPageFailures(t *testing.T) {
 			case "staples":
 				rows, err = provider.FetchStaples(t.Context(), "70500874")
 			case "pantry":
-				rows, err = provider.FetchPantry(t.Context(), "70500874")
+				rows, err = provider.fetchPantry(t.Context(), "70500874")
 			case "wines":
 				rows, err = provider.FetchWines(t.Context(), "70500874", []string{"red"})
 			}

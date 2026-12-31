@@ -16,7 +16,6 @@ import (
 	"careme/internal/recipes"
 	"careme/internal/recipes/critique"
 	"careme/internal/recipes/prompts"
-	"careme/internal/recipes/status"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
@@ -30,14 +29,9 @@ type recipeGenerator interface {
 }
 
 type recipeStore interface {
-	FromCache(context.Context, string) (*ai.ShoppingList, error)
+	shoppingListReader
 	SaveParams(context.Context, *recipes.GeneratorParams) error
 	SaveShoppingList(context.Context, *ai.ShoppingList, string) error
-}
-
-type generationStatusStore interface {
-	Start(context.Context, string, string) error
-	Fail(context.Context, string, error) error
 }
 
 // service runs advertised recipe generation independently of the web server.
@@ -45,7 +39,6 @@ type service struct {
 	locations advertisedLocationStore
 	generator recipeGenerator
 	store     recipeStore
-	statuses  generationStatusStore
 	wait      func()
 }
 
@@ -83,16 +76,15 @@ func NewService(cfg *config.Config, providers providerFactory) (*service, error)
 	aiConfig.ServiceTier = "flex"
 	client := ai.NewClient(aiConfig, httpClient, prompts.NewCacheRecorder(c))
 	critiquer := critique.NewManager(cfg, c, httpClient)
-	statuses := status.NewStore(c)
 	store := recipes.IO(c)
 	postJobs := recipes.PostRecipeJobs{recipes.NewRecipeImageGenerator(recipes.NewImageStore(imageCache), client), recipes.NewRecipeWineGenerator(c, client, staples)}
-	generator, err := recipes.NewGenerator(client, critiquer, staples, statuses, store, postJobs)
+	generator, err := recipes.NewGenerator(client, critiquer, staples, recipes.NoProgress{}, store, postJobs)
 	if err != nil {
 		return nil, fmt.Errorf("create campaign generator: %w", err)
 	}
 	return &service{
 		locations: locationStore, generator: generator, store: store,
-		statuses: statuses, wait: critiquer.Wait,
+		wait: critiquer.Wait,
 	}, nil
 }
 
@@ -115,18 +107,27 @@ func (s *service) generateLocation(ctx context.Context, c campaign, now time.Tim
 	ctx, cancel := context.WithTimeout(ctx, ai.FlexJobTimeout)
 	defer cancel()
 	locationID := c.Location.ID
-	loc, err := s.locations.GetLocationByID(ctx, locationID)
+	p, err := campaignParams(ctx, s.locations, locationID, now)
 	if err != nil {
-		return fmt.Errorf("hydrate location %s: %w", locationID, err)
+		return err
 	}
-	date, err := locations.StoreTime(ctx, now, loc)
-	if err != nil {
-		return fmt.Errorf("resolve store date for %s: %w", locationID, err)
-	}
-	if err := s.generate(ctx, recipes.DefaultParams(loc, date)); err != nil {
+	if err := s.generate(ctx, p); err != nil {
 		return fmt.Errorf("generate campaign for %s: %w", locationID, err)
 	}
 	return nil
+}
+
+// Campaign links must use the same store day and unpersonalized hash as the scheduled build.
+func campaignParams(ctx context.Context, stores advertisedLocationStore, locationID string, now time.Time) (*recipes.GeneratorParams, error) {
+	loc, err := stores.GetLocationByID(ctx, locationID)
+	if err != nil {
+		return nil, fmt.Errorf("hydrate location %s: %w", locationID, err)
+	}
+	date, err := locations.StoreTime(ctx, now, loc)
+	if err != nil {
+		return nil, fmt.Errorf("resolve store date for %s: %w", locationID, err)
+	}
+	return recipes.DefaultParams(loc, date), nil
 }
 
 func (s *service) generate(ctx context.Context, p *recipes.GeneratorParams) error {
@@ -138,17 +139,7 @@ func (s *service) generate(ctx context.Context, p *recipes.GeneratorParams) erro
 	if !errors.Is(err, cache.ErrNotFound) {
 		return fmt.Errorf("read campaign shopping list: %w", err)
 	}
-	if err := s.statuses.Start(ctx, hash, status.InitialMessage); err != nil {
-		return fmt.Errorf("start campaign status: %w", err)
-	}
-	err = s.prepare(ctx, p)
-	if err != nil {
-		if statusErr := s.statuses.Fail(ctx, hash, err); statusErr != nil {
-			return errors.Join(err, fmt.Errorf("record campaign failure: %w", statusErr))
-		}
-		return err
-	}
-	return nil
+	return s.prepare(ctx, p)
 }
 
 func (s *service) prepare(ctx context.Context, p *recipes.GeneratorParams) error {
@@ -163,7 +154,7 @@ func (s *service) prepare(ctx context.Context, p *recipes.GeneratorParams) error
 	if len(list.Recipes) == 0 {
 		return fmt.Errorf("campaign shopping list contains no recipes")
 	}
-	if err := s.store.SaveShoppingList(ctx, list, p.Hash()); err != nil {
+	if err := s.store.SaveShoppingList(ctx, list, p.Hash()); err != nil && !errors.Is(err, cache.ErrAlreadyExists) {
 		return fmt.Errorf("save campaign shopping list: %w", err)
 	}
 

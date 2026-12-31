@@ -20,11 +20,20 @@ type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func storefrontPage() *http.Response {
+	const body = `<input id="selectedSubId" value="test-period"><input value="test-location" id="currentLocId" />`
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
+}
+
 func TestPublicCatalog(t *testing.T) {
 	calls := 0
 	transport := transportFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
-		assert.Equal(t, http.MethodPost, r.Method, "catalog reads must not fetch the HTML page")
+		if r.Method == http.MethodGet {
+			assert.Equal(t, "/Products", r.URL.Path)
+			return storefrontPage(), nil
+		}
+		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Equal(t, "/api/ProductApi/getProducts", r.URL.Path)
 		assert.Equal(t, "application/json; charset=utf-8", r.Header.Get("Content-Type"))
 		var params map[string]string
@@ -35,11 +44,11 @@ func TestPublicCatalog(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body)), Header: make(http.Header)}, nil
 	})
 	original := &http.Client{Transport: transport}
-	c := NewClient(Storefront{BaseURL: "https://store.example", SubPeriodID: "test-period", LocationID: "test-location"}, original)
-	items, err := c.Fetch(t.Context(), Selection{CategoryIDs: []int{1230, 1232}})
+	c := NewClient(original)
+	items, err := c.Fetch(t.Context(), "https://store.example", Selection{CategoryIDs: []int{1230, 1232}})
 	require.NoError(t, err)
 	require.Len(t, items, 58)
-	assert.Equal(t, 1, calls)
+	assert.Equal(t, 2, calls)
 	assert.IsType(t, transport, original.Transport)
 	var rendered bytes.Buffer
 	require.NoError(t, ai.InputIngredientsToTSV(items, &rendered))
@@ -51,7 +60,7 @@ func TestPublicCatalog(t *testing.T) {
 		require.NotNil(t, item.PriceRegular)
 		assert.NotEmpty(t, item.Brand)
 	}
-	expanded, err := c.Fetch(t.Context(), Selection{CategoryIDs: []int{1230, 1232, 1222, 1225}, SubcategoryIDs: []int{1289}})
+	expanded, err := c.Fetch(t.Context(), "https://store.example", Selection{CategoryIDs: []int{1230, 1232, 1222, 1225}, SubcategoryIDs: []int{1289}})
 	require.NoError(t, err)
 	require.Len(t, expanded, 61)
 	rendered.Reset()
@@ -60,7 +69,7 @@ func TestPublicCatalog(t *testing.T) {
 		assert.Contains(t, rendered.String(), name)
 	}
 	assert.NotContains(t, rendered.String(), "Alo Tama Bodi Soup")
-	all, err := c.Fetch(t.Context(), Selection{})
+	all, err := c.Fetch(t.Context(), "https://store.example", Selection{})
 	require.NoError(t, err)
 	require.Len(t, all, 65)
 	rendered.Reset()
@@ -68,7 +77,7 @@ func TestPublicCatalog(t *testing.T) {
 	assert.Contains(t, rendered.String(), "Alo Tama Bodi Soup", "unfiltered catalog retains products outside the former selection for grading")
 	assert.Contains(t, rendered.String(), "Sparkling Rosé Wine", "staples retain wine too")
 	assert.Contains(t, rendered.String(), "Honey Cinnamon Cream Stout")
-	wines, err := c.Fetch(t.Context(), Selection{CategoryIDs: []int{1220}})
+	wines, err := c.Fetch(t.Context(), "https://store.example", Selection{CategoryIDs: []int{1220}})
 	require.NoError(t, err)
 	require.Len(t, wines, 3)
 	assert.Equal(t, "Sparkling Rosé Wine", wines[0].Description)
@@ -112,7 +121,10 @@ func TestCatalogFailures(t *testing.T) {
 		{name: "missing categories", catalog: `{"standard":[],"featured":[]}`, want: "missing category"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := NewClient(Storefront{BaseURL: "https://store.example", SubPeriodID: "test-period", LocationID: "test-location"}, &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+			c := NewClient(&http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodGet {
+					return storefrontPage(), nil
+				}
 				assert.Equal(t, http.MethodPost, r.Method)
 				status := http.StatusOK
 				if tc.status != 0 {
@@ -120,7 +132,7 @@ func TestCatalogFailures(t *testing.T) {
 				}
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(tc.catalog)), Header: make(http.Header)}, nil
 			})})
-			items, err := c.Fetch(t.Context(), Selection{CategoryIDs: []int{1230, 1232}})
+			items, err := c.Fetch(t.Context(), "https://store.example", Selection{CategoryIDs: []int{1230, 1232}})
 			require.ErrorContains(t, err, tc.want)
 			assert.Nil(t, items)
 		})
@@ -158,7 +170,10 @@ func TestSelectionAndPrices(t *testing.T) {
 
 func TestRetryAndCancellation(t *testing.T) {
 	posts := 0
-	c := NewClient(Storefront{BaseURL: "https://store.example", SubPeriodID: "test-period", LocationID: "test-location"}, &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+	c := NewClient(&http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet {
+			return storefrontPage(), nil
+		}
 		assert.Equal(t, http.MethodPost, r.Method)
 		posts++
 		var params map[string]string
@@ -172,14 +187,52 @@ func TestRetryAndCancellation(t *testing.T) {
 		require.NoError(t, err)
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body)), Header: make(http.Header)}, nil
 	})})
-	items, err := c.Fetch(t.Context(), Selection{CategoryIDs: []int{1230, 1232}})
+	items, err := c.Fetch(t.Context(), "https://store.example", Selection{CategoryIDs: []int{1230, 1232}})
 	require.NoError(t, err)
 	require.Len(t, items, 58)
 	assert.Equal(t, 2, posts)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	items, err = c.Fetch(ctx, Selection{CategoryIDs: []int{1230, 1232}})
+	items, err = c.Fetch(ctx, "https://store.example", Selection{CategoryIDs: []int{1230, 1232}})
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, items)
+}
+
+func TestCatalogRefreshesStorefrontDefaults(t *testing.T) {
+	pages := []string{
+		`<input id="currentLocId" value="8"><input id="selectedSubId" value="21">`,
+		`<input id="selectedSubId" value="22"><input value="9" id="currentLocId">`,
+		`<input id="currentLocId" value="9">`,
+	}
+	var posted []catalogRequest
+	client := NewClient(&http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		response := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
+		if r.Method == http.MethodGet {
+			require.NotEmpty(t, pages)
+			response.Body = io.NopCloser(strings.NewReader(pages[0]))
+			pages = pages[1:]
+			return response, nil
+		}
+		var params catalogRequest
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&params))
+		posted = append(posted, params)
+		body, err := os.ReadFile("testdata/catalog.json")
+		require.NoError(t, err)
+		response.Body = io.NopCloser(bytes.NewReader(body))
+		return response, nil
+	})})
+	const storeURL = "https://store.example"
+	for range 2 {
+		_, err := client.Fetch(t.Context(), storeURL, Selection{})
+		require.NoError(t, err)
+	}
+	items, err := client.Fetch(t.Context(), storeURL, Selection{})
+	require.ErrorContains(t, err, "selectedSubId")
+	assert.Nil(t, items)
+	require.Len(t, posted, 2)
+	assert.Equal(t, "21", posted[0].SubPeriodID)
+	assert.Equal(t, "8", posted[0].LocationID)
+	assert.Equal(t, "22", posted[1].SubPeriodID)
+	assert.Equal(t, "9", posted[1].LocationID)
 }

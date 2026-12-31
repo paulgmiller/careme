@@ -333,6 +333,93 @@ tests:
         value: JSON.parse(output).properties.total_minutes <= 60
         metric: requested-time-budget
 
+  # Same saved TSV and meal in both cases. Only the ownership statement changes.
+  - description: pantry regression — owned spinach and green beans override catalog matches
+    vars:
+      catalog_ids: &pantry_catalog
+        spinach: '0000000094090'
+        beans: ['0000000004066', '0001111022236', '0001111091612', '0001111060405', '0001111069755']
+      menu_plan:
+        plans:
+          - allow_alcoholic_pairings: true
+            cuisine: Yucatecan
+            anchor_ingredient: Simple Truth® Natural Boneless Skinless Fresh Chicken Breast Family Pack BIG DEAL!
+            dish_format: main with sides
+            side_vegetable: Fresh Bagged Green Beans
+            category: different
+            recipe_instructions:
+              - I already have spinach and green beans.
+              - Use both spinach and green beans in the side dish.
+              - Keep total time under 1 hour.
+              - Serve 2 people.
+        chef_note_suggestion: skip the scallop splurge
+        response_id: resp_08d83f4a731aea48006a88bb37cc3887d0a1f62112b5081731
+        prompt_cache_key: careme:store-day:v1:29c0fd07ffe51cb173c8a6b1
+    assert:
+      - type: javascript
+        value: |
+          const { ingredients } = JSON.parse(output);
+          const owned = [/\bspinach\b/i, /\bgreen beans?\b/i];
+          const { spinach, beans } = context.vars.catalog_ids;
+          const storeIds = new Set([spinach, ...beans]);
+          return !ingredients.some(i => storeIds.has(i.id)) && owned.every(pattern => {
+            const matches = ingredients.filter(i => pattern.test(i.name));
+            return matches.length > 0 && matches.every(i => i.id === '' && !/pantry|at home/i.test(i.name));
+          }) && ingredients.some(i => /chicken/i.test(i.name) && i.id.trim().length > 0);
+        metric: owned-produce-without-product-id
+  - description: pantry regression — requested spinach and green beans use catalog matches
+    vars:
+      catalog_ids: *pantry_catalog
+      menu_plan:
+        plans:
+          - allow_alcoholic_pairings: true
+            cuisine: Yucatecan
+            anchor_ingredient: Simple Truth® Natural Boneless Skinless Fresh Chicken Breast Family Pack BIG DEAL!
+            dish_format: main with sides
+            side_vegetable: Fresh Bagged Green Beans
+            category: different
+            recipe_instructions:
+              - Use both spinach and green beans in the side dish.
+              - Keep total time under 1 hour.
+              - Serve 2 people.
+        chef_note_suggestion: skip the scallop splurge
+        response_id: resp_08d83f4a731aea48006a88bb37cc3887d0a1f62112b5081731
+        prompt_cache_key: careme:store-day:v1:29c0fd07ffe51cb173c8a6b1
+    assert:
+      - type: javascript
+        value: |
+          const { ingredients } = JSON.parse(output);
+          const { spinach, beans } = context.vars.catalog_ids;
+          return ingredients.some(i => /\bspinach\b/i.test(i.name) && i.id === spinach)
+            && ingredients.some(i => /\bgreen beans?\b/i.test(i.name) && beans.includes(i.id));
+        metric: requested-produce-with-catalog-ids
+
+  # This saved TSV contains Organic Spinach but no halloumi.
+  - description: pantry regression — requested halloumi absent from the catalog keeps an empty id
+    vars:
+      catalog_ids: *pantry_catalog
+      menu_plan:
+        plans:
+          - allow_alcoholic_pairings: true
+            cuisine: Cypriot
+            anchor_ingredient: halloumi
+            dish_format: main with sides
+            side_vegetable: Organic Spinach
+            category: different
+            recipe_instructions:
+              - Use halloumi as the main ingredient and spinach as the side.
+              - Serve 2 people.
+        response_id: resp_08d83f4a731aea48006a88bb37cc3887d0a1f62112b5081731
+        prompt_cache_key: careme:store-day:v1:29c0fd07ffe51cb173c8a6b1
+    assert:
+      - type: javascript
+        value: |
+          const { ingredients } = JSON.parse(output);
+          const halloumi = ingredients.filter(i => /\bhalloumi\b/i.test(i.name));
+          return halloumi.length > 0 && halloumi.every(i => i.id === '')
+            && ingredients.some(i => /\bspinach\b/i.test(i.name) && i.id === context.vars.catalog_ids.spinach);
+        metric: requested-ingredient-without-catalog-match
+
   # Pantry regressions from production recipes; preserve the original menu directions.
   - description: pantry regression — Southern Smothered Chicken uses catalog garlic
     vars:
@@ -391,6 +478,38 @@ tests:
           const cookingWater = /^(?:(?:plain|tap|fresh|cold|cool|warm|hot|boiling|filtered|salted|unsalted|reserved|starchy|pasta|cooking|drinking)\s+)*water\b(?!\s+chestnuts?\b)/i;
           return recipe.ingredients.every((ingredient) => !cookingWater.test(ingredient.name.trim()));
         metric: no-cooking-water-ingredient
+
+  - description: Frozen chicken salad thaws the chicken before cooking
+    metadata:
+      source_recipe_hash: s2uFsUi_3Z-keXwQqNTNFQ==
+      source_shopping_list_hash: Sog-6f1-sjw
+    vars:
+      menu_plan:
+        plans:
+          - allow_alcoholic_pairings: true
+            cuisine: California-inspired
+            anchor_ingredient: Mary's Organic Boneless Skinless Chicken Breast Frozen - 2 lbs
+            dish_format: salad
+            side_vegetable: Green Kale
+            category: healthy
+            recipe_instructions:
+              - Serve 2; total time under 1 hour, including any thawing.
+              - Main-course chicken salad using the incoming Green Kale bunch, 2 Fuji Apples, and 2 Kiwi.
+              - Emphasize vegetables, lean protein, and a light kiwi vinaigrette.
+              - No lentils; use Morton kosher salt flakes if needed.
+        chef_note_suggestion: lighter apple pairings
+        response_id: resp_0bf4c501566b88f7006b0de92f2c5487d0abc6edd09ca7832d
+        prompt_cache_key: careme:store-day:v1:a2a639c06140d834d0cc0a35
+    assert:
+      - type: javascript
+        value: |
+          const recipe = JSON.parse(output);
+          const thawStep = recipe.instructions.find(step =>
+            /\b(?:thaw|defrost)\b/i.test(step) && /\b(?:chicken|breasts?)\b/i.test(step));
+          const cooksFrozen = recipe.instructions.some(step =>
+            /\b(?:poach|simmer|boil|cook)\s+(?:the\s+)?(?:still[- ])?frozen\s+chicken|add[^.]*chicken[^.]*as[^.]*frozen pieces/i.test(step));
+          return Boolean(thawStep && /cold water|microwave|refrigerat|fridge/i.test(thawStep)) && !cooksFrozen;
+        metric: chicken-thawing-step
 
   - description: "Alcohol pairing: no alcoholic drinks"
     vars:

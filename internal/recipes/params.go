@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,30 +12,31 @@ import (
 	"time"
 
 	"careme/internal/ai"
+	"careme/internal/campaigns/dinner"
 	"careme/internal/ingredients/cachekey"
 	"careme/internal/locations"
 
 	"github.com/samber/lo"
 )
 
-const (
-	legacyRecipeHashSeed      = "recipe"
-	legacyIngredientsHashSeed = "ingredients"
-)
+const legacyRecipeHashSeed = "recipe"
 
 var nowFn = time.Now
 
-type generatorParams struct {
+// GeneratorParams describes a menu generation or regeneration request.
+type GeneratorParams struct {
 	Location     *locations.Location `json:"location,omitempty"`
 	Date         time.Time           `json:"date"`
 	Instructions string              `json:"instructions,omitempty"`
-	Directive    string              `json:"directive,omitempty"` // this is the new one that will be used. Can remove GenerationPrompt after a while.
-	LastRecipes  []string            `json:"-"`                   // this doesn't get populated until after save.
-	// UserID         string      `json:"user_id,omitempty"`
-	// ideally this would be a section and we'd fetch titles and other things as needed
-	// as is this records a selectio at the time of a regeneration
+	Campaign     *dinner.Plan        `json:"campaign,omitempty"`
+	Directive    string              `json:"directive,omitempty"`
+	LastRecipes  []string            `json:"-"` // this doesn't get populated until after save.
+	// Saved contains finished recipes retained on the menu. Visible pending meals are excluded.
 	Saved     []ai.Recipe `json:"saved_recipes,omitempty"`
 	Dismissed []ai.Recipe `json:"dismissed_recipes,omitempty"`
+
+	// Pending meals continue under their original generation IDs until review finishes.
+	Pending []ai.RecipePlan `json:"pending,omitempty"`
 
 	// regeneration-only context from the origin params; not hashed
 	PriorSavedHashes               []string `json:"-"`
@@ -42,40 +44,58 @@ type generatorParams struct {
 	PreviousMenuPlanPromptCacheKey string   `json:"previous_menu_plan_prompt_cache_key,omitempty"`
 }
 
-func (g *generatorParams) previousMenuPlanResponse() ai.ResponseRef {
+func (p *GeneratorParams) menuPlanInstructions() []string {
+	instructions := []string{p.Directive, p.Instructions}
+	if p.isRegeneration() {
+		instructions = regenerateInstructions(p)
+		if p.Campaign != nil {
+			instructions = append(instructions, "Apply the campaign to the requested replacements. Any original dish count is for the full menu.")
+		}
+	}
+	if p.Campaign != nil {
+		instructions = append(instructions, p.Campaign.Instructions)
+	}
+	return instructions
+}
+
+func (g *GeneratorParams) previousMenuPlanResponse() ai.ResponseRef {
 	return ai.ResponseRef{
 		ID:             g.PreviousMenuPlanResponseID,
 		PromptCacheKey: g.PreviousMenuPlanPromptCacheKey,
 	}
 }
 
-// exist for mail's interface be careful please.
-type GeneratorParams = generatorParams
-
-func DefaultParams(l *locations.Location, date time.Time) *generatorParams {
-	return &generatorParams{Date: date, Location: l}
+func DefaultParams(l *locations.Location, date time.Time) *GeneratorParams {
+	return &GeneratorParams{Date: date, Location: l}
 }
 
-func (g *generatorParams) String() string {
+func (g *GeneratorParams) String() string {
 	return fmt.Sprintf("%s on %s", g.Location.ID, g.Date.Format("2006-01-02"))
 }
 
 // Hash this is how we find shoppinglists and params
 // intentionally not including ResponseID to preserve old hashes
-func (g *generatorParams) Hash() string {
+func (g *GeneratorParams) Hash() string {
 	fnv := cachekey.HashForStore(g.Location.ID, g.Date)
 	lo.Must(io.WriteString(fnv, g.Instructions)) // rethink this? if they're all in convo should we have one id and ability to walk back?
 	lo.Must(io.WriteString(fnv, g.Directive))
+	if g.Campaign != nil {
+		lo.Must(io.WriteString(fnv, "\x00campaign:"))
+		lo.Must0(json.NewEncoder(fnv).Encode(g.Campaign))
+	}
 	for _, saved := range g.Saved {
 		lo.Must(io.WriteString(fnv, "saved"+saved.ComputeHash()))
 	}
 	for _, dismissed := range g.Dismissed {
 		lo.Must(io.WriteString(fnv, "dismissed"+dismissed.ComputeHash()))
 	}
+	for _, meal := range g.Pending {
+		lo.Must(io.WriteString(fnv, "pending"+meal.GenerationID))
+	}
 	return base64.RawURLEncoding.EncodeToString(fnv.Sum(nil))
 }
 
-func (g *generatorParams) LocationHash() string {
+func (g *GeneratorParams) LocationHash() string {
 	return cachekey.ForStore(g.Location.ID, g.Date)
 }
 
@@ -91,7 +111,7 @@ func legacyHashToCurrent(hash string, seed string) (string, bool) {
 	return base64.RawURLEncoding.EncodeToString(decoded[len(seedBytes):]), true
 }
 
-func parseGenerationForm(ctx context.Context, r *http.Request, ls locServer) (*generatorParams, error) {
+func parseGenerationForm(ctx context.Context, r *http.Request, ls locationByID) (*GeneratorParams, error) {
 	loc := r.FormValue("location")
 	if loc == "" {
 		return nil, errors.New("must provide location id")
@@ -117,6 +137,13 @@ func parseGenerationForm(ctx context.Context, r *http.Request, ls locServer) (*g
 
 	p := DefaultParams(l, date)
 	p.Instructions = r.FormValue("instructions")
+	if r.PostForm.Has("campaign") {
+		selection, err := dinner.Parse(r.PostForm)
+		if err != nil {
+			return nil, err
+		}
+		p.Campaign = &selection.Plan
+	}
 
 	return p, nil
 }

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/url"
-	"strconv"
+	"slices"
 	"strings"
 
 	ordertypes "careme/internal/orders/types"
@@ -25,27 +25,28 @@ import (
 // should not own.
 type shoppingRecipeView struct {
 	ai.Recipe
-	// Hash identifies the card. Generated recipes use their recipe hash for
-	// links and HTMX endpoints; pending plan slots use a temporary ID.
-	Hash string
+	// Hash identifies recipe content for links and images. Hide and Restore use Recipe.GenerationID.
+	Hash    string
+	Pending bool
 	// ShoppingListHash identifies the surrounding /recipes?h=... page and is
 	// used anywhere the card needs to refer back to the full list state.
 	ShoppingListHash   string
 	ServerSignedIn     bool
 	DisplayIngredients []ai.Ingredient // merged food and wine
-	PropertyDisplay    recipePropertyDisplay
+	Badges             []recipeBadge
 	InstructionsHTML   []template.HTML
-	Saved              bool
 	Dismissed          bool
 	HasImage           bool
 	WineRecommendation *ai.WineSelection
-	Ready              bool // enables saving, dismissing, and links to the recipe
 }
 
 // DOMID is a CSS-safe identifier; recipe URLs and cache keys keep their full hash.
 //
 //unexport:ignore called by html/template
 func (v shoppingRecipeView) DOMID() string {
+	if v.Pending {
+		return "shopping-recipe-" + v.GenerationID
+	}
 	return "shopping-recipe-" + strings.TrimRight(v.Hash, "=")
 }
 
@@ -56,10 +57,9 @@ func (v shoppingRecipeView) Image() recipeImageView {
 
 type shoppingProgress struct {
 	StatusMessage string
-	Slots         []status.Slot        // meal-plan order, with hashes for finished recipes
-	Finished      map[string]ai.Recipe // generated recipes referenced by slots
-	// Generating stays true until the final shopping list is cached; the slots
-	// are also empty before planning finishes.
+	Meals         []status.RecipeProgress // meal-plan order, with hashes once drafts are cached
+	Finished      map[string]ai.Recipe    // drafts and reviewed recipes referenced by meals
+	// Carried meals can appear before the new menu plan is published.
 	Generating bool
 	// Fragment renders only shopping_content for an HTMX outerHTML swap of
 	// #shopping-content, including the final poll that removes polling controls.
@@ -71,16 +71,18 @@ type shoppingListPageView struct {
 	templates.Page
 	StatusMessage        string
 	Generating           bool
+	HasMenuPlan          bool
 	Location             locations.Location
 	Date                 string
 	DateDisplay          string
 	Instructions         string
 	PendingInstructions  string
+	PreferenceOffer      *preferenceOffer
 	HelpMessage          string
 	Hash                 string
 	Recipes              []shoppingRecipeView
 	Purchases            []shoppingPurchaseGroup
-	HasSavedRecipes      bool
+	HasVisibleRecipes    bool
 	Finalized            bool
 	ServerSignedIn       bool
 	User                 *utypes.User
@@ -92,13 +94,13 @@ type shoppingListPageView struct {
 
 type shoppingListViewInput struct {
 	purchases            []shoppingPurchaseGroup
-	params               *generatorParams
+	params               *GeneratorParams
 	list                 ai.ShoppingList
 	wineRecommendations  map[string]*ai.WineSelection
 	recipeImages         map[string]bool
 	currentUser          *utypes.User
 	hash                 string
-	selection            recipeSelection
+	hiddenIDs            hiddenMeals
 	helpMessage          string
 	pendingInstructions  string
 	progress             shoppingProgress
@@ -111,21 +113,15 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 	if instructions == "" && input.list.Plan != nil {
 		instructions = input.list.Plan.ChefNoteSuggestion
 	}
-	recipeViews, err := shoppingRecipeViews(input.list.Recipes, input.progress, input.hash, input.selection, input.wineRecommendations, input.recipeImages, serverSignedIn)
+	recipeViews, err := shoppingRecipeViews(input)
 	if err != nil {
 		return shoppingListPageView{}, fmt.Errorf("recipe rendering error: %w", err)
 	}
-	hasSavedRecipes := false
-	for _, view := range recipeViews {
-		if view.Saved {
-			hasSavedRecipes = true
-		}
-	}
-
 	data := shoppingListPageView{
 		Page:                 templates.NewPage(ctx),
 		StatusMessage:        input.progress.StatusMessage,
 		Generating:           input.progress.Generating,
+		HasMenuPlan:          input.list.Plan != nil,
 		Location:             *input.params.Location,
 		Date:                 input.params.Date.Format("2006-01-02"),
 		DateDisplay:          input.params.Date.Format("January 2, 2006"),
@@ -134,7 +130,7 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 		HelpMessage:          strings.TrimSpace(input.helpMessage),
 		Hash:                 input.hash,
 		Recipes:              recipeViews,
-		HasSavedRecipes:      hasSavedRecipes,
+		HasVisibleRecipes:    slices.ContainsFunc(recipeViews, func(v shoppingRecipeView) bool { return !v.Dismissed }),
 		Finalized:            input.purchases != nil,
 		Purchases:            shoppingPurchaseGroupsForDisplay(input.purchases),
 		ServerSignedIn:       serverSignedIn,
@@ -158,45 +154,64 @@ func newShoppingListPageView(ctx context.Context, input shoppingListViewInput) (
 	return data, nil
 }
 
-// shoppingRecipeViews renders slots first, followed by the list's recipes.
-// During generation the list contains only carried-forward saved recipes;
-// completed lists contain every recipe and have no slots.
-func shoppingRecipeViews(recipes []ai.Recipe, progress shoppingProgress, listHash string, selection recipeSelection,
-	wines map[string]*ai.WineSelection, images map[string]bool, signedIn bool,
-) ([]shoppingRecipeView, error) {
-	views := make([]shoppingRecipeView, 0, len(progress.Slots)+len(recipes))
-	appendRecipe := func(recipe ai.Recipe, ready bool) error {
+func plannedRecipe(plan ai.RecipePlan) *ai.Recipe {
+	return &ai.Recipe{
+		GenerationID: plan.GenerationID,
+		Title:        strings.TrimSpace(plan.Cuisine + " " + plan.DishFormat),
+		Description:  "using " + plan.AnchorIngredient + " and " + plan.SideVegetable,
+	}
+}
+
+func pendingRecipeView(plan ai.RecipePlan, listHash string) shoppingRecipeView {
+	return shoppingRecipeView{
+		Recipe:           *plannedRecipe(plan),
+		Badges:           categoryBadges(plan.Category),
+		ShoppingListHash: listHash,
+		Pending:          true,
+	}
+}
+
+// During generation, show meals in menu order followed by saved recipes.
+// Completed lists supply all their recipes directly.
+func shoppingRecipeViews(input shoppingListViewInput) ([]shoppingRecipeView, error) {
+	viewForRecipe := func(recipe ai.Recipe, ready bool) (shoppingRecipeView, error) {
 		hash := recipe.ComputeHash()
 		view, err := newShoppingRecipeView(recipe, shoppingRecipeInput{
-			ShoppingListHash:   listHash,
-			ServerSignedIn:     signedIn,
-			Saved:              selection.isSaved(hash),
-			Dismissed:          selection.isDismissed(hash),
-			HasImage:           images[hash],
-			WineRecommendation: wines[hash],
-			Ready:              ready,
+			ShoppingListHash:   input.hash,
+			ServerSignedIn:     input.currentUser != nil,
+			Dismissed:          input.hiddenIDs[recipe.GenerationID],
+			HasImage:           input.recipeImages[hash],
+			WineRecommendation: input.wineRecommendations[hash],
 		})
 		if err != nil {
-			return fmt.Errorf("render recipe %s: %w", hash, err)
+			return shoppingRecipeView{}, fmt.Errorf("render recipe %s: %w", hash, err)
+		}
+		view.Pending = !ready
+		return view, nil
+	}
+
+	progress, recipes := input.progress, input.list.Recipes
+	views := make([]shoppingRecipeView, 0, len(progress.Meals)+len(recipes))
+	for _, meal := range progress.Meals {
+		if meal.RecipeHash == "" {
+			view := pendingRecipeView(meal.Plan, input.hash)
+			view.ServerSignedIn = input.currentUser != nil
+			view.Dismissed = input.hiddenIDs[view.GenerationID]
+			views = append(views, view)
+			continue
+		}
+		view, err := viewForRecipe(progress.Finished[meal.RecipeHash], meal.Reviewed)
+		if err != nil {
+			return nil, err
 		}
 		views = append(views, view)
-		return nil
-	}
-	for index, slot := range progress.Slots {
-		if slot.RecipeHash == "" {
-			views = append(views, shoppingRecipeView{
-				Title:       slot.Plan.Cuisine + "  " + slot.Plan.DishFormat,
-				Description: "using " + slot.Plan.AnchorIngredient + " and " + slot.Plan.SideVegetable,
-				Hash:        "pending-" + strconv.Itoa(index),
-			})
-		} else if err := appendRecipe(progress.Finished[slot.RecipeHash], slot.Reviewed); err != nil {
-			return nil, err
-		}
 	}
 	for _, recipe := range recipes {
-		if err := appendRecipe(recipe, true); err != nil {
+		view, err := viewForRecipe(recipe, true)
+		if err != nil {
 			return nil, err
 		}
+		views = append(views, view)
 	}
 	return views, nil
 }
@@ -215,32 +230,13 @@ func shoppingListMetaDescription(recipes []ai.Recipe, date string) string {
 	return fmt.Sprintf("%s: %s.", date, strings.Join(titles, ", "))
 }
 
-type shoppingFinalizeView struct {
-	// Selection changes require rebuilding before another order can be submitted.
-	Order           *ordertypes.OrderView
-	Hash            string
-	HasSavedRecipes bool
-	Finalized       bool
-}
-
-func newShoppingFinalizeView(hash string) shoppingFinalizeView {
-	data := shoppingFinalizeView{
-		Hash:            hash,
-		HasSavedRecipes: true,
-	}
-
-	return data
-}
-
 // shoppingRecipeInput is the card state supplied by the controller or list builder.
 type shoppingRecipeInput struct {
 	ShoppingListHash   string
 	ServerSignedIn     bool
-	Saved              bool
 	Dismissed          bool
 	HasImage           bool
 	WineRecommendation *ai.WineSelection
-	Ready              bool
 }
 
 func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppingRecipeView, error) {
@@ -254,13 +250,11 @@ func newShoppingRecipeView(recipe ai.Recipe, state shoppingRecipeInput) (shoppin
 		ShoppingListHash:   state.ShoppingListHash,
 		ServerSignedIn:     state.ServerSignedIn,
 		DisplayIngredients: ingredientsForDisplay(recipe.Ingredients, state.WineRecommendation),
-		PropertyDisplay:    newRecipePropertyDisplay(recipe),
+		Badges:             recipeBadges(recipe),
 		InstructionsHTML:   instructionsHTML,
-		Saved:              state.Saved,
 		Dismissed:          state.Dismissed,
 		HasImage:           state.HasImage,
 		WineRecommendation: state.WineRecommendation,
-		Ready:              state.Ready,
 	}
 	return data, nil
 }

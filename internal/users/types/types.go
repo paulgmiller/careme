@@ -9,6 +9,12 @@ import (
 	"time"
 )
 
+// RecipeCooldownWindow is how long saves and dismissals discourage repeating a dish.
+const (
+	RecipeCooldownWindow = 8 * 24 * time.Hour
+	CookedCooldownWindow = 14 * 24 * time.Hour
+)
+
 type Recipe struct {
 	Title     string    `json:"id"`
 	Hash      string    `json:"hash"`
@@ -30,12 +36,25 @@ type User struct {
 	CreatedAt        time.Time      `json:"created_at"`
 	PartnerID        string         `json:"partner_id,omitempty"`
 	PendingPartnerID string         `json:"pending_partner_id,omitempty"`
+	DismissedRecipes []Recipe       `json:"dismissed_recipes,omitempty"`
 	LastRecipes      []Recipe       `json:"last_recipes,omitempty"`
 	FavoriteStore    string         `json:"favorite_store,omitempty"`
 	ShoppingDay      string         `json:"shopping_day,omitempty"`
 	MailOptIn        bool           `json:"mail_opt_in,omitempty"`
 	Directive        string         `json:"directive,omitempty"`
 	ShoppingLists    []ShoppingList `json:"shopping_lists,omitempty"`
+}
+
+// RecordRecipe updates the profile in memory so a whole menu can be saved in one write.
+func (u *User) RecordRecipe(recipe Recipe, saved bool) {
+	matches := func(r Recipe) bool { return r.Hash == recipe.Hash }
+	u.LastRecipes = slices.DeleteFunc(u.LastRecipes, matches)
+	u.DismissedRecipes = slices.DeleteFunc(u.DismissedRecipes, matches)
+	if saved {
+		u.LastRecipes = append(u.LastRecipes, recipe)
+	} else {
+		u.DismissedRecipes = append(u.DismissedRecipes, recipe)
+	}
 }
 
 // need to take a look up to location cache?

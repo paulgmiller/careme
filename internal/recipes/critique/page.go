@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"html/template"
-	"log/slog"
 	"net/http"
 
 	"careme/internal/ai"
 	"careme/internal/cache"
+	"careme/internal/httpx"
 	"careme/internal/seasons"
 	"careme/internal/templates"
 )
@@ -39,8 +39,7 @@ func CritiquePage(s store, rio recipeio) http.Handler {
 				http.Error(w, "critique not found", http.StatusNotFound)
 				return
 			}
-			slog.ErrorContext(r.Context(), "failed to load recipe critique", "hash", hash, "error", err)
-			http.Error(w, "unable to load critique", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "unable to load critique", "step", "load recipe critique", "hash", hash)
 			return
 		}
 
@@ -66,8 +65,7 @@ func CritiquePage(s store, rio recipeio) http.Handler {
 			Style:           seasons.GetCurrentStyle(),
 			RecipeCritique:  *cachedCritique,
 		}); err != nil {
-			slog.ErrorContext(r.Context(), "failed to render recipe critique page", "hash", hash, "error", err)
-			http.Error(w, "unable to render critique", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "unable to render critique", "step", "render recipe critique page", "hash", hash)
 			return
 		}
 	})

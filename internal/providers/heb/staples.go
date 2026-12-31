@@ -42,7 +42,7 @@ const (
 	seafoodStapleLimit = 60
 )
 
-var defaultHEBStaplesSignature = lo.Must(json.Marshal(stapleCategories()))
+var defaultHEBStaplesSignature = "heb-full-display-name-v1/" + string(lo.Must(json.Marshal(stapleCategories())))
 
 type stapleCategory struct {
 	Name     string
@@ -61,7 +61,7 @@ type identityProvider struct{}
 
 func (p identityProvider) HashForStore(locationID string, date time.Time) hash.Hash {
 	date = cachekey.StoreDay(date)
-	return cachekey.NewHash(locationID, date, string(defaultHEBStaplesSignature))
+	return cachekey.NewHash(locationID, date, defaultHEBStaplesSignature)
 }
 
 type staplesProvider struct {
@@ -191,7 +191,7 @@ func productToIngredient(product product, category stapleCategory) ai.InputIngre
 
 	return ai.NormalizeInputIngredient(ai.InputIngredient{
 		ProductID:    product.ID,
-		Description:  product.DisplayName,
+		Description:  product.FullDisplayName,
 		Size:         product.Size,
 		Brand:        brand,
 		Categories:   categories,

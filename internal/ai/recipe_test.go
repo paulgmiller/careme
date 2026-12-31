@@ -62,6 +62,8 @@ func TestRecipeComputeHash(t *testing.T) {
 		t.Fatalf("Hash changed by json marshalling: %s", hash1)
 	}
 
+	recipe.GenerationID = "plan"
+	recipe.PlanCategory = MealCategoryFancy
 	recipe.OriginHash = "somehashvalue"
 	recipe.ParentHash = "parenthashvalue"
 
@@ -168,9 +170,10 @@ func TestRecipeSerializesMarkdownInstructions(t *testing.T) {
 	}
 }
 
-func TestRecipeSchemaLeavesServerOwnedIngredientFieldsOut(t *testing.T) {
+func TestRecipeSchemaLeavesServerOwnedFieldsOut(t *testing.T) {
 	client := NewClient(testAIConfig(config.DefaultRecipeModel), nil, nil)
 	properties := schemaProperties(t, client.recipeSchema)
+	assert.NotContains(t, properties, "plan_category")
 	ingredients := schemaObject(t, properties["ingredients"])
 	items := schemaObject(t, ingredients["items"])
 	ingredientProperties := schemaProperties(t, items)
@@ -270,7 +273,8 @@ func TestSystemMessageRequiresPrepFirstAndTotalTiming(t *testing.T) {
 		"Do not use HTML or other Markdown.",
 		"later steps should refer to that component by name without restating its ingredients or their amounts",
 		"set id to the exact ProductId",
-		"Ingredients explicitly requested by the user are also allowed when absent from the TSV",
+		`Set id to "" when the user says they already have an ingredient, even if it appears in the TSV.`,
+		"Choose ingredients from the TSV except for items already on hand, common pantry staples, and requested items missing from the TSV.",
 		"Set quantity to the total amount needed across the entire recipe",
 		"Every time a step first uses an ingredient, including a pantry ingredient, state its exact amount in the prose or a bullet.",
 		"When an ingredient is divided among steps, the step amounts must add up to the total quantity in ingredients.",

@@ -10,13 +10,13 @@ import (
 	"careme/internal/locations"
 )
 
-func TestFormatShoppingListHTML_ContainsAddHideAndDetailsButtons(t *testing.T) {
+func TestFormatShoppingListHTML_ContainsHideAndDetailsButtons(t *testing.T) {
 	t.Parallel()
 	// Create a shopping list with multiple recipes
 	multiRecipeList := ai.ShoppingList{
 		Recipes: []ai.Recipe{
 			{
-				Title:       "Recipe One",
+				Title: "Recipe One", GenerationID: "one",
 				Description: "First recipe",
 				Ingredients: []ai.Ingredient{
 					{Name: "ingredient1", Quantity: "1 cup", Price: "2.00"},
@@ -26,7 +26,7 @@ func TestFormatShoppingListHTML_ContainsAddHideAndDetailsButtons(t *testing.T) {
 				DrinkPairing: "Water",
 			},
 			{
-				Title:       "Recipe Two",
+				Title: "Recipe Two", GenerationID: "two",
 				Description: "Second recipe",
 				Ingredients: []ai.Ingredient{
 					{Name: "ingredient2", Quantity: "2 cups", Price: "3.00"},
@@ -41,21 +41,14 @@ func TestFormatShoppingListHTML_ContainsAddHideAndDetailsButtons(t *testing.T) {
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
 	p := DefaultParams(&loc, time.Now())
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, multiRecipeList, true, recipeSelection{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, multiRecipeList, true, hiddenMeals{}, w)
 	html := assertHTTPSuccess(t, w)
 
 	// Verify HTML is valid
 	isValidHTML(t, html)
 
-	if !strings.Contains(html, `hx-post="/recipe/`) || !strings.Contains(html, `/save"`) {
-		t.Error("HTML should contain HTMX save action")
-	}
-	if !strings.Contains(html, `hx-post="/recipe/`) || !strings.Contains(html, `/dismiss"`) {
-		t.Error("HTML should contain HTMX dismiss action")
-	}
-
-	if !strings.Contains(html, `Add`) {
-		t.Error("HTML should contain Add label text")
+	if strings.Contains(html, `/save"`) || !strings.Contains(html, `/hide?h=`) {
+		t.Error("expected only Hide on visible meals")
 	}
 	if !strings.Contains(html, `Hide`) {
 		t.Error("HTML should contain Hide label text")
@@ -76,16 +69,9 @@ func TestFormatShoppingListHTML_ContainsAddHideAndDetailsButtons(t *testing.T) {
 	if !strings.Contains(html, `Build Shopping List`) {
 		t.Error("HTML should contain Build Shopping List button")
 	}
-	if !strings.Contains(html, `disabled`) {
-		t.Error("HTML should disable finalize button when no recipes are saved")
+	if !strings.Contains(html, `/finalize"`) {
+		t.Error("Build should be enabled by default")
 	}
-	if strings.Contains(html, `/finalize"`) {
-		t.Error("HTML should not wire finalize endpoint when button is disabled")
-	}
-	if !strings.Contains(html, `Add at least one recipe to assemble your shopping list.`) {
-		t.Error("HTML should explain how to enable finalize button")
-	}
-
 	if !strings.Contains(html, `/recipes/`) || !strings.Contains(html, `/regenerate"`) {
 		t.Error("HTML should submit regenerate with POST endpoint")
 	}
@@ -117,7 +103,7 @@ func TestShoppingRecipeDetailsRequireIngredientsOrInstructions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p := DefaultParams(&locations.Location{ID: "70000001", Name: "Store"}, time.Now())
 			w := httptest.NewRecorder()
-			formatShoppingListHTMLForTest(t.Context(), p, ai.ShoppingList{Recipes: []ai.Recipe{tt.recipe}}, true, recipeSelection{}, w)
+			formatShoppingListHTMLForTest(t.Context(), p, ai.ShoppingList{Recipes: []ai.Recipe{tt.recipe}}, true, hiddenMeals{}, w)
 			html := assertHTTPSuccess(t, w)
 			if got := strings.Contains(html, `onclick="var d=this.closest('article').querySelector('details');`); got != tt.details {
 				t.Errorf("Details button present = %t, want %t", got, tt.details)
@@ -129,76 +115,12 @@ func TestShoppingRecipeDetailsRequireIngredientsOrInstructions(t *testing.T) {
 	}
 }
 
-func TestFormatShoppingListHTML_EnablesFinalizeWhenRecipeSaved(t *testing.T) {
-	t.Parallel()
-	listWithSavedRecipe := ai.ShoppingList{
-		Recipes: []ai.Recipe{
-			{
-				Title:       "Saved Recipe",
-				Description: "Saved recipe",
-				Ingredients: []ai.Ingredient{{Name: "ingredient1", Quantity: "1 cup", Price: "2.00"}},
-				Instructions: []string{
-					"Step 1",
-				},
-				Health:       "Healthy",
-				DrinkPairing: "Water",
-			},
-		},
-	}
-
-	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
-	p := DefaultParams(&loc, time.Now())
-	selection := recipeSelection{SavedHashes: []string{listWithSavedRecipe.Recipes[0].ComputeHash()}}
-	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, listWithSavedRecipe, true, selection, w)
-	html := assertHTTPSuccess(t, w)
-
-	if !strings.Contains(html, `hx-post="/recipes/`) || !strings.Contains(html, `/finalize"`) {
-		t.Error("HTML should submit finalize with HTMX POST when a recipe is saved")
-	}
-	if !strings.Contains(html, `/dismiss"`) {
-		t.Error("added recipe should show a hide action")
-	}
-	if strings.Contains(html, `/save"`) {
-		t.Error("added recipe should not show an active add action")
-	}
-	if !strings.Contains(html, `✓ Added`) {
-		t.Error("added recipe should show added state")
-	}
-	if !strings.Contains(html, `aria-label="Recipe added"`) {
-		t.Error("added recipe should show added state as status text")
-	}
-	if !strings.Contains(html, `aria-label="Recipe added"
-        class="inline-flex items-center text-sm font-semibold text-action-green-700"`) {
-		t.Error("added recipe should show completed state as plain colored text")
-	}
-	if strings.Contains(html, `aria-label="Recipe added"
-        class="inline-flex items-center justify-center rounded-lg border`) {
-		t.Error("added recipe should show completed state as text, not a boxed chip")
-	}
-	if strings.Contains(html, `aria-disabled="true"`) {
-		t.Error("added recipe should not show completed state as a disabled button")
-	}
-	if strings.Contains(html, `<details class="space-y-4" open`) {
-		t.Error("saved recipe details should start collapsed")
-	}
-	if strings.Contains(html, `id="shopping-list-section"`) {
-		t.Error("shopping list should stay hidden until Build")
-	}
-	if strings.Contains(html, `id="finalize-help"`) {
-		t.Error("HTML should not render finalize helper text when button is enabled")
-	}
-	if !strings.Contains(html, `id="shopping-finalize-controls"`) {
-		t.Error("build shopping list controls should render for saved recipes")
-	}
-}
-
 func TestFormatShoppingListHTML_ShowsRestoreOnlyWhenRecipeHidden(t *testing.T) {
 	t.Parallel()
 	listWithDismissedRecipe := ai.ShoppingList{
 		Recipes: []ai.Recipe{
 			{
-				Title:        "Weeknight Noodles",
+				Title: "Weeknight Noodles", GenerationID: "noodles",
 				Description:  "Fast noodles",
 				Ingredients:  []ai.Ingredient{{Name: "noodles", Quantity: "1 pound", Price: "2.00"}},
 				Instructions: []string{"Step 1"},
@@ -210,15 +132,15 @@ func TestFormatShoppingListHTML_ShowsRestoreOnlyWhenRecipeHidden(t *testing.T) {
 
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
 	p := DefaultParams(&loc, time.Now())
-	selection := recipeSelection{DismissedHashes: []string{listWithDismissedRecipe.Recipes[0].ComputeHash()}}
+	hiddenIDs := hiddenMeals{listWithDismissedRecipe.Recipes[0].GenerationID: true}
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, listWithDismissedRecipe, true, selection, w)
+	formatShoppingListHTMLForTest(t.Context(), p, listWithDismissedRecipe, true, hiddenIDs, w)
 	html := assertHTTPSuccess(t, w)
 
-	if !strings.Contains(html, `/save"`) {
+	if !strings.Contains(html, `/restore?h=`) {
 		t.Error("hidden recipe should show a restore action")
 	}
-	if strings.Contains(html, `/dismiss"`) {
+	if strings.Contains(html, `/hide?h=`) {
 		t.Error("hidden recipe should not show an active hide action")
 	}
 	if !strings.Contains(html, `Restore`) {
@@ -238,7 +160,7 @@ func TestFormatShoppingListHTML_ShowsRestoreOnlyWhenRecipeHidden(t *testing.T) {
 	}
 }
 
-func TestFormatShoppingListHTML_SignedOutShowsSaveAction(t *testing.T) {
+func TestFormatShoppingListHTML_SignedOutShowsBuild(t *testing.T) {
 	t.Parallel()
 	list := ai.ShoppingList{
 		Recipes: []ai.Recipe{
@@ -256,7 +178,7 @@ func TestFormatShoppingListHTML_SignedOutShowsSaveAction(t *testing.T) {
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
 	p := DefaultParams(&loc, time.Now())
 	w := httptest.NewRecorder()
-	formatShoppingListHTMLForTest(t.Context(), p, list, false, recipeSelection{}, w)
+	formatShoppingListHTMLForTest(t.Context(), p, list, false, hiddenMeals{}, w)
 	html := assertHTTPSuccess(t, w)
 
 	if strings.Contains(html, `type="radio"`) {
@@ -268,11 +190,8 @@ func TestFormatShoppingListHTML_SignedOutShowsSaveAction(t *testing.T) {
 	if !strings.Contains(html, `Build Shopping List`) {
 		t.Error("HTML should contain finalize action text when signed out")
 	}
-	if !strings.Contains(html, `Add`) {
-		t.Error("HTML should contain add action text when signed out")
-	}
-	if !strings.Contains(html, `/save"`) {
-		t.Error("HTML should contain save endpoint when signed out")
+	if strings.Contains(html, `/save"`) {
+		t.Error("menu cards should never offer Save")
 	}
 	if strings.Contains(html, `Hide`) {
 		t.Error("HTML should not contain hide action text when signed out")

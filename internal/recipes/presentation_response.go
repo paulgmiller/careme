@@ -2,6 +2,7 @@ package recipes
 
 import (
 	"bytes"
+	"context"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -10,15 +11,15 @@ import (
 )
 
 // renderHTML commits HTML only after the complete view renders successfully.
-func renderHTML(w http.ResponseWriter, tmpl *template.Template, name string, view any) {
+func renderHTML(ctx context.Context, w http.ResponseWriter, tmpl *template.Template, name string, view any) {
 	var body bytes.Buffer
 	if err := tmpl.ExecuteTemplate(&body, name, view); err != nil {
-		http.Error(w, "render HTML: "+err.Error(), http.StatusInternalServerError)
+		httpx.InternalError(ctx, w, err, "failed to render HTML", "template", name)
 		return
 	}
 	httpx.SetHTMLContentType(w)
 	if _, err := body.WriteTo(w); err != nil {
 		// The response is already committed; a second HTTP response cannot repair it.
-		slog.Error("write HTML response", "error", err)
+		slog.ErrorContext(ctx, "write HTML response", "error", err)
 	}
 }

@@ -1,13 +1,11 @@
 package recipes
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -18,200 +16,98 @@ import (
 	"careme/internal/routing"
 	"careme/internal/templates"
 	utypes "careme/internal/users/types"
-
-	"github.com/samber/lo"
 )
 
 func (s *server) registerSelectionRoutes(mux routing.Registrar) {
-	mux.HandleFunc("POST /recipe/{hash}/save", s.handleSaveRecipe)
-	mux.HandleFunc("POST /recipe/{hash}/dismiss", s.handleDismissRecipe)
+	mux.HandleFunc("POST /recipe/{hash}/save", s.setProfileRecipe(false))
+	mux.HandleFunc("POST /recipe/{hash}/dismiss", s.setProfileRecipe(true))
+	mux.HandleFunc("POST /recipes/{meal}/hide", s.setHidden(true))
+	mux.HandleFunc("POST /recipes/{meal}/restore", s.setHidden(false))
 }
 
-func (s *server) handleSaveRecipe(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	if !httpx.IsHTMX(r) {
-		http.Error(w, "htmx request required", http.StatusBadRequest)
-		return
-	}
-	recipeHash := strings.TrimSpace(r.PathValue("hash"))
-	if recipeHash == "" {
-		http.Error(w, "missing recipe hash", http.StatusBadRequest)
-		return
-	}
-
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
-		return
-	}
-
-	shoppingListHash := strings.TrimSpace(r.FormValue(queryArgHash))
-	if shoppingListHash == "" {
-		http.Error(w, "recipe list hash not found", http.StatusBadRequest)
-		return
-	}
-	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
-	if err != nil {
-		if errors.Is(err, auth.ErrNoSession) {
-			returnTo := shoppingListArgs(map[string]string{
-				queryArgHash: shoppingListHash,
-			})
-			redirectToAccountRequired(w, r, auth.AccountRequiredAddRecipe, returnTo)
+func (s *server) setHidden(hidden bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		hash := strings.TrimSpace(r.URL.Query().Get(queryArgHash))
+		if !httpx.IsHTMX(r) || hash == "" {
+			http.Error(w, "shopping list required", http.StatusBadRequest)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load user for recipe save", "error", err)
-		http.Error(w, "unable to load account", http.StatusInternalServerError)
-		return
+		user, err := s.storage.FromRequest(ctx, r, s.clerk)
+		if errors.Is(err, auth.ErrNoSession) {
+			redirectHTMXToSignIn(w, r, shoppingListArgs(map[string]string{queryArgHash: hash}))
+			return
+		}
+		if err != nil {
+			httpx.InternalError(ctx, w, err, "unable to load account")
+			return
+		}
+		hiddenIDs, err := s.loadHiddenMeals(ctx, user.ID, hash)
+		if err != nil {
+			httpx.InternalError(ctx, w, err, "failed to load hidden meals")
+			return
+		}
+		id := r.PathValue("meal")
+		if hidden {
+			hiddenIDs[id] = true
+		} else {
+			delete(hiddenIDs, id)
+		}
+		if err := s.saveHiddenMeals(ctx, user.ID, hash, hiddenIDs); err != nil {
+			httpx.InternalError(ctx, w, err, "failed to update hidden meals")
+			return
+		}
+		s.showRecipes(w, r, hash, user)
 	}
-	recipe, err := s.saveRecipeForUser(ctx, currentUser, shoppingListHash, recipeHash)
-	if err != nil {
+}
+
+func (s *server) setProfileRecipe(saved bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		hash := strings.TrimSpace(r.PathValue("hash"))
+		if !httpx.IsHTMX(r) || hash == "" || r.ParseForm() != nil {
+			http.Error(w, "invalid recipe request", http.StatusBadRequest)
+			return
+		}
+		origin := strings.TrimSpace(r.FormValue(queryArgHash))
+		if origin == "" {
+			http.Error(w, "recipe list hash not found", http.StatusBadRequest)
+			return
+		}
+		user, err := s.storage.FromRequest(ctx, r, s.clerk)
+		if errors.Is(err, auth.ErrNoSession) {
+			returnTo := "/recipe/" + url.PathEscape(hash)
+			// Guests see Save, so explain why an account is required. Only signed-in
+			// users see Dismiss, so send them straight to sign-in if their session expired.
+			if saved {
+				redirectToAccountRequired(w, r, auth.AccountRequiredAddRecipe, returnTo)
+			} else {
+				redirectHTMXToSignIn(w, r, returnTo)
+			}
+			return
+		}
+		if err != nil {
+			httpx.InternalError(ctx, w, err, "unable to load account")
+			return
+		}
+		recipe, err := s.SingleFromCache(ctx, hash)
 		if errors.Is(err, cache.ErrNotFound) {
 			http.Error(w, "recipe not found", http.StatusNotFound)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to save recipe", "shoppingListHash", shoppingListHash, "recipe_hash", recipeHash, "error", err)
-		http.Error(w, "failed to save recipe", http.StatusInternalServerError)
-		return
-	}
-
-	if err := s.writeRecipeSelectionResponse(ctx, w, r, recipeHash, *recipe, shoppingListHash, true); err != nil {
-		slog.ErrorContext(ctx, "failed to render save response", "hash", recipeHash, "error", err)
-		http.Error(w, "failed to write response", http.StatusInternalServerError)
-	}
-}
-
-func (s *server) saveRecipeForUser(ctx context.Context, currentUser *utypes.User, shoppingListHash, recipeHash string) (*ai.Recipe, error) {
-	selection, err := s.loadRecipeSelection(ctx, currentUser.ID, shoppingListHash)
-	if err != nil {
-		return nil, fmt.Errorf("load recipe selection: %w", err)
-	}
-	selection.markSaved(recipeHash)
-	if err := s.saveRecipeSelection(ctx, currentUser.ID, shoppingListHash, selection); err != nil {
-		return nil, fmt.Errorf("save recipe selection: %w", err)
-	}
-
-	recipe, err := s.SingleFromCache(ctx, recipeHash)
-	if err != nil {
-		return nil, fmt.Errorf("load recipe: %w", err)
-	}
-	if err := s.saveRecipesToUserProfile(ctx, currentUser, *recipe); err != nil {
-		return nil, fmt.Errorf("save recipe to user profile: %w", err)
-	}
-
-	return recipe, nil
-}
-
-func (s *server) handleDismissRecipe(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	if !httpx.IsHTMX(r) {
-		http.Error(w, "htmx request required", http.StatusBadRequest)
-		return
-	}
-	recipeHash := strings.TrimSpace(r.PathValue("hash"))
-	if recipeHash == "" {
-		http.Error(w, "missing recipe hash", http.StatusBadRequest)
-		return
-	}
-
-	currentUser, err := s.storage.FromRequest(ctx, r, s.clerk)
-	if err != nil {
-		if errors.Is(err, auth.ErrNoSession) {
-			redirectToSignIn(w, r, http.StatusUnauthorized)
+		if err != nil {
+			httpx.InternalError(ctx, w, err, "failed to load recipe", "hash", hash)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load user for recipe dismiss", "error", err)
-		http.Error(w, "unable to load account", http.StatusInternalServerError)
-		return
-	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
-		return
-	}
-
-	selectionHash := strings.TrimSpace(r.FormValue(queryArgHash))
-	if selectionHash == "" {
-		http.Error(w, "recipe list hash not found", http.StatusBadRequest)
-		return
-	}
-	selection, err := s.loadRecipeSelection(ctx, currentUser.ID, selectionHash)
-	if err != nil {
-		slog.ErrorContext(ctx, "failed to load recipe selection for dismiss", "selection_hash", selectionHash, "error", err)
-		http.Error(w, "failed to dismiss recipe", http.StatusInternalServerError)
-		return
-	}
-	selection.markDismissed(recipeHash)
-	if err := s.saveRecipeSelection(ctx, currentUser.ID, selectionHash, selection); err != nil {
-		slog.ErrorContext(ctx, "failed to save recipe selection for dismiss", "selection_hash", selectionHash, "error", err)
-		http.Error(w, "failed to dismiss recipe", http.StatusInternalServerError)
-		return
-	}
-
-	if _, err := s.storage.RemoveRecipe(currentUser, recipeHash); err != nil {
-		slog.ErrorContext(ctx, "failed to remove recipe from storage", "hash", recipeHash, "error", err)
-		http.Error(w, "failed to dismiss recipe", http.StatusInternalServerError)
-		return
-	}
-
-	recipe, recipeErr := s.SingleFromCache(ctx, recipeHash)
-	if recipeErr != nil {
-		if errors.Is(recipeErr, cache.ErrNotFound) {
-			http.Error(w, "recipe not found", http.StatusNotFound)
+		if err := s.storage.SetRecipeSaved(user, userRecipe(*recipe), saved); err != nil {
+			httpx.InternalError(ctx, w, err, "failed to update recipe history", "hash", hash)
 			return
 		}
-		slog.ErrorContext(ctx, "failed to load recipe for dismiss response", "hash", recipeHash, "error", recipeErr)
-		http.Error(w, "failed to dismiss recipe", http.StatusInternalServerError)
-		return
-	}
-	if err := s.writeRecipeSelectionResponse(ctx, w, r, recipeHash, *recipe, selectionHash, false); err != nil {
-		slog.ErrorContext(ctx, "failed to render dismiss response", "hash", recipeHash, "error", err)
-		http.Error(w, "failed to write response", http.StatusInternalServerError)
-	}
-}
-
-func (s *server) writeRecipeSelectionResponse(ctx context.Context, w http.ResponseWriter, r *http.Request, recipeHash string, recipe ai.Recipe, shoppingListHash string, saved bool) error {
-	var response bytes.Buffer
-	if isSingleRecipeAction(r) {
-		if err := templates.Recipe.ExecuteTemplate(&response, "recipe_save_action", newRecipeSaveActionView(recipe, shoppingListHash, saved)); err != nil {
-			return fmt.Errorf("render recipe save action: %w", err)
+		if saved {
+			w.Header().Set("HX-Trigger", `{"careme:saved-recipes-changed":{},"careme:recipe-saved":{}}`)
 		}
-	} else {
-		if err := writeShoppingRecipeCard(&response, recipe, shoppingRecipeInput{
-			Saved:              saved,
-			Dismissed:          !saved,
-			ShoppingListHash:   shoppingListHash,
-			WineRecommendation: s.wineRecommendationForCard(ctx, recipeHash),
-			HasImage:           s.recipeImageExistsForCard(ctx, recipeHash),
-			ServerSignedIn:     true,
-			Ready:              true,
-		}); err != nil {
-			return fmt.Errorf("render shopping recipe card: %w", err)
-		}
-
-		// Can finalize after any adds.
-		if err := templates.ShoppingList.ExecuteTemplate(&response, "shopping_finalize_controls_response", newShoppingFinalizeView(shoppingListHash)); err != nil {
-			return fmt.Errorf("render shopping finalize controls: %w", err)
-		}
-
+		renderHTML(ctx, w, templates.Recipe, "recipe_save_action", newRecipeSaveActionView(*recipe, origin, saved))
 	}
-
-	httpx.SetHTMLContentType(w)
-	if saved {
-		w.Header().Set("HX-Trigger", `{"careme:saved-recipes-changed":{},"careme:recipe-saved":{}}`)
-	}
-	if _, err := w.Write(response.Bytes()); err != nil {
-		return fmt.Errorf("write recipe selection response: %w", err)
-	}
-	return nil
-}
-
-func (s *server) wineRecommendationForCard(ctx context.Context, recipeHash string) *ai.WineSelection {
-	wineRecommendation, err := s.wineFromCache(ctx, recipeHash)
-	if err != nil {
-		if !errors.Is(err, cache.ErrNotFound) {
-			slog.ErrorContext(ctx, "failed to load cached wine recommendation for recipe card render", "recipe_hash", recipeHash, "error", err)
-		}
-		return nil
-	}
-	return wineRecommendation
 }
 
 func (s *server) recipeImageExistsForCard(ctx context.Context, recipeHash string) bool {
@@ -223,45 +119,6 @@ func (s *server) recipeImageExistsForCard(ctx context.Context, recipeHash string
 	return exists
 }
 
-func isSingleRecipeAction(r *http.Request) bool {
-	return strings.EqualFold(strings.TrimSpace(r.FormValue("source")), "recipe")
-}
-
-// saveRecipesToUserProfile adds saved recipes to the user's profile
-func (s *server) saveRecipesToUserProfile(ctx context.Context, currentUser *utypes.User, recipe ai.Recipe) error {
-	if currentUser == nil {
-		return fmt.Errorf("invalid user")
-	}
-
-	// Check if the recipe already exists in the user's last recipes
-	hash := recipe.ComputeHash()
-
-	_, exists := lo.Find(currentUser.LastRecipes, func(r utypes.Recipe) bool {
-		return r.Hash == hash
-	})
-	if exists {
-		return nil
-	}
-	newRecipe := utypes.Recipe{
-		Title:     recipe.Title,
-		Hash:      hash,
-		CreatedAt: time.Now(),
-	}
-	currentUser.LastRecipes = append(currentUser.LastRecipes, newRecipe)
-
-	// etag mismatch fun!
-	if err := s.storage.Update(currentUser); err != nil {
-		return fmt.Errorf("failed to update user with saved recipes: %w", err)
-	}
-	slog.InfoContext(ctx, "added saved recipe to user profile", "title", recipe.Title)
-
-	return nil
-}
-
-func writeShoppingRecipeCard(writer io.Writer, recipe ai.Recipe, state shoppingRecipeInput) error {
-	view, err := newShoppingRecipeView(recipe, state)
-	if err != nil {
-		return fmt.Errorf("build shopping recipe card: %w", err)
-	}
-	return templates.ShoppingList.ExecuteTemplate(writer, "shopping_recipe_card", view)
+func userRecipe(recipe ai.Recipe) utypes.Recipe {
+	return utypes.Recipe{Title: recipe.Title, Hash: recipe.ComputeHash(), CreatedAt: time.Now()}
 }

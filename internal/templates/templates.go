@@ -43,7 +43,6 @@ var Home,
 	AccountRequired,
 	User,
 	ShoppingList,
-	MissingShoppingList,
 	Recipe,
 	Critique,
 	About,
@@ -72,7 +71,8 @@ func Init(config *config.Config) error {
 		"PublicOrigin":              func() string { return publicOrigin },
 		"SmallImage":                func(hash string) smallImage { return smallRecipeImage(publicOrigin, hash) },
 		"RecipeSaveConversion":      func() ConversionEvent { return recipeSaveConversion },
-		"SignInPath":                signInPath,
+		"SignInPath":                func(returnTo string) string { return authPath("/sign-in", returnTo) },
+		"SignUpPath":                func(returnTo string) string { return authPath("/sign-up", returnTo) },
 		"SignupCompletedConversion": func() ConversionEvent { return SignupCompletedConversion },
 		"AssetPath":                 func() string { return static.AssetPath },
 		"UserInitial":               userInitial,
@@ -88,7 +88,6 @@ func Init(config *config.Config) error {
 	AccountRequired = ensure(tmpls, "account_required.html")
 	User = ensure(tmpls, "user.html")
 	ShoppingList = ensure(tmpls, "shoppinglist.html")
-	MissingShoppingList = ensure(tmpls, "shoppinglist_missing.html")
 	Recipe = ensure(tmpls, "recipe.html")
 	Critique = ensure(tmpls, "critique.html")
 	About = ensure(tmpls, "about.html")
@@ -164,13 +163,13 @@ func ensure(templates *template.Template, name string) *template.Template {
 	return tmpl
 }
 
-func signInPath(returnTo string) string {
+func authPath(path, returnTo string) string {
 	returnTo = strings.TrimSpace(returnTo)
 	if returnTo == "" {
-		return "/sign-in"
+		return path
 	}
 	encoded := base64.RawURLEncoding.EncodeToString([]byte(returnTo))
-	return "/sign-in?return_to_b64=" + url.QueryEscape(encoded)
+	return path + "?return_to_b64=" + url.QueryEscape(encoded)
 }
 
 func userInitial(userEmail []string) string {

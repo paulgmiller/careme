@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"careme/internal/httpx"
+
 	ordertypes "careme/internal/orders/types"
 )
 
@@ -181,8 +183,7 @@ var page = template.Must(template.New("orders").Parse(`<!doctype html><html lang
 func (s *server) page(w http.ResponseWriter, r *http.Request) {
 	records, err := s.store.list(r.Context())
 	if err != nil {
-		slog.ErrorContext(r.Context(), "list stub transfers", "error", err)
-		http.Error(w, "Unable to load test orders.", 500)
+		httpx.InternalError(r.Context(), w, err, "Unable to load test orders.", "step", "list stub transfers")
 		return
 	}
 	var body bytes.Buffer
@@ -190,8 +191,7 @@ func (s *server) page(w http.ResponseWriter, r *http.Request) {
 		Name    string
 		Records []record
 	}{Name: loginName(r), Records: records}); err != nil {
-		slog.ErrorContext(r.Context(), "render stub transfers", "error", err)
-		http.Error(w, "Unable to render test orders.", 500)
+		httpx.InternalError(r.Context(), w, err, "Unable to render test orders.", "step", "render stub transfers")
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -111,6 +111,7 @@ func defaultStaples() []string {
 		"game-meats",
 		"rice-grains",
 		"pasta-noodles",
+		"dairy-eggs",
 	}
 }
 

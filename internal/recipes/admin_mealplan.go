@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"html/template"
-	"log/slog"
 	"net/http"
 	"strings"
 
 	"careme/internal/ai"
 	"careme/internal/cache"
+	"careme/internal/httpx"
 )
 
 type adminMealPlanPageData struct {
@@ -136,16 +136,14 @@ func AdminMealPlanPage(rio recipeio) http.Handler {
 				http.Error(w, "meal plan not found", http.StatusNotFound)
 				return
 			}
-			slog.ErrorContext(r.Context(), "failed to load admin meal plan page", "hash", hash, "error", err)
-			http.Error(w, "unable to load meal plan", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "unable to load meal plan", "step", "load admin meal plan page", "hash", hash)
 			return
 		}
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if err := adminMealPlanPageTmpl.Execute(w, data); err != nil {
-			slog.ErrorContext(r.Context(), "failed to render admin meal plan page", "hash", hash, "error", err)
-			http.Error(w, "unable to render meal plan", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "unable to render meal plan", "step", "render admin meal plan page", "hash", hash)
 			return
 		}
 	})

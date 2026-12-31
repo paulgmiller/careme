@@ -36,9 +36,9 @@ func (f *fakeEmbedder) EmbedIngredients(_ context.Context, texts []string) ([]ai
 func TestCacheIndependentOfGradesAndProductMetadata(t *testing.T) {
 	c := cache.NewInMemoryCache()
 	backend := &fakeEmbedder{version: "small/256/description-v1"}
-	service := New(c, backend)
+	service := newService(c, backend)
 	inputs := []ai.InputIngredient{{ProductID: "a", Description: " Broccoli ", Grade: &ai.IngredientGrade{Score: 8}}, {ProductID: "b", Description: "Broccoli"}}
-	got, err := service.EmbedIngredients(t.Context(), inputs)
+	got, err := service.embedIngredients(t.Context(), inputs)
 	require.NoError(t, err)
 	require.Len(t, backend.calls, 1)
 	assert.Equal(t, []string{"Broccoli"}, backend.calls[0])
@@ -47,7 +47,7 @@ func TestCacheIndependentOfGradesAndProductMetadata(t *testing.T) {
 	inputs[0].Grade = &ai.IngredientGrade{Score: 9, Reason: "new grader"}
 	inputs[0].ProductID = "different-store-product"
 	inputs[0].Brand = "new brand"
-	got, err = service.EmbedIngredients(t.Context(), inputs)
+	got, err = service.embedIngredients(t.Context(), inputs)
 	require.NoError(t, err)
 	require.Len(t, backend.calls, 1)
 	assert.Equal(t, 9, got[0].Grade.Score)
@@ -60,13 +60,13 @@ func TestCacheChangesWithEmbeddingConfigurationOrDescription(t *testing.T) {
 	input := []ai.InputIngredient{{Description: "Broccoli", Embedding: ai.IngredientEmbedding{0, 1}}}
 	for _, version := range []string{"small/256/description-v1", "large/256/description-v1", "small/512/description-v1", "small/256/description-v2"} {
 		backend := &fakeEmbedder{version: version}
-		got, err := New(c, backend).EmbedIngredients(t.Context(), input)
+		got, err := newService(c, backend).embedIngredients(t.Context(), input)
 		require.NoError(t, err)
 		require.Len(t, backend.calls, 1)
 		assert.Equal(t, ai.IngredientEmbedding{1, 0}, got[0].Embedding)
 	}
 	backend := &fakeEmbedder{version: "small/256/description-v1"}
-	_, err := New(c, backend).EmbedIngredients(t.Context(), []ai.InputIngredient{{Description: "Asparagus"}})
+	_, err := newService(c, backend).embedIngredients(t.Context(), []ai.InputIngredient{{Description: "Asparagus"}})
 	require.NoError(t, err)
 	require.Len(t, backend.calls, 1)
 }
@@ -83,7 +83,7 @@ func TestEmbeddingFailures(t *testing.T) {
 		{"empty", cache.NewInMemoryCache(), &fakeEmbedder{version: "test"}, " ", "empty description"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := New(tc.c, tc.backend).EmbedIngredients(t.Context(), []ai.InputIngredient{{Description: tc.description}})
+			got, err := newService(tc.c, tc.backend).embedIngredients(t.Context(), []ai.InputIngredient{{Description: tc.description}})
 			require.ErrorContains(t, err, tc.want)
 			assert.Nil(t, got)
 		})
@@ -120,7 +120,7 @@ func TestCacheLookupsRunConcurrentlyAndPreserveOrder(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		got, err := New(c, backend).EmbedIngredients(ctx, []ai.InputIngredient{{ProductID: "a", Description: "Broccoli"}, {ProductID: "b", Description: "Asparagus"}, {ProductID: "c", Description: "Broccoli"}})
+		got, err := newService(c, backend).embedIngredients(ctx, []ai.InputIngredient{{ProductID: "a", Description: "Broccoli"}, {ProductID: "b", Description: "Asparagus"}, {ProductID: "c", Description: "Broccoli"}})
 		done <- outcome{got, err}
 	}()
 	for range 2 {
@@ -145,7 +145,7 @@ func TestCacheLookupDecodeFailureReturnsNoPartialResults(t *testing.T) {
 	c := cache.NewInMemoryCache()
 	require.NoError(t, c.Put(t.Context(), cacheKey("test", "Broccoli"), `invalid JSON`, cache.Unconditional()))
 	backend := &fakeEmbedder{version: "test"}
-	got, err := New(c, backend).EmbedIngredients(t.Context(), []ai.InputIngredient{{Description: "Broccoli"}, {Description: "Asparagus"}})
+	got, err := newService(c, backend).embedIngredients(t.Context(), []ai.InputIngredient{{Description: "Broccoli"}, {Description: "Asparagus"}})
 	require.ErrorContains(t, err, `decode ingredient embedding "Broccoli"`)
 	assert.Nil(t, got)
 	assert.Empty(t, backend.calls)

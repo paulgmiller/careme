@@ -10,6 +10,7 @@ import (
 
 	"careme/internal/cache"
 	"careme/internal/campaigns"
+	"careme/internal/httpx"
 	"careme/internal/locations"
 	"careme/internal/recipes"
 	"careme/internal/recipes/feedback"
@@ -64,8 +65,7 @@ func (s *server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	feedbackHashes, err := s.cache.List(ctx, feedback.RecipeFeedbackPrefix(), "")
 	if err != nil {
-		http.Error(w, "failed to load sitemap", http.StatusInternalServerError)
-		slog.ErrorContext(ctx, "failed to read feedback urls", "error", err)
+		httpx.InternalError(ctx, w, err, "failed to load sitemap", "step", "read feedback urls")
 		return
 	}
 	entries := make([]urlEntry, 0, len(feedbackHashes)+10)

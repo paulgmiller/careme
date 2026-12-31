@@ -11,6 +11,7 @@ import (
 
 	"careme/internal/ai"
 	"careme/internal/cache"
+	"careme/internal/httpx"
 	"careme/internal/recipes"
 )
 
@@ -52,8 +53,7 @@ func adminPromptJSON(c cache.Cache, kind string, responseIDFromRequest func(*htt
 				http.Error(w, err.Error(), http.StatusNotFound)
 				return
 			}
-			slog.ErrorContext(r.Context(), "failed to resolve prompt response id for admin json", "kind", kind, "hash", r.PathValue("hash"), "error", err)
-			http.Error(w, "failed to resolve prompt response id", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "failed to resolve prompt response id", "step", "resolve prompt response id for admin json", "kind", kind, "hash", r.PathValue("hash"))
 			return
 		}
 
@@ -63,8 +63,7 @@ func adminPromptJSON(c cache.Cache, kind string, responseIDFromRequest func(*htt
 				http.Error(w, "prompt not found in cache", http.StatusNotFound)
 				return
 			}
-			slog.ErrorContext(r.Context(), "failed to load prompt for admin json", "kind", kind, "hash", r.PathValue("hash"), "response_id", responseID, "error", err)
-			http.Error(w, "failed to load prompt", http.StatusInternalServerError)
+			httpx.InternalError(r.Context(), w, err, "failed to load prompt", "step", "load prompt for admin json", "kind", kind, "hash", r.PathValue("hash"), "response_id", responseID)
 			return
 		}
 

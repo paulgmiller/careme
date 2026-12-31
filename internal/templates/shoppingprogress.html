@@ -9,6 +9,9 @@
     </div>
   </div>
 
+  {{if .HasMenuPlan}}
+    {{template "shopping_chef_form" .}}
+  {{end}}
   <div class="space-y-8">
     {{range .Recipes}}
       {{template "shopping_recipe_card" .}}

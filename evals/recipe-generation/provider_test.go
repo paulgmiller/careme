@@ -236,7 +236,7 @@ func TestCheckedInCasesGenerateAndJudge(t *testing.T) {
 		} `yaml:"tests"`
 	}
 	require.NoError(t, yaml.Unmarshal(body, &suite))
-	require.Len(t, suite.Tests, 14)
+	require.Len(t, suite.Tests, 18)
 	for _, tc := range suite.Tests {
 		t.Run(tc.Description, func(t *testing.T) {
 			body, err := json.Marshal(map[string]any{"vars": tc.Vars})

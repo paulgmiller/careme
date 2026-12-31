@@ -40,8 +40,12 @@ func (s *server) populateOrderView(r *http.Request, view *shoppingListPageView) 
 	if err != nil {
 		return err
 	}
-	if order != nil && len(items) == 0 {
-		order.TransferURL = ""
+	if order != nil {
+		// A new-tab POST can reopen the Careme app as a URL-only navigation on Android.
+		order.SameTab = r.Header.Get("Sec-CH-UA-Mobile") == "?1" || strings.Contains(strings.ToLower(r.UserAgent()), "mobile")
+		if len(items) == 0 {
+			order.TransferURL = ""
+		}
 	}
 	view.Order = order
 	return nil

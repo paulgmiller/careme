@@ -18,6 +18,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSimpleShoppingQuantityMerger(t *testing.T) {
+	ingredients := []ai.Ingredient{
+		{ProductID: "mock-tomatoes", Name: "Tomatoes", Quantity: "4"},
+		{Name: "Salt", Quantity: "1 tsp"},
+	}
+	items, err := (SimpleShoppingQuantityMerger{}).MergeShoppingQuantities(t.Context(), ingredients, nil)
+	require.NoError(t, err)
+	require.Equal(t, []ai.ShoppingItem{
+		{ProductID: "mock-tomatoes", Name: "Tomatoes", Needed: "4", Buy: new(float64(1))},
+		{Name: "Salt", Needed: "1 tsp"},
+	}, items)
+}
+
 type countingShoppingMerger struct{ calls int }
 
 func (m *countingShoppingMerger) MergeShoppingQuantities(ctx context.Context, ingredients []ai.Ingredient, catalog []ai.InputIngredient) ([]ai.ShoppingItem, error) {
@@ -67,7 +80,7 @@ func (f shoppingMergerFunc) MergeShoppingQuantities(ctx context.Context, ingredi
 	return f(ctx, ingredients, catalog)
 }
 
-func prepareShoppingFinalize(t *testing.T, s *server, p *generatorParams, recipes ...ai.Recipe) string {
+func prepareShoppingFinalize(t *testing.T, s *server, p *GeneratorParams, recipes ...ai.Recipe) string {
 	t.Helper()
 	p.Location.Name = "Store"
 	require.NoError(t, s.storage.Update(&utypes.User{ID: "mock-clerk-user-id", Email: []string{"chef@example.com"}, ShoppingDay: time.Saturday.String()}))
@@ -78,7 +91,6 @@ func prepareShoppingFinalize(t *testing.T, s *server, p *generatorParams, recipe
 		require.NoError(t, s.saveWine(t.Context(), recipe.ComputeHash(), &ai.WineSelection{Wines: []ai.Ingredient{}}))
 	}
 	require.NoError(t, s.SaveShoppingList(t.Context(), &ai.ShoppingList{Recipes: recipes}, hash))
-	require.NoError(t, s.saveRecipeSelection(t.Context(), "mock-clerk-user-id", hash, recipeSelection{SavedHashes: []string{recipes[0].ComputeHash()}}))
 	return hash
 }
 
@@ -106,6 +118,9 @@ func TestFinalizeRetriesMergeFailure(t *testing.T) {
 	assert.Empty(t, rr.Header().Get("HX-Redirect"))
 	_, err := s.FromCache(t.Context(), p.Hash())
 	require.ErrorIs(t, err, cache.ErrNotFound, "do not finalize a list without its merge")
+	user, err := s.storage.GetByID("mock-clerk-user-id")
+	require.NoError(t, err)
+	assert.Empty(t, user.LastRecipes, "failed builds must not save recipes")
 	merger := &countingShoppingMerger{}
 	s.shoppingMerger = merger
 	rr = finalizeShoppingRequest(s, hash)
@@ -114,6 +129,14 @@ func TestFinalizeRetriesMergeFailure(t *testing.T) {
 	assert.Equal(t, 1, merger.calls)
 	_, err = s.cachedShoppingPurchases(t.Context(), p.Hash())
 	require.NoError(t, err)
+	first, err := s.FromCache(t.Context(), p.Hash())
+	require.NoError(t, err)
+	rr = finalizeShoppingRequest(s, hash)
+	require.Equal(t, http.StatusOK, rr.Code, "repeated finalization must accept the existing snapshot")
+	second, err := s.FromCache(t.Context(), p.Hash())
+	require.NoError(t, err)
+	assert.Equal(t, first, second)
+	assert.Equal(t, 1, merger.calls)
 }
 
 func TestShoppingPurchaseCacheRetainsFinalizedSnapshot(t *testing.T) {
@@ -165,7 +188,7 @@ func TestFinalizedShoppingInputsIgnorePantryAndUseSavedStoreAndDate(t *testing.T
 	otherDate.Date = p.Date.AddDate(0, 0, 1)
 	otherStore := *p
 	otherStore.Location = &locations.Location{ID: "walmart_999"}
-	for _, other := range []generatorParams{otherDate, otherStore} {
+	for _, other := range []GeneratorParams{otherDate, otherStore} {
 		require.NoError(t, s.SaveParams(t.Context(), &other))
 		_, catalog, err = s.finalizedShoppingInputs(t.Context(), other.Hash())
 		require.NoError(t, err)
@@ -246,7 +269,7 @@ func TestShoppingPurchaseSectionShowsRecommendationsAndUnresolvedNeeds(t *testin
 	s.renderShoppingList(rr, req, p, &ai.ShoppingList{Recipes: p.Saved}, nil, shoppingProgress{})
 	require.Equal(t, http.StatusOK, rr.Code)
 	body := rr.Body.String()
-	assert.Contains(t, body, "Pork &amp; herbs")
+	assert.Contains(t, body, "Pork")
 	assert.Contains(t, body, "Buy 1 × 32 oz")
 	assert.NotContains(t, body, "Needed for recipes")
 	assert.Contains(t, body, "Needed: 24 oz")

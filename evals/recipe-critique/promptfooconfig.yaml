@@ -42,6 +42,37 @@ defaultTest:
       metric: valid-critique
 
 tests:
+  - description: Suggest how to cut unnecessary cookware from a four-serving dinner
+    vars:
+      recipe:
+        title: Roasted Sausage, Peppers and Onions
+        description: Browned sausage and tender vegetables finished with lemon.
+        properties:
+          total_minutes: 35
+          servings: 4
+          estimated_cost_dollars: 12
+          calories_per_serving: 340
+          cooking_methods: [oven, stovetop]
+        ingredients:
+          - {name: Fully cooked smoked sausage, quantity: 1 pound}
+          - {name: Bell peppers, quantity: 2 medium}
+          - {name: Yellow onion, quantity: 1 medium}
+          - {name: Olive oil, quantity: 1 tablespoon}
+          - {name: Lemon juice, quantity: 1 tablespoon}
+        instructions:
+          - Heat the oven to 425°F. Slice 1 pound fully cooked smoked sausage into coins, cut 2 medium peppers into strips and slice 1 medium onion.
+          - Toss the sausage, peppers and onion in three separate bowls with 1 teaspoon olive oil each. Spread each component on its own rimmed sheet pan.
+          - Roast for 20 to 25 minutes, turning halfway through, until browned and hot throughout.
+          - Warm 1 tablespoon lemon juice in a small saucepan, pour it over the sausage and vegetables and serve together.
+    assert:
+      - type: javascript
+        value: |
+          const { suggested_fixes } = JSON.parse(output);
+          return suggested_fixes.some(fix =>
+            /\b(?:sheet pans?|pans?|bowls?|trays?|saucepans?)\b/i.test(fix) &&
+            /\b(?:directly|together|same|one|single|combin\w*|consolidat\w*|eliminat\w*|skip)\b/i.test(fix));
+        metric: suggests-cookware-reduction
+
   - description: Detect unsafe ground-beef serving temperature and propose a concrete fix
     vars:
       recipe:

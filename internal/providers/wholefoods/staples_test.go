@@ -220,3 +220,24 @@ func TestStaplesProvider_FetchWines_UsesHardcodedWineCategories(t *testing.T) {
 		t.Fatalf("unexpected wine aisles: %+v", aisles)
 	}
 }
+
+func TestDairyStaples(t *testing.T) {
+	client := &stubCategoryClient{results: map[string][]product{
+		"dairy-eggs": {
+			{Name: "Heavy cream", Slug: "cream"},
+			{Name: "Plain yogurt", Slug: "yogurt"},
+			{Name: "Unsalted butter", Slug: "butter"},
+			{Name: "Parmesan", Slug: "parmesan"},
+		},
+	}}
+	got, err := NewStaplesProvider(client).FetchStaples(t.Context(), "wholefoods_10216")
+	require.NoError(t, err)
+	assert.False(t, client.hasCall("10216:milk-cream"))
+	assert.False(t, client.hasCall("10216:yogurt"))
+	var names []string
+	for _, item := range got {
+		assert.Equal(t, "dairy-eggs", item.AisleNumber)
+		names = append(names, item.Description)
+	}
+	assert.ElementsMatch(t, []string{"Heavy cream", "Plain yogurt", "Unsalted butter", "Parmesan"}, names)
+}

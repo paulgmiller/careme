@@ -38,11 +38,14 @@ func (c *mockClient) GetUserEmail(ctx context.Context, clerkUserID string) (stri
 }
 
 func (c *mockClient) GetUserIDFromRequest(r *http.Request) (string, bool) {
+	if r.Header.Get("X-Mock-Guest") == "1" {
+		return "", false
+	}
 	return "mock-clerk-user-id", true
 }
 
 func (c *mockClient) WithAuthHTTP(handler http.Handler) http.Handler {
-	return handler
+	return withRequestUser(c, handler)
 }
 
 func (c *mockClient) logout(w http.ResponseWriter, r *http.Request) {

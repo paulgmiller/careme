@@ -84,7 +84,7 @@ func (p *countingMenuPlanner) CreateMenuPlan(_ context.Context, _ *locations.Loc
 func TestMakeMenuPlansCount(t *testing.T) {
 	for _, count := range []int{1, 4} {
 		planner := &countingMenuPlanner{}
-		service := planService{planner: planner, staples: mockStaplesService{}, pantry: mockPantryService{}}
+		service := planService{planner: planner, staples: mockStaplesService{}}
 		plans, err := makeMenuPlans(t.Context(), service, locations.Location{ID: "70500874"}, time.Now(), "", 3, count)
 		require.NoError(t, err)
 		assert.Equal(t, int32(count), planner.calls.Load())
@@ -182,25 +182,6 @@ func TestWriteMenuPlansHumanReadable(t *testing.T) {
 	assert.NotContains(t, rendered, "Steps:")
 }
 
-func TestPantryCategoryNeighbors(t *testing.T) {
-	var pantry []ai.InputIngredient
-	for i := range 7 {
-		pantry = append(pantry, ai.InputIngredient{Categories: []string{"spices"}, Embedding: ai.IngredientEmbedding{float64(i), 0}})
-	}
-	pantry = append(pantry, ai.InputIngredient{ProductID: "dairy", Categories: []string{"dairy", "international"}, Embedding: ai.IngredientEmbedding{10, 0}})
-	spices, err := pantryCategoryNeighbors(ai.IngredientEmbedding{1, 0}, pantry, "spices")
-	require.NoError(t, err)
-	require.Len(t, spices, 5)
-	assert.Equal(t, 6.0, spices[0].Similarity)
-	assert.Equal(t, 2.0, spices[4].Similarity)
-	for _, category := range []string{"dairy", "international"} {
-		got, err := pantryCategoryNeighbors(ai.IngredientEmbedding{1, 0}, pantry, category)
-		require.NoError(t, err)
-		require.Len(t, got, 1)
-		assert.Equal(t, "dairy", got[0].Ingredient.ProductID)
-	}
-}
-
 func TestFilterMenuIngredientsDropsLowGrades(t *testing.T) {
 	ingredients := []ai.InputIngredient{
 		{ProductID: "ungraded"},
@@ -213,28 +194,4 @@ func TestFilterMenuIngredientsDropsLowGrades(t *testing.T) {
 	require.Len(t, got, 2)
 	assert.Equal(t, "ungraded", got[0].ProductID)
 	assert.Equal(t, "good", got[1].ProductID)
-}
-
-func TestPantryQueryStripsCatalogBrands(t *testing.T) {
-	catalog := []ai.InputIngredient{
-		{Brand: "Kroger"},
-		{Brand: "Simple Truth"},
-		{Brand: "Simple Truth Organic"},
-		{Brand: "Thai"},
-		{Brand: ""},
-		{Brand: "365+"},
-	}
-	for _, tc := range []struct{ anchor, side, want string }{
-		{"Kroger® Ground Pork", "Fresh Red Hothouse Bell Pepper", "Thai, Ground Pork, Fresh Red Hothouse Bell Pepper"},
-		{"simple truth organic™ Chicken", "KROGER Broccoli", "Thai, Chicken, Broccoli"},
-		{"pork", "365+™ Spinach", "Thai, pork, Spinach"},
-		{"Krogerish Pork", "Thai Basil", "Thai, Krogerish Pork, Basil"},
-		{"Ground Pork", "", "Thai, Ground Pork"},
-	} {
-		t.Run(tc.anchor, func(t *testing.T) {
-			plan := ai.RecipePlan{Cuisine: "Thai", AnchorIngredient: tc.anchor, SideVegetable: tc.side}
-			assert.Equal(t, tc.want, pantryQuery(plan, catalog))
-			assert.Equal(t, tc.anchor, plan.AnchorIngredient)
-		})
-	}
 }

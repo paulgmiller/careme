@@ -16,7 +16,7 @@ func saveRecipesForOrigin(t *testing.T, saver recipeSaver, originHash string, re
 	}
 
 	for _, r := range recipes {
-		if err := saver.SaveRecipe(t.Context(), r); err != nil {
+		if err := saver.saveRecipe(t.Context(), r); err != nil {
 			t.Fatalf("failed to save recipes: %v", err)
 		}
 	}
