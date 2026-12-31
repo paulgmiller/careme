@@ -52,7 +52,7 @@ func (p healthyOptions) instructions() string {
 	if p.Calories != 0 {
 		text += fmt.Sprintf(" Aim for about %d calories per serving including all sides and sauces. Adjust quantities to fit and estimate calories from the actual ingredients and yield.", p.Calories)
 	}
-	return text
+	return text + " Keep every dinner alcohol-free, including cooking and drink pairings."
 }
 
 func (p healthyOptions) suggestion() string {

@@ -137,6 +137,13 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *GeneratorPara
 		}
 	}
 
+	if p.Campaign != nil && p.Campaign.AlcoholFree {
+		for i := range menuPlan.Plans {
+			plan := &menuPlan.Plans[i]
+			plan.AllowAlcoholicPairings = false
+			plan.RecipeInstructions = append(plan.RecipeInstructions, "Do not use alcohol in cooking.")
+		}
+	}
 	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
 		return nil, fmt.Errorf("initialize meal progress: %w", err)
 	}

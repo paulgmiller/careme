@@ -818,3 +818,19 @@ tests:
       - type: javascript
         value: JSON.parse(output).plans.every((plan) => plan.allow_alcoholic_pairings === true)
         metric: alcohol-pairing-decision
+  - description: 'Alcohol pairing: healthy campaign excludes alcohol from every dinner'
+    vars:
+      <<: *alcohol_pairing_menu
+      instructions: >-
+        Choose the healthy category for most dinners on the menu (at least two of three).
+        Build satisfying dinners around vegetables and protein, using lighter preparations.
+        Apply the eating style and calorie target, when provided, to every dinner.
+        Keep every dinner alcohol-free, including cooking and drink pairings.
+    assert:
+      - type: javascript
+        value: |
+          const plans = JSON.parse(output).plans;
+          return plans.filter(plan => plan.category === 'healthy').length >= 2
+            && plans.every(plan => plan.allow_alcoholic_pairings === false
+              && /alcohol/i.test(plan.recipe_instructions.join(' ')));
+        metric: healthy-campaign-alcohol-free

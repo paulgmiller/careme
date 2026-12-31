@@ -54,7 +54,7 @@ func TestHealthyGenerationForm(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestHealthyCampaignGuidesOnlyMenuPlanning(t *testing.T) {
+func TestHealthyCampaignKeepsEveryDinnerAlcoholFree(t *testing.T) {
 	selection, err := dinner.Parse(url.Values{"campaign": {"healthy"}, "diet": {"low-carb"}, "calories": {"550"}})
 	require.NoError(t, err)
 	for _, tt := range []struct {
@@ -68,10 +68,11 @@ func TestHealthyCampaignGuidesOnlyMenuPlanning(t *testing.T) {
 			p.Campaign = &selection.Plan
 			p.PreviousMenuPlanResponseID = tt.previous
 			p.Instructions = "Cook for four"
-			planned := ai.RecipePlan{AnchorIngredient: "Trout", Category: ai.MealCategoryLocal, RecipeInstructions: []string{"Serve with lemon."}}
+			// The campaign applies even if the planner allows wine for a non-healthy category.
+			planned := ai.RecipePlan{AnchorIngredient: "Trout", Category: ai.MealCategoryLocal, AllowAlcoholicPairings: true, RecipeInstructions: []string{"Serve with lemon."}}
 			stub := &captureRegenerateAIClient{
 				menuPlan: &ai.MenuPlan{Plans: []ai.RecipePlan{planned}},
-				recipe:   &ai.Recipe{Title: "Trout"},
+				recipe:   &ai.Recipe{Title: "Trout", WineStyles: []string{"Pinot Gris"}},
 			}
 			g := newTestGenerator(t, stub, nil, seededStaples(t, p), noopstatuswriter{}, nil)
 			list, err := g.GenerateRecipes(t.Context(), p)
@@ -87,7 +88,13 @@ func TestHealthyCampaignGuidesOnlyMenuPlanning(t *testing.T) {
 			assert.Contains(t, selection.Plan.Instructions, "550 calories per serving")
 			require.Len(t, list.Recipes, 1)
 			assert.Equal(t, planned.Category, list.Recipes[0].PlanCategory)
-			assert.Equal(t, planned.Instructions(), stub.instructions)
+			assert.False(t, list.Plan.Plans[0].AllowAlcoholicPairings)
+			assert.Equal(t, new(false), list.Recipes[0].AllowAlcoholicPairings)
+			assert.Empty(t, list.Recipes[0].WineStyles)
+			assert.Contains(t, stub.instructions, "User direction for this recipe: Serve with lemon.")
+			assert.Contains(t, strings.Join(stub.instructions, "\n"), "Do not use alcohol in cooking.")
+			assert.Contains(t, strings.Join(stub.instructions, "\n"), "nonalcoholic drink pairing")
+			assert.NotContains(t, stub.instructions, selection.Plan.Instructions)
 		})
 	}
 }
