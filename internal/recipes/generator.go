@@ -137,6 +137,13 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *GeneratorPara
 		}
 	}
 
+	if p.Campaign != nil && p.Campaign.AlcoholFree {
+		for i := range menuPlan.Plans {
+			plan := &menuPlan.Plans[i]
+			plan.AllowAlcoholicPairings = false
+			plan.RecipeInstructions = append(plan.RecipeInstructions, "Do not use alcohol in cooking.")
+		}
+	}
 	if err := g.statusWriter.Plan(ctx, hash, menuPlan.Plans); err != nil {
 		return nil, fmt.Errorf("initialize meal progress: %w", err)
 	}
@@ -176,6 +183,7 @@ func (g *generatorService) GenerateRecipes(ctx context.Context, p *GeneratorPara
 			return nil, err
 		}
 		// would prefer to do this deeper down in client like response id but have to pass in the hash
+		applyPairingPolicy(recipe, new(plan.AllowAlcoholicPairings))
 		recipe.OriginHash = hash
 		recipe.GenerationID = plan.GenerationID
 		recipe.PlanCategory = plan.Category
@@ -257,11 +265,12 @@ func (g *generatorService) replacementMenuPlan(ctx context.Context, p *Generator
 	return plan, nil
 }
 
-func (g *generatorService) RegenerateRecipe(ctx context.Context, params *GeneratorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
+func (g *generatorService) RegenerateRecipe(ctx context.Context, params *GeneratorParams, instructions []string, previous ai.ResponseRef, allowAlcoholicPairings *bool) (*ai.Recipe, error) {
 	r, err := g.aiClient.Regenerate(ctx, instructions, previous)
 	if err != nil {
 		return nil, err
 	}
+	applyPairingPolicy(r, allowAlcoholicPairings)
 	if err := g.postJobs.RecipeReady(ctx, *r, params.Location.ID, params.Date); err != nil {
 		return nil, fmt.Errorf("complete regenerated recipe: %w", err)
 	}
@@ -331,6 +340,7 @@ func (g *generatorService) critiqueAndMaybeRetryRecipe(ctx context.Context, hash
 		return nil, fmt.Errorf("failed to regenerate recipe %q from critique feedback: %w", recipe.Title, err)
 	}
 	enrichIngredientsMetadata(retry.Ingredients, ingMap)
+	applyPairingPolicy(retry, recipe.AllowAlcoholicPairings)
 	retry.OriginHash = hash
 	retry.GenerationID = recipe.GenerationID
 	retry.PlanCategory = recipe.PlanCategory
@@ -341,6 +351,13 @@ func (g *generatorService) critiqueAndMaybeRetryRecipe(ctx context.Context, hash
 	g.critiquer.CritiqueRecipeInBackground(ctx, *retry)
 
 	return retry, nil
+}
+
+func applyPairingPolicy(recipe *ai.Recipe, allowed *bool) {
+	recipe.AllowAlcoholicPairings = allowed
+	if allowed != nil && !*allowed {
+		recipe.WineStyles = []string{}
+	}
 }
 
 func enrichIngredientsMetadata(ingredients []ai.Ingredient, byProductID map[string]ai.InputIngredient) {

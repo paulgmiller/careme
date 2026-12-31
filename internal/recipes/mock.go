@@ -495,11 +495,12 @@ func (m mock) GenerateRecipes(ctx context.Context, p *GeneratorParams) (*ai.Shop
 	}, nil
 }
 
-func (m mock) RegenerateRecipe(ctx context.Context, params *GeneratorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error) {
+func (m mock) RegenerateRecipe(ctx context.Context, params *GeneratorParams, instructions []string, previous ai.ResponseRef, allowAlcoholicPairings *bool) (*ai.Recipe, error) {
 	_ = ctx
 	_ = instructions
 	_ = previous
 	recipe := mockRecipes[0]
+	applyPairingPolicy(&recipe, allowAlcoholicPairings)
 	recipe.Title = "Fresh " + recipe.Title
 	recipe.ResponseID = uuid.NewString()
 	if err := m.postJobs.RecipeReady(ctx, recipe, params.Location.ID, params.Date); err != nil {

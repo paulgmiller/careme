@@ -97,7 +97,9 @@ are versioned below to retain selected item IDs; existing wine cache prefixes ar
 Dinner campaigns add a NUL byte, `campaign:` and the JSON-encoded campaign
 snapshot to the shopping hash. It includes the slug, resolved instructions
 (including guest count or diet and calorie choices) and optional profile suggestion.
-The snapshot stays with the menu during replacements.
+New healthy dinner snapshots also include `alcohol_free: true` and updated instructions,
+so they do not reuse earlier menus with wine. The field is omitted for other campaigns
+and legacy snapshots. The snapshot stays with the menu during replacements.
 Menus without a campaign keep their existing hashes.
 Params retain their supplied timestamps and have no date-hash version marker.
 Wine cache keys keep their existing calendar-date and style hashing formula.
@@ -175,6 +177,8 @@ The legacy portion of the hash writes these values in order:
 3. Each ingredient's name, quantity, and price, preserving ingredient order.
 4. Each instruction string, preserving instruction order.
 5. Health text and drink pairing.
+
+Recipes explicitly prohibiting alcoholic pairings append `|allow_alcoholic_pairings=false|` after the drink pairing. Absent (legacy) and allowed pairing decisions append nothing, preserving their existing identities. This separates alcohol-free recipes from alcohol-enabled wine recommendation caches. The decision is stored on the recipe and retained through retries; no cache prefix changes or migration are required.
 
 When any structured recipe property is present, the hash appends this pipe-delimited payload:
 

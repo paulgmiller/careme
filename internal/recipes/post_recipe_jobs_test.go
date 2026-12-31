@@ -70,6 +70,41 @@ func TestWineCompletionUsesExplicitInputsAndCachesOptionalFailure(t *testing.T) 
 	require.Equal(t, 1, calls)
 }
 
+func TestWineCompletionHonorsAlcoholPreference(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		allowed  *bool
+		wantWine bool
+	}{
+		{name: "no preference stated", wantWine: true},
+		{name: "alcohol allowed", allowed: new(true), wantWine: true},
+		{name: "explicit no alcohol", allowed: new(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rio := IO(cache.NewInMemoryCache())
+			provider := &captureWineStaplesProvider{responses: map[string][]ai.InputIngredient{
+				"Pinot Noir": {{ProductID: "wine", Description: "Pinot Noir"}},
+			}}
+			client := &captureWineQuestionAIClient{selection: &ai.WineSelection{Wines: []ai.Ingredient{{ProductID: "wine", Name: "Pinot Noir"}}}}
+			worker := NewRecipeWineGenerator(rio.Cache, client, &cachedStaplesService{cache: rio, provider: provider})
+			// Incorrect styles must never override an explicit alcohol restriction.
+			recipe := ai.Recipe{Title: "Dinner", AllowAlcoholicPairings: tc.allowed, WineStyles: []string{"Pinot Noir"}}
+			require.NoError(t, worker.RecipeReady(t.Context(), recipe, "70500874", time.Now()))
+			selection, err := rio.wineFromCache(t.Context(), recipe.ComputeHash())
+			require.NoError(t, err)
+			if tc.wantWine {
+				assert.Equal(t, []string{"Pinot Noir"}, provider.searchTerms())
+				assert.Equal(t, recipe, client.recipe)
+				require.Len(t, selection.Wines, 1)
+			} else {
+				assert.Empty(t, provider.searchTerms())
+				assert.Empty(t, client.recipe.Title, "wine model must not be called")
+				assert.Empty(t, selection.Wines)
+			}
+		})
+	}
+}
+
 func TestBackgroundPostRecipeJobsReturnBeforeWineCompletes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		started, release := make(chan struct{}), make(chan struct{})

@@ -27,6 +27,7 @@ func TestCampaignPlans(t *testing.T) {
 			s, err := Parse(input)
 			require.NoError(t, err)
 			assert.Equal(t, tt.name, s.Plan.Name)
+			assert.Equal(t, tt.name == "healthy", s.Plan.AlcoholFree)
 			assert.NotEmpty(t, s.Plan.Instructions)
 			assert.NotContains(t, s.Plan.Instructions, "Leftover squash")
 			assert.NotContains(t, s.Plan.SuggestedDirective, "override")
@@ -48,6 +49,8 @@ func TestCampaignPlans(t *testing.T) {
 				}
 			}
 			if tt.name == "healthy" {
+				assert.Contains(t, s.Plan.Instructions, "alcohol-free, including cooking and drink pairings")
+				assert.NotContains(t, s.Plan.SuggestedDirective, "alcohol")
 				assert.Contains(t, s.Plan.SuggestedDirective, "No dairy")
 			} else {
 				assert.NotContains(t, s.Fields, "details")

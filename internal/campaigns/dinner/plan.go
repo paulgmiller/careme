@@ -12,6 +12,7 @@ import (
 type Plan struct {
 	Name               string `json:"name"`
 	Instructions       string `json:"instructions"`
+	AlcoholFree        bool   `json:"alcohol_free,omitempty"`
 	SuggestedDirective string `json:"suggested_directive,omitempty"`
 }
 
@@ -49,6 +50,7 @@ func Parse(form url.Values) (*Selection, error) {
 			return nil, err
 		}
 		s.Plan.Instructions = p.instructions()
+		s.Plan.AlcoholFree = true
 		s.Plan.SuggestedDirective = p.suggestion()
 		s.Summary = "Healthy dinners"
 		if p.Diet != "" {

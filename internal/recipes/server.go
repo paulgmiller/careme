@@ -18,7 +18,7 @@ import (
 // Generator handles menu generation, recipe revisions, and follow-up questions.
 type Generator interface {
 	GenerateRecipes(ctx context.Context, p *GeneratorParams) (*ai.ShoppingList, error)
-	RegenerateRecipe(ctx context.Context, p *GeneratorParams, instructions []string, previous ai.ResponseRef) (*ai.Recipe, error)
+	RegenerateRecipe(ctx context.Context, p *GeneratorParams, instructions []string, previous ai.ResponseRef, allowAlcoholicPairings *bool) (*ai.Recipe, error)
 	AskQuestion(ctx context.Context, question string, previous ai.ResponseRef) (*ai.QuestionResponse, error)
 }
 
