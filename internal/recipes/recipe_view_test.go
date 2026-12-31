@@ -148,9 +148,7 @@ func TestFormatRecipeHTML_NoFinalizeOrRegenerate(t *testing.T) {
 	if !strings.Contains(html, `id="question-thread"`) {
 		t.Error("recipe HTML should contain question thread container")
 	}
-	if !strings.Contains(html, `id="wine-recommendation"`) {
-		t.Error("recipe HTML should contain wine recommendation container")
-	}
+	assert.NotContains(t, html, `aria-label="Wine recommendation"`)
 	if strings.Contains(html, `/wine"`) || strings.Contains(html, "Choose a wine") {
 		t.Error("recipe HTML should not include manual wine picker")
 	}
@@ -349,6 +347,32 @@ func TestFormatRecipeHTML_ShowsProminentWarningForLowCritiqueScore(t *testing.T)
 	assert.Contains(t, html, `href="/critiques/`, "recipe warning should link to the public critique")
 }
 
+func TestRecipeViewsSkipEmptyWineRecommendation(t *testing.T) {
+	t.Parallel()
+	p := DefaultParams(&locations.Location{ID: "70000001", Name: "Store"}, time.Now())
+	recipe := list.Recipes[0]
+	recipe.AllowAlcoholicPairings = new(false)
+	recipe.DrinkPairing = "Unsweetened mint tea"
+	empty := &ai.WineSelection{Wines: []ai.Ingredient{}}
+
+	single := httptest.NewRecorder()
+	writeRecipePage(t.Context(), single, recipeViewInput{
+		params: p, recipe: recipe, wineRecommendation: empty,
+	})
+	shopping := httptest.NewRecorder()
+	writeShoppingListPage(t.Context(), shopping, shoppingListViewInput{
+		params:              p,
+		hash:                p.Hash(),
+		list:                ai.ShoppingList{Recipes: []ai.Recipe{recipe}},
+		wineRecommendations: map[string]*ai.WineSelection{recipe.ComputeHash(): empty},
+	})
+	for _, page := range []*httptest.ResponseRecorder{single, shopping} {
+		html := assertHTTPSuccess(t, page)
+		assert.Contains(t, html, recipe.DrinkPairing)
+		assert.NotContains(t, html, `aria-label="Wine recommendation"`)
+	}
+}
+
 func TestFormatRecipeHTML_RendersCachedWineRecommendation(t *testing.T) {
 	t.Parallel()
 	loc := locations.Location{ID: "70000001", Name: "Store", Address: "1 Main St"}
@@ -377,6 +401,7 @@ func TestFormatRecipeHTML_RendersCachedWineRecommendation(t *testing.T) {
 
 	isValidHTML(t, html)
 
+	assert.Contains(t, html, `aria-label="Wine recommendation"`)
 	if !strings.Contains(html, "Oregon Pinot Noir") || !strings.Contains(html, "$14.99") {
 		t.Error("recipe HTML should render cached wine picks with prices")
 	}
