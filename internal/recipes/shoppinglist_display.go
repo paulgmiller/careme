@@ -55,7 +55,7 @@ type shoppingPurchaseGroup struct {
 	Items []shoppingPurchaseItem
 }
 
-// A missing purchase estimate doesn't mean the shopper owns the ingredient.
+// Use the same one-unit estimate for display and cart transfer, leaving the saved snapshot unchanged.
 func shoppingPurchaseGroupsForDisplay(groups []shoppingPurchaseGroup) []shoppingPurchaseGroup {
 	if groups == nil {
 		return nil
@@ -65,11 +65,16 @@ func shoppingPurchaseGroupsForDisplay(groups []shoppingPurchaseGroup) []shopping
 	for _, group := range groups {
 		var toBuy []shoppingPurchaseItem
 		for _, item := range group.Items {
-			if item.ProductID == "" {
+			if strings.TrimSpace(item.ProductID) == "" {
+				item.Buy = nil
 				pantry = append(pantry, item)
-			} else {
-				toBuy = append(toBuy, item)
+				continue
 			}
+			if item.Buy == nil {
+				item.Buy = new(1.0)
+				item.Estimated = true
+			}
+			toBuy = append(toBuy, item)
 		}
 		if len(toBuy) > 0 {
 			heading := group.Aisle
